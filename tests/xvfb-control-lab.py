@@ -549,14 +549,32 @@ def main():
         old_client = XlibWindow(display)
         xlib_clients.append(old_client)
         reused_xid = old_client.xid
-        time.sleep(0.3)
+        def reused_xid_managed():
+            return any(
+                window["id"] == reused_xid
+                for monitor in json.loads(send(sock_path, "query tree"))["monitors"]
+                for workspace in monitor["workspaces"]
+                for column in workspace["columns"]
+                for window in column["windows"]
+            )
+
+        wait_for(reused_xid_managed, "old XID instance was not managed")
         send(sock_path, f"operate2 {generation} 48105 1 grow_col 30", v2=True, read_reply=False)
+        old_execution = wait_for(
+            lambda: (value if (value := json.loads(
+                send(sock_path, f"result {generation} 48105 1", v2=True)
+            ))["execution"] in ("completed_changed", "completed_unchanged") else None),
+            "old XID operation was not executed",
+        )
+        assert any(
+            item["window"]["xid"] == reused_xid for item in old_execution["windows"]
+        ), old_execution
         old_client.close()
-        time.sleep(0.2)
+        wait_for(lambda: not reused_xid_managed(), "old XID instance stayed managed after close")
         new_client = XlibWindow(display)
         xlib_clients.append(new_client)
         assert new_client.xid == reused_xid, (hex(reused_xid), hex(new_client.xid))
-        time.sleep(0.4)
+        wait_for(reused_xid_managed, "reused XID was not managed as a new instance")
         old_result = wait_for(
             lambda: (value if (value := json.loads(send(sock_path, f"result {generation} 48105 1", v2=True)))
                      ["observation"] != "pending" else None),
