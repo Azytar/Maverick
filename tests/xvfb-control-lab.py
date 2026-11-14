@@ -236,7 +236,8 @@ class XSizeHints(ctypes.Structure):
 class XlibWindow:
     """A real X11 client used to force resource-id reuse across connections."""
 
-    def __init__(self, display_name, fixed_hints=False, resize_redirect=False):
+    def __init__(self, display_name, fixed_hints=False, resize_redirect=False, hint_mode=None,
+                 transient_for=None):
         self.x11 = ctypes.CDLL(ctypes.util.find_library("X11"))
         self.x11.XOpenDisplay.argtypes = [ctypes.c_char_p]
         self.x11.XOpenDisplay.restype = ctypes.c_void_p
@@ -248,6 +249,9 @@ class XlibWindow:
         ]
         self.x11.XCreateSimpleWindow.restype = ctypes.c_ulong
         self.x11.XMapWindow.argtypes = [ctypes.c_void_p, ctypes.c_ulong]
+        self.x11.XSetTransientForHint.argtypes = [
+            ctypes.c_void_p, ctypes.c_ulong, ctypes.c_ulong,
+        ]
         self.x11.XSelectInput.argtypes = [ctypes.c_void_p, ctypes.c_ulong, ctypes.c_long]
         self.x11.XDestroyWindow.argtypes = [ctypes.c_void_p, ctypes.c_ulong]
         self.x11.XSetWMNormalHints.argtypes = [
@@ -259,7 +263,16 @@ class XlibWindow:
         if not self.display:
             raise RuntimeError("could not connect Xlib probe to isolated Xvfb")
         root = self.x11.XDefaultRootWindow(self.display)
-        self.xid = int(self.x11.XCreateSimpleWindow(self.display, root, 30, 30, 180, 120, 0, 0, 0))
+        initial_size = {
+            "minimum": (180, 120),
+            "maximum": (500, 300),
+            "increments": (187, 127),
+        }.get(hint_mode, (180, 120))
+        self.xid = int(self.x11.XCreateSimpleWindow(
+            self.display, root, 30, 30, *initial_size, 0, 0, 0
+        ))
+        if transient_for is not None:
+            self.x11.XSetTransientForHint(self.display, self.xid, transient_for)
         if fixed_hints:
             hints = XSizeHints()
             hints.flags = (1 << 4) | (1 << 5) | (1 << 6) | (1 << 7) | (1 << 8)
@@ -268,6 +281,23 @@ class XlibWindow:
             hints.width_inc = hints.height_inc = 10
             hints.min_aspect = XAspect(5, 3)
             hints.max_aspect = XAspect(5, 3)
+            self.x11.XSetWMNormalHints(self.display, self.xid, ctypes.byref(hints))
+        elif hint_mode:
+            hints = XSizeHints()
+            if hint_mode == "minimum":
+                hints.flags = 1 << 4  # PMinSize
+                hints.min_width, hints.min_height = 240, 160
+            elif hint_mode == "maximum":
+                hints.flags = 1 << 5  # PMaxSize
+                hints.max_width, hints.max_height = 260, 180
+            elif hint_mode == "increments":
+                hints.flags = (1 << 4) | (1 << 5) | (1 << 6) | (1 << 8)
+                hints.min_width, hints.min_height = 100, 80
+                hints.max_width, hints.max_height = 500, 400
+                hints.base_width, hints.base_height = 100, 80
+                hints.width_inc, hints.height_inc = 20, 10
+            else:
+                raise ValueError(f"unknown X11 size hint mode: {hint_mode}")
             self.x11.XSetWMNormalHints(self.display, self.xid, ctypes.byref(hints))
         if resize_redirect:
             self.set_resize_redirect()
@@ -573,6 +603,11 @@ def main():
 
         hinted_client = XlibWindow(display, fixed_hints=True)
         xlib_clients.append(hinted_client)
+        constrained_clients = {
+            mode: XlibWindow(display, hint_mode=mode, transient_for=int(ids[0]))
+            for mode in ("minimum", "maximum", "increments")
+        }
+        xlib_clients.extend(constrained_clients.values())
 
         def hinted_float_tree():
             tree = json.loads(send(sock_path, "query tree"))
@@ -593,6 +628,38 @@ def main():
             if window["id"] == hinted_client.xid
         )
         assert hinted_window["geom"][2:] == [200, 120], hinted_window
+
+        def constrained_float_tree():
+            tree = json.loads(send(sock_path, "query tree"))
+            floats = {
+                window["id"]: window
+                for monitor in tree["monitors"]
+                for workspace in monitor["workspaces"]
+                for window in workspace["floats"]
+            }
+            return (tree, floats) if all(
+                client.xid in floats for client in constrained_clients.values()
+            ) else None
+
+        _, constrained_floats = wait_for(
+            constrained_float_tree, "ICCCM constrained transients were not managed as floats"
+        )
+        minimum_geom = constrained_floats[constrained_clients["minimum"].xid]["geom"]
+        assert minimum_geom[2] >= 240 and minimum_geom[3] >= 160, minimum_geom
+        maximum_geom = constrained_floats[constrained_clients["maximum"].xid]["geom"]
+        assert maximum_geom[2] <= 260 and maximum_geom[3] <= 180, maximum_geom
+        increment_geom = constrained_floats[constrained_clients["increments"].xid]["geom"]
+        assert increment_geom[2] >= 100 and increment_geom[3] >= 80, increment_geom
+        assert (increment_geom[2] - 100) % 20 == 0, increment_geom
+        assert (increment_geom[3] - 80) % 10 == 0, increment_geom
+        assert all(
+            query_x11_geometry(env, client.xid) == {
+                "x": geom[0], "y": geom[1], "width": geom[2], "height": geom[3],
+                "border_width": 4,
+            }
+            for client in constrained_clients.values()
+            for geom in [constrained_floats[client.xid]["geom"]]
+        ), constrained_floats
 
         lease = 48102
         delayed_socket, delayed_reader = begin_v2(
@@ -617,7 +684,12 @@ def main():
             query_x11_geometry(env, item["window"]["xid"]) == item["observed"]
             for item in result["windows"]
         ), result
-        assert all(item["window"]["xid"] != hinted_client.xid for item in result["windows"]), result
+        excluded_hint_xids = {hinted_client.xid} | {
+            client.xid for client in constrained_clients.values()
+        }
+        assert all(
+            item["window"]["xid"] not in excluded_hint_xids for item in result["windows"]
+        ), result
         # The WM settled every X11 event while this client held its socket open
         # and did not read the operation reply.
         delayed_reply = json.loads(delayed_reader.readline())
