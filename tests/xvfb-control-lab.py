@@ -397,6 +397,7 @@ def main():
         assert closing_member["before"]["width"] != closing_member["expected"]["width"], pending_close
         assert closing_member["status"] == "pending", pending_close
         assert left_before_grow["geom"][0] == closing_member["before"]["x"], pending_close
+        assert query_x11_geometry(env, close_xid) == closing_member["before"], pending_close
         close_during_observation_client.destroy()
         closed_during_observation = wait_for(
             lambda: (value if (value := json.loads(
