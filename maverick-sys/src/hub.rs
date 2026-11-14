@@ -46,9 +46,10 @@
 //! `*` the query reply is sent exactly once into an empty 1-slot channel, so it
 //! never blocks; if the requester already timed out the send just fails.
 
+use std::collections::{HashMap, VecDeque};
 use std::io::{Read, Write};
 use std::os::unix::io::{AsRawFd, RawFd};
-use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU8, AtomicUsize, Ordering};
 use std::sync::mpsc::{sync_channel, Receiver, SyncSender, TrySendError};
 use std::sync::{Arc, Mutex, MutexGuard, TryLockError};
 
@@ -67,6 +68,88 @@ pub const CMD_CAP: usize = 128;
 /// drops intermediate lines and re-queries `state`. 64 × ~32 B × 16 subs is
 /// bounded to tens of KiB.
 pub const SUB_CAP: usize = 64;
+/// Retained operation cancellation tokens. This matches the operation history
+/// cap and bounds shared state even when clients abandon requests.
+pub const OPERATION_CONTROL_CAP: usize = 256;
+
+const OP_QUEUED: u8 = 0;
+const OP_CANCELLED: u8 = 1;
+const OP_RUNNING: u8 = 2;
+const OP_FINISHED: u8 = 3;
+
+/// Shared atomic claim state for one operations-v2 request.
+#[derive(Debug)]
+pub struct OperationPermit(AtomicU8);
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum OperationClaim {
+    Claimed,
+    Cancelled,
+    Duplicate,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CancelOperation {
+    Cancelled,
+    AlreadyCancelled,
+    TooLate,
+    Unknown,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum QueueOperationError {
+    QueueFull,
+    Capacity,
+}
+
+impl OperationPermit {
+    fn new() -> Self {
+        Self(AtomicU8::new(OP_QUEUED))
+    }
+
+    /// Linearization point shared with cancellation: exactly one of this CAS
+    /// and `cancel` can claim the queued state.
+    pub fn claim(&self) -> OperationClaim {
+        match self
+            .0
+            .compare_exchange(OP_QUEUED, OP_RUNNING, Ordering::AcqRel, Ordering::Acquire)
+        {
+            Ok(_) => OperationClaim::Claimed,
+            Err(OP_CANCELLED) => OperationClaim::Cancelled,
+            Err(_) => OperationClaim::Duplicate,
+        }
+    }
+
+    pub fn cancel(&self) -> CancelOperation {
+        match self
+            .0
+            .compare_exchange(OP_QUEUED, OP_CANCELLED, Ordering::AcqRel, Ordering::Acquire)
+        {
+            Ok(_) => CancelOperation::Cancelled,
+            Err(OP_CANCELLED) => CancelOperation::AlreadyCancelled,
+            Err(_) => CancelOperation::TooLate,
+        }
+    }
+
+    pub fn finish(&self) {
+        let _ = self.0.compare_exchange(
+            OP_RUNNING,
+            OP_FINISHED,
+            Ordering::Release,
+            Ordering::Relaxed,
+        );
+        let _ = self.0.compare_exchange(
+            OP_CANCELLED,
+            OP_FINISHED,
+            Ordering::Release,
+            Ordering::Relaxed,
+        );
+    }
+
+    fn is_finished(&self) -> bool {
+        self.0.load(Ordering::Acquire) == OP_FINISHED
+    }
+}
 
 /// A command requested by an external tool, to be executed by the WM on its
 /// own thread. `Dispatch` carries an action name that the WM maps to its
@@ -96,6 +179,7 @@ pub enum ControlCommand {
     OperationV2 {
         key: OperationKey,
         action: String,
+        permit: Arc<OperationPermit>,
         reply: SyncSender<String>,
     },
     /// Recover retained historical evidence without querying current X11 state.
@@ -150,6 +234,8 @@ struct Inner {
     /// miss it, which would leave the client unable to tell "restarted" from
     /// "the old instance never left".
     restarting: AtomicBool,
+    operation_permits: Mutex<HashMap<OperationKey, Arc<OperationPermit>>>,
+    operation_permit_order: Mutex<VecDeque<OperationKey>>,
 }
 
 pub(crate) struct CommandReply<'a> {
@@ -202,6 +288,8 @@ impl ControlHub {
                 subscribers: Mutex::new(Vec::new()),
                 dropped: AtomicUsize::new(0),
                 restarting: AtomicBool::new(false),
+                operation_permits: Mutex::new(HashMap::new()),
+                operation_permit_order: Mutex::new(VecDeque::new()),
             }),
         }
     }
@@ -216,6 +304,71 @@ impl ControlHub {
         }
         self.notify_commands();
         true
+    }
+
+    /// Register and queue a correlated operation. The permit is shared with
+    /// `cancel_operation`, so cancellation and WM claim race on one atomic
+    /// transition. Registry size is bounded; terminal permits are pruned FIFO.
+    pub fn queue_operation_v2(
+        &self,
+        key: OperationKey,
+        action: String,
+        reply: SyncSender<String>,
+    ) -> Result<(), QueueOperationError> {
+        let Ok(mut permits) = self.inner.operation_permits.lock() else {
+            return Err(QueueOperationError::Capacity);
+        };
+        let mut order = self
+            .inner
+            .operation_permit_order
+            .lock()
+            .map_err(|_| QueueOperationError::Capacity)?;
+        let (permit, inserted) = if let Some(permit) = permits.get(&key) {
+            (permit.clone(), false)
+        } else {
+            while permits.len() >= OPERATION_CONTROL_CAP {
+                let removable = order
+                    .iter()
+                    .position(|old| permits.get(old).is_some_and(|permit| permit.is_finished()));
+                let Some(index) = removable else {
+                    return Err(QueueOperationError::Capacity);
+                };
+                if let Some(old) = order.remove(index) {
+                    permits.remove(&old);
+                }
+            }
+            let permit = Arc::new(OperationPermit::new());
+            permits.insert(key.clone(), permit.clone());
+            order.push_back(key.clone());
+            (permit, true)
+        };
+        let command = ControlCommand::OperationV2 {
+            key: key.clone(),
+            action,
+            permit,
+            reply,
+        };
+        if self.inner.cmd_tx.try_send(command).is_err() {
+            if inserted {
+                permits.remove(&key);
+                order.retain(|queued| queued != &key);
+            }
+            return Err(QueueOperationError::QueueFull);
+        }
+        drop(order);
+        drop(permits);
+        self.notify_commands();
+        Ok(())
+    }
+
+    /// Atomically cancel an operation only while the WM has not claimed it.
+    pub fn cancel_operation_v2(&self, key: &OperationKey) -> CancelOperation {
+        let Ok(permits) = self.inner.operation_permits.lock() else {
+            return CancelOperation::Unknown;
+        };
+        permits
+            .get(key)
+            .map_or(CancelOperation::Unknown, |permit| permit.cancel())
     }
 
     /// Hold delivery until the handler has written the receipt. The gate owns
@@ -504,6 +657,67 @@ mod tests {
         let cmds = hub.drain_commands();
         assert_eq!(cmds.len(), 1);
         assert!(matches!(cmds[0], ControlCommand::Quit));
+    }
+
+    #[test]
+    fn operation_cancel_and_wm_claim_have_one_atomic_winner() {
+        use std::sync::Barrier;
+
+        for _ in 0..64 {
+            let permit = Arc::new(OperationPermit::new());
+            let barrier = Arc::new(Barrier::new(3));
+            let claim_permit = permit.clone();
+            let claim_barrier = barrier.clone();
+            let claim = std::thread::spawn(move || {
+                claim_barrier.wait();
+                claim_permit.claim()
+            });
+            let cancel_permit = permit.clone();
+            let cancel_barrier = barrier.clone();
+            let cancel = std::thread::spawn(move || {
+                cancel_barrier.wait();
+                cancel_permit.cancel()
+            });
+            barrier.wait();
+            match (claim.join().unwrap(), cancel.join().unwrap()) {
+                (OperationClaim::Claimed, CancelOperation::TooLate) => permit.finish(),
+                (OperationClaim::Cancelled, CancelOperation::Cancelled) => {
+                    assert_eq!(permit.claim(), OperationClaim::Cancelled);
+                    permit.finish();
+                }
+                result => panic!("claim/cancel race had an invalid outcome: {result:?}"),
+            }
+            assert_eq!(permit.cancel(), CancelOperation::TooLate);
+        }
+    }
+
+    #[test]
+    fn queued_operation_cancellation_tokens_are_bounded() {
+        let hub = ControlHub::new();
+        for sequence in 1..=OPERATION_CONTROL_CAP as u64 {
+            let (reply, _receiver) = sync_channel(1);
+            let key = OperationKey {
+                generation: "generation-1".into(),
+                lease: 44,
+                sequence,
+            };
+            hub.queue_operation_v2(key, "grow_col 1".into(), reply)
+                .expect("operation fits the bounded token map");
+            assert!(matches!(
+                hub.drain_commands().as_slice(),
+                [ControlCommand::OperationV2 { .. }]
+            ));
+        }
+        let (reply, _receiver) = sync_channel(1);
+        let overflow = OperationKey {
+            generation: "generation-1".into(),
+            lease: 44,
+            sequence: OPERATION_CONTROL_CAP as u64 + 1,
+        };
+        assert_eq!(
+            hub.queue_operation_v2(overflow, "grow_col 1".into(), reply),
+            Err(QueueOperationError::Capacity)
+        );
     }
 
     #[test]

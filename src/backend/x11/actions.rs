@@ -379,8 +379,27 @@ impl WindowManager {
                     };
                     let _ = reply.send(result);
                 }
-                maverick_sys::ControlCommand::OperationV2 { key, action, reply } => {
-                    let result = self.run_operation_v2(key, &action);
+                maverick_sys::ControlCommand::OperationV2 {
+                    key,
+                    action,
+                    permit,
+                    reply,
+                } => {
+                    let result = match permit.claim() {
+                        maverick_sys::OperationClaim::Claimed => {
+                            let result = self.run_operation_v2(key, &action, false);
+                            permit.finish();
+                            result
+                        }
+                        maverick_sys::OperationClaim::Cancelled => {
+                            let result = self.run_operation_v2(key, &action, true);
+                            permit.finish();
+                            result
+                        }
+                        maverick_sys::OperationClaim::Duplicate => {
+                            self.run_operation_v2(key, &action, false)
+                        }
+                    };
                     let _ = reply.send(result);
                 }
                 maverick_sys::ControlCommand::OperationResult { key, reply } => {
@@ -409,7 +428,12 @@ impl WindowManager {
     }
 
     #[cfg(feature = "control-ipc")]
-    fn run_operation_v2(&mut self, key: maverick_sys::OperationKey, line: &str) -> String {
+    fn run_operation_v2(
+        &mut self,
+        key: maverick_sys::OperationKey,
+        line: &str,
+        cancelled: bool,
+    ) -> String {
         use maverick_sys::{Admission, ExecutionState, ObservationState, OperationEvidence};
 
         let rejected = |reason: &str| OperationEvidence {
@@ -435,6 +459,19 @@ impl WindowManager {
             Admission::OldSequence => return rejected("old_sequence").to_json(),
             Admission::LeaseLimit => return rejected("lease_limit").to_json(),
             Admission::New => {}
+        }
+        if cancelled {
+            let record = OperationEvidence {
+                generation: key.generation.clone(),
+                lease: key.lease,
+                sequence: key.sequence,
+                execution: ExecutionState::Cancelled,
+                observation: ObservationState::Unavailable,
+                reason: Some("cancelled_before_execution".to_string()),
+                windows: Vec::new(),
+            };
+            self.operation_history.insert(key, record.clone());
+            return record.to_json();
         }
         let Some(action) = parse_action(line) else {
             let record = rejected("unknown_action");

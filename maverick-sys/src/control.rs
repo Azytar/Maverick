@@ -390,6 +390,7 @@ fn handle_conn(
     let _ = stream.set_read_timeout(Some(READ_TIMEOUT));
     let mut reader = BufReader::new(stream);
     let mut operations_v2 = false;
+    let mut operation_cancel_v1 = false;
     loop {
         let line = match crate::protocol::read_frame(&mut reader) {
             Ok(Some(line)) => line,
@@ -412,17 +413,39 @@ fn handle_conn(
 
         if cmd == "protocol 2 operations 2" {
             operations_v2 = true;
+            operation_cancel_v1 = false;
             if writer.write_all(b"protocol 2 operations 2\n").is_err() {
+                break;
+            }
+            continue;
+        }
+        if cmd == "protocol 2 operations 2 cancel 1" {
+            operations_v2 = true;
+            operation_cancel_v1 = true;
+            if writer
+                .write_all(b"protocol 2 operations 2 cancel 1\n")
+                .is_err()
+            {
                 break;
             }
             continue;
         }
         if cmd == "protocol" || cmd == "protocol 2" {
             operations_v2 = false;
+            operation_cancel_v1 = false;
         }
         if (cmd.starts_with(OPERATE_V2_CMD) || cmd.starts_with(RESULT_CMD)) && !operations_v2 {
             if writer
                 .write_all(b"error protocol: negotiate operations 2 first\n")
+                .is_err()
+            {
+                break;
+            }
+            continue;
+        }
+        if cmd.starts_with("cancel2") && !operation_cancel_v1 {
+            if writer
+                .write_all(b"error protocol: negotiate operations 2 cancel 1 first\n")
                 .is_err()
             {
                 break;
@@ -613,17 +636,58 @@ fn dispatch_line(cmd: &str, name: &str, identity_json: &str, hub: &ControlHub) -
                         sequence,
                     };
                     let (tx, rx) = std::sync::mpsc::sync_channel(1);
-                    if !hub.push_command(ControlCommand::OperationV2 {
-                        key: key.clone(),
-                        action: action.to_string(),
-                        reply: tx,
-                    }) {
-                        return operation_status_json(&key, "rejected", "busy");
+                    if let Err(error) = hub.queue_operation_v2(key.clone(), action.to_string(), tx)
+                    {
+                        let reason = match error {
+                            crate::hub::QueueOperationError::QueueFull => "busy",
+                            crate::hub::QueueOperationError::Capacity => "operation_capacity",
+                        };
+                        return operation_status_json(&key, "rejected", reason);
                     }
                     return match rx.recv_timeout(Duration::from_secs(2)) {
                         Ok(result) => format!("{}\n", single_line(&result)),
                         Err(_) => operation_status_json(&key, "timeout", "execution_timeout"),
                     };
+                }
+            }
+            if let Some(rest) = tmp.strip_prefix("cancel2") {
+                if rest.is_empty() || rest.starts_with(char::is_whitespace) {
+                    if restarting {
+                        return "error restarting\n".to_string();
+                    }
+                    let mut fields = rest.trim_start();
+                    let Some(generation) = take_word(&mut fields) else {
+                        return "error cancel2: expected generation, lease and sequence\n".into();
+                    };
+                    let Some(lease) = take_word(&mut fields).and_then(|v| v.parse::<u64>().ok())
+                    else {
+                        return "error cancel2: invalid lease\n".into();
+                    };
+                    let Some(sequence) = take_word(&mut fields).and_then(|v| v.parse::<u64>().ok())
+                    else {
+                        return "error cancel2: invalid sequence\n".into();
+                    };
+                    if !identity::is_valid_sid(generation) || !fields.trim().is_empty() {
+                        return "error cancel2: invalid generation or extra fields\n".into();
+                    }
+                    let key = crate::operations::OperationKey {
+                        generation: generation.to_string(),
+                        lease,
+                        sequence,
+                    };
+                    let status = match hub.cancel_operation_v2(&key) {
+                        crate::hub::CancelOperation::Cancelled => "cancelled",
+                        crate::hub::CancelOperation::AlreadyCancelled => "already_cancelled",
+                        crate::hub::CancelOperation::TooLate => "too_late",
+                        crate::hub::CancelOperation::Unknown => "unknown",
+                    };
+                    return format!(
+                        "{{\"generation\":{},\"lease\":{},\"sequence\":{},\"cancellation\":{}}}\n",
+                        crate::json::json_quote(&key.generation),
+                        key.lease,
+                        key.sequence,
+                        crate::json::json_quote(status),
+                    );
                 }
             }
             if let Some(rest) = tmp.strip_prefix(RESULT_CMD) {
@@ -803,6 +867,95 @@ pub fn identity_json_with_generation(info: &InstanceInfo, generation: &str) -> S
 
 #[cfg(test)]
 mod tests {
+
+    #[test]
+    fn negotiated_cancel_prevents_a_queued_operation_from_being_claimed() {
+        use super::*;
+        use std::io::{BufRead, BufReader, Write};
+        use std::os::unix::net::UnixStream;
+
+        crate::prop_support::runtime_root();
+        let name = format!("cancelop{}", std::process::id());
+        let hub = ControlHub::new();
+        let server = ControlServer::spawn(&name, "{}".into(), hub.clone()).expect("server");
+        let path = identity::sock_path(&name);
+        let operation_name = name.clone();
+        let operation = std::thread::spawn(move || {
+            let mut stream = UnixStream::connect(identity::sock_path(&operation_name))
+                .expect("operation socket");
+            stream
+                .set_read_timeout(Some(Duration::from_secs(4)))
+                .unwrap();
+            let mut reader = BufReader::new(stream.try_clone().unwrap());
+            stream
+                .write_all(b"protocol 2 operations 2 cancel 1\n")
+                .unwrap();
+            let mut line = String::new();
+            reader.read_line(&mut line).unwrap();
+            assert_eq!(line.trim(), "protocol 2 operations 2 cancel 1");
+            stream
+                .write_all(b"operate2 generation-1 77 1 grow_col 20\n")
+                .unwrap();
+            line.clear();
+            reader.read_line(&mut line).unwrap();
+            line
+        });
+
+        assert!(
+            crate::wait_readable_fds(&[hub.wake_fd()], Some(Duration::from_secs(2))),
+            "queued operation wakes the WM"
+        );
+        let key = crate::operations::OperationKey {
+            generation: "generation-1".into(),
+            lease: 77,
+            sequence: 1,
+        };
+        let mut cancel = UnixStream::connect(&path).expect("cancel socket");
+        cancel
+            .set_read_timeout(Some(Duration::from_secs(2)))
+            .unwrap();
+        let mut reader = BufReader::new(cancel.try_clone().unwrap());
+        cancel
+            .write_all(b"protocol 2 operations 2 cancel 1\n")
+            .unwrap();
+        let mut line = String::new();
+        reader.read_line(&mut line).unwrap();
+        assert_eq!(line.trim(), "protocol 2 operations 2 cancel 1");
+        cancel.write_all(b"cancel2 generation-1 77 1\n").unwrap();
+        line.clear();
+        reader.read_line(&mut line).unwrap();
+        assert!(line.contains("\"cancellation\":\"cancelled\""), "{line}");
+
+        let mut commands = hub.drain_commands();
+        let ControlCommand::OperationV2 {
+            key: queued_key,
+            permit,
+            reply,
+            ..
+        } = commands.pop().expect("queued operation")
+        else {
+            panic!("operation command expected");
+        };
+        assert_eq!(queued_key, key);
+        assert_eq!(permit.claim(), crate::hub::OperationClaim::Cancelled);
+        assert_eq!(
+            hub.cancel_operation_v2(&key),
+            crate::hub::CancelOperation::AlreadyCancelled
+        );
+        permit.finish();
+        assert_eq!(
+            hub.cancel_operation_v2(&key),
+            crate::hub::CancelOperation::TooLate
+        );
+        reply.send("{\"execution\":\"cancelled\"}".into()).unwrap();
+        assert_eq!(
+            operation.join().unwrap().trim(),
+            "{\"execution\":\"cancelled\"}"
+        );
+        server.shutdown();
+        drop(server);
+        let _ = std::fs::remove_file(path);
+    }
 
     #[test]
     fn identify_exposes_a_process_generation_separate_from_the_stable_session_id() {

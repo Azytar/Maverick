@@ -621,7 +621,10 @@ pub mod protocol;
 #[cfg(feature = "control-ipc")]
 pub use control::ControlServer;
 #[cfg(feature = "control-ipc")]
-pub use hub::{ControlCommand, ControlHub};
+pub use hub::{
+    CancelOperation, ControlCommand, ControlHub, OperationClaim, OperationPermit,
+    QueueOperationError,
+};
 #[cfg(feature = "control-ipc")]
 pub use identity::{self_info, InstanceInfo, DEFAULT_NAME};
 #[cfg(feature = "control-ipc")]

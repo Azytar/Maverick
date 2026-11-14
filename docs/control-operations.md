@@ -10,6 +10,25 @@ protocol 2 operations 2
 The server replies `protocol 2 operations 2`. This opts in only to the
 operations-v2 extension; it does not change legacy `dispatch` or `operate`.
 
+Clients that need cancellation can negotiate the additive extension on that
+connection with `protocol 2 operations 2 cancel 1`. The reply must match. This
+does not change the behavior or response format of a plain operations-v2
+connection. On an extended connection:
+
+```text
+cancel2 <generation> <lease> <sequence>
+```
+
+returns `cancellation` as `cancelled`, `already_cancelled`, `too_late`, or
+`unknown`. `cancelled` is linearized by an atomic state transition shared with
+the WM thread: it guarantees that the WM will not begin the action. When the WM
+processes the queued item, it records execution as `cancelled` under the same
+operation key.
+`too_late` means the WM has claimed the operation, so cancellation cannot
+reverse it. Cancellation does not wait for the WM or block its event loop.
+The permit registry is bounded to 256 keys, matching the result-history cap;
+capacity pressure rejects new correlated operations instead of growing memory.
+
 ## Operation keys and recovery
 
 An operation key is `(generation, lease, sequence)`. `generation` is

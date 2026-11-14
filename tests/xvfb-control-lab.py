@@ -43,6 +43,23 @@ def send(sock_path, line, v2=False, read_reply=True):
     return result
 
 
+def cancel_operation(sock_path, generation, lease, sequence):
+    """Request the negotiated, atomic operations-v2 cancellation extension."""
+    client = socket.socket(socket.AF_UNIX)
+    client.settimeout(4)
+    client.connect(str(sock_path))
+    reader = client.makefile("rb")
+    client.sendall(b"protocol 2 operations 2 cancel 1\n")
+    if reader.readline().strip() != b"protocol 2 operations 2 cancel 1":
+        raise AssertionError("operation-cancellation negotiation failed")
+    client.sendall(f"cancel2 {generation} {lease} {sequence}\n".encode())
+    result = reader.readline().decode().strip()
+    client.close()
+    if not result:
+        raise AssertionError("missing operation-cancellation response")
+    return json.loads(result)
+
+
 def begin_v2(sock_path, line):
     """Send a negotiated request but leave its response unread and connected."""
     client = socket.socket(socket.AF_UNIX)
@@ -223,6 +240,8 @@ def main():
         assert unchanged["execution"] == "completed_unchanged", unchanged
         recovered = json.loads(send(sock_path, f"result {generation} {lease} 1", v2=True))
         assert recovered == unchanged, (unchanged, recovered)
+        too_late = cancel_operation(sock_path, generation, lease, 1)
+        assert too_late["cancellation"] == "too_late", too_late
         single_submit = json.loads(
             send(sock_path, f"operate2 {generation} 48108 1 grow_col -40", v2=True)
         )
