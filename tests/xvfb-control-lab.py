@@ -229,6 +229,62 @@ def wait_for(predicate, message, seconds=5):
     raise AssertionError(message)
 
 
+class MCPClient:
+    """Small synchronous caller for maverickctl's stateless MCP stdio server."""
+
+    def __init__(self, binary, env):
+        mcp_env = env.copy()
+        mcp_env["MAVERICKCTL_MCP_PERMISSION"] = "control"
+        self.process = subprocess.Popen(
+            [str(binary), "mcp", "serve"], env=mcp_env, text=True,
+            stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+            bufsize=1,
+        )
+        self.request_id = 0
+
+    def call(self, name, arguments):
+        self.request_id += 1
+        request = {
+            "jsonrpc": "2.0",
+            "id": self.request_id,
+            "method": "tools/call",
+            "params": {
+                "name": name,
+                "arguments": arguments,
+                "_meta": {
+                    "io.modelcontextprotocol/protocolVersion": "2026-07-28",
+                    "io.modelcontextprotocol/clientCapabilities": {},
+                },
+            },
+        }
+        self.process.stdin.write(json.dumps(request) + "\n")
+        self.process.stdin.flush()
+        line = self.process.stdout.readline()
+        if not line:
+            raise AssertionError("MCP server closed stdout: " + self.process.stderr.read())
+        response = json.loads(line)
+        assert "error" not in response, response
+        result = response["result"]
+        assert not result.get("isError", False), result
+        return result["structuredContent"]
+
+    def close(self):
+        if self.process.stdin and not self.process.stdin.closed:
+            self.process.stdin.close()
+        status = self.process.wait(timeout=3)
+        stderr = self.process.stderr.read()
+        assert status == 0, (status, stderr)
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, exc_type, exc, tb):
+        if self.process.poll() is None:
+            self.close()
+        elif exc_type is None:
+            self.close()
+
+
 def query_x11_geometry(display_env, xid):
     """Read current server geometry over a separate X11 client connection."""
     output = subprocess.check_output(
@@ -700,6 +756,37 @@ def main():
             for client in constrained_clients.values()
             for geom in [constrained_floats[client.xid]["geom"]]
         ), constrained_floats
+
+        if MAVERICKCTL.is_file():
+            with MCPClient(MAVERICKCTL, env) as mcp:
+                mcp_identity = mcp.call("identify_instance", {"session": session_id})
+                assert mcp_identity["wm_generation"] == generation, mcp_identity
+                mcp_resize_xid = int(ids[0])
+                mcp_resize_delta = (
+                    -100 if query_x11_geometry(env, mcp_resize_xid)["width"] > 600 else 100
+                )
+                mcp_submit = mcp.call(
+                    "resize_window_column",
+                    {"session": session_id, "generation": generation,
+                     "xid": mcp_resize_xid, "delta_pixels": mcp_resize_delta,
+                     "lease": 48114, "sequence": 1},
+                )
+                assert mcp_submit["execution"] == "completed_changed", mcp_submit
+                mcp_evidence = wait_for(
+                    lambda: (value if (value := mcp.call(
+                        "operation_result",
+                        {"session": session_id, "generation": generation,
+                         "lease": 48114, "sequence": 1},
+                    ))["observation"] != "pending" else None),
+                    "MCP operation evidence did not settle",
+                )
+                assert mcp_evidence["observation"] == "matched", mcp_evidence
+                assert len(mcp_evidence["windows"]) >= 1, mcp_evidence
+                assert all(item["status"] == "matched" for item in mcp_evidence["windows"]), mcp_evidence
+                assert all(item["expected"] == item["observed"] for item in mcp_evidence["windows"]), mcp_evidence
+                assert json.loads(send(
+                    sock_path, f"result {generation} 48114 1", v2=True
+                )) == mcp_evidence
 
         lease = 48102
         delayed_socket, delayed_reader = begin_v2(
