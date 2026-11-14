@@ -43,6 +43,19 @@ def send(sock_path, line, v2=False, read_reply=True):
     return result
 
 
+def begin_v2(sock_path, line):
+    """Send a negotiated request but leave its response unread and connected."""
+    client = socket.socket(socket.AF_UNIX)
+    client.settimeout(4)
+    client.connect(str(sock_path))
+    reader = client.makefile("rb")
+    client.sendall(b"protocol 2 operations 2\n")
+    if reader.readline().strip() != b"protocol 2 operations 2":
+        raise AssertionError("operations-v2 negotiation failed")
+    client.sendall((line + "\n").encode())
+    return client, reader
+
+
 def wait_for(predicate, message, seconds=5):
     deadline = time.monotonic() + seconds
     while time.monotonic() < deadline:
@@ -161,7 +174,9 @@ def main():
         time.sleep(0.1)
 
         lease = 48102
-        send(sock_path, f"operate2 {generation} {lease} 1 grow_col 80", v2=True, read_reply=False)
+        delayed_socket, delayed_reader = begin_v2(
+            sock_path, f"operate2 {generation} {lease} 1 grow_col 80"
+        )
         result = wait_for(
             lambda: json.loads(send(sock_path, f"result {generation} {lease} 1", v2=True)),
             "operation result was not retained",
@@ -176,6 +191,11 @@ def main():
         assert len(result["windows"]) >= 2, result
         assert all(item["status"] == "matched" for item in result["windows"]), result
         assert all(item["expected"] == item["observed"] for item in result["windows"]), result
+        # The WM settled every X11 event while this client held its socket open
+        # and did not read the operation reply.
+        delayed_reply = json.loads(delayed_reader.readline())
+        delayed_socket.close()
+        assert delayed_reply["execution"] == "completed_changed", delayed_reply
         cli_result = None
         if MAVERICKCTL.is_file():
             submit = subprocess.run(
@@ -232,6 +252,8 @@ def main():
         )
         assert old_window is not None, old_result
         old_incarnation = old_window["window"]["incarnation"]
+        old_lifecycle_status = old_window["status"]
+        assert old_lifecycle_status in ("matched", "target_closed", "superseded", "timeout"), old_window
         wait_for(
             lambda: any(
                 window["id"] == reused_xid
@@ -300,7 +322,8 @@ def main():
                           "maverickctl": cli_result,
                           "successive": [successive, successive_latest],
                           "xid_reuse": {"xid": reused_xid, "old_incarnation": old_incarnation,
-                                        "new_incarnation": new_window["window"]["incarnation"]},
+                                        "new_incarnation": new_window["window"]["incarnation"],
+                                        "old_status": old_lifecycle_status},
                           "fullscreen": fullscreen,
                           "restart": {"new_generation": new_identity["wm_generation"],
                                       "session_id": new_identity["session_id"],
