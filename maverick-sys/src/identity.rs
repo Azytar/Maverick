@@ -48,6 +48,10 @@ pub const SUBSCRIBE_CMD: &str = "subscribe";
 pub const DISPATCH_CMD: &str = "dispatch";
 /// `query <topic>` — asks the WM to answer a structured JSON query.
 pub const QUERY_CMD: &str = "query";
+/// Protocol-v2 operation with generation, lease and sequence identity.
+pub const OPERATE_V2_CMD: &str = "operate2";
+/// Retrieve a previously retained protocol-v2 operation result.
+pub const RESULT_CMD: &str = "result";
 
 /// A live or discovered Maverick instance.
 #[derive(Debug, Clone, PartialEq, Eq)]

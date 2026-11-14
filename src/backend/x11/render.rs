@@ -950,7 +950,7 @@ impl WindowManager {
         let (wire, wire_bw) = wire_geometry(geom, bw);
         let wire_w = wire.w;
         let wire_h = wire.h;
-        let _ = self.conn.configure_window(
+        let cookie = self.conn.configure_window(
             win,
             &ConfigureWindowAux::new()
                 .x(wire.x)
@@ -958,7 +958,29 @@ impl WindowManager {
                 .width(wire_w)
                 .height(wire_h)
                 .border_width(wire_bw),
-        );
+        )?;
+        #[cfg(feature = "control-ipc")]
+        let request_sequence = cookie.sequence_number();
+        drop(cookie);
+        #[cfg(feature = "control-ipc")]
+        {
+            let expected = maverick_sys::Geometry {
+                x: wire.x,
+                y: wire.y,
+                width: wire_w,
+                height: wire_h,
+                border_width: wire_bw,
+            };
+            if let Some(active) = &mut self.active_operation {
+                if active.before.contains_key(&win) {
+                    active.requests.insert(win, (request_sequence, expected));
+                } else {
+                    active.overflow = true;
+                }
+            } else if let Some(instance) = self.window_instance(win) {
+                self.operation_history.supersede(&[instance]);
+            }
+        }
 
         super::trace::trace!(
             "geometry_applied",

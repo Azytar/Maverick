@@ -1,0 +1,621 @@
+//! Bounded operation evidence shared by the control server and WM.
+
+use std::collections::{BTreeMap, HashMap, VecDeque};
+use std::time::{Duration, Instant};
+
+pub const OPERATION_HISTORY_CAP: usize = 256;
+pub const OPERATION_WINDOW_CAP: usize = 64;
+pub const OPERATION_LEASE_CAP: usize = 64;
+pub const OPERATION_LEASE_IDLE: Duration = Duration::from_secs(300);
+pub const OPERATION_OBSERVATION_TIMEOUT: Duration = Duration::from_millis(750);
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ExecutionState {
+    Queued,
+    Running,
+    CompletedChanged,
+    CompletedUnchanged,
+    Rejected,
+    Failed,
+    Cancelled,
+    Expired,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ObservationState {
+    Pending,
+    Matched,
+    Mismatch,
+    TargetClosed,
+    Superseded,
+    Timeout,
+    Unavailable,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Geometry {
+    pub x: i32,
+    pub y: i32,
+    pub width: u32,
+    pub height: u32,
+    pub border_width: u32,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub struct WindowInstance {
+    pub generation: String,
+    pub incarnation: u64,
+    pub xid: u32,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct WindowEvidence {
+    pub instance: WindowInstance,
+    pub before: Option<Geometry>,
+    pub expected: Geometry,
+    pub request_sequence: Option<u64>,
+    pub observed: Option<Geometry>,
+    pub observed_sequence: Option<u64>,
+    pub status: ObservationState,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct OperationEvidence {
+    pub generation: String,
+    pub lease: u64,
+    pub sequence: u64,
+    pub execution: ExecutionState,
+    pub observation: ObservationState,
+    pub reason: Option<String>,
+    pub windows: Vec<WindowEvidence>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub struct OperationKey {
+    pub generation: String,
+    pub lease: u64,
+    pub sequence: u64,
+}
+
+#[derive(Debug, Default)]
+pub struct OperationHistory {
+    entries: HashMap<OperationKey, OperationEvidence>,
+    order: VecDeque<OperationKey>,
+    leases: BTreeMap<u64, LeaseState>,
+    deadlines: HashMap<OperationKey, Instant>,
+}
+
+impl ExecutionState {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Queued => "queued",
+            Self::Running => "running",
+            Self::CompletedChanged => "completed_changed",
+            Self::CompletedUnchanged => "completed_unchanged",
+            Self::Rejected => "rejected",
+            Self::Failed => "failed",
+            Self::Cancelled => "cancelled",
+            Self::Expired => "expired",
+        }
+    }
+}
+
+impl ObservationState {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Pending => "pending",
+            Self::Matched => "matched",
+            Self::Mismatch => "mismatch",
+            Self::TargetClosed => "target_closed",
+            Self::Superseded => "superseded",
+            Self::Timeout => "timeout",
+            Self::Unavailable => "unavailable",
+        }
+    }
+}
+
+impl OperationEvidence {
+    pub fn to_json(&self) -> String {
+        use crate::json::json_quote;
+
+        let windows = self
+            .windows
+            .iter()
+            .map(|window| {
+                let geometry = |value: Geometry| {
+                    format!(
+                        "{{\"x\":{},\"y\":{},\"width\":{},\"height\":{},\"border_width\":{}}}",
+                        value.x, value.y, value.width, value.height, value.border_width
+                    )
+                };
+                let observed = window.observed.map_or_else(|| "null".to_string(), geometry);
+                format!(
+                    "{{\"window\":{{\"generation\":{},\"incarnation\":{},\"xid\":{}}},\
+                     \"before\":{},\"expected\":{},\"observed\":{},\
+                     \"request_sequence\":{},\"observed_sequence\":{},\"status\":{}}}",
+                    json_quote(&window.instance.generation),
+                    window.instance.incarnation,
+                    window.instance.xid,
+                    window.before.map_or_else(|| "null".to_string(), geometry),
+                    geometry(window.expected),
+                    observed,
+                    window
+                        .request_sequence
+                        .map_or_else(|| "null".into(), |v| v.to_string()),
+                    window
+                        .observed_sequence
+                        .map_or_else(|| "null".into(), |v| v.to_string()),
+                    json_quote(window.status.as_str()),
+                )
+            })
+            .collect::<Vec<_>>()
+            .join(",");
+        format!(
+            "{{\"generation\":{},\"lease\":{},\"sequence\":{},\
+             \"execution\":{},\"observation\":{},\"reason\":{},\"windows\":[{}]}}",
+            json_quote(&self.generation),
+            self.lease,
+            self.sequence,
+            json_quote(self.execution.as_str()),
+            json_quote(self.observation.as_str()),
+            self.reason
+                .as_deref()
+                .map_or_else(|| "null".to_string(), json_quote),
+            windows,
+        )
+    }
+}
+
+#[derive(Debug, Clone, Copy)]
+struct LeaseState {
+    highest_sequence: u64,
+    last_seen: Instant,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Admission {
+    New,
+    Duplicate(OperationEvidence),
+    OldSequence,
+    LeaseLimit,
+}
+
+impl OperationHistory {
+    pub fn admit(&mut self, key: &OperationKey, now: Instant) -> Admission {
+        self.leases.retain(|_, lease| {
+            now.saturating_duration_since(lease.last_seen) < OPERATION_LEASE_IDLE
+        });
+        if let Some(record) = self.entries.get(key) {
+            return Admission::Duplicate(record.clone());
+        }
+        if let Some(lease) = self.leases.get_mut(&key.lease) {
+            if key.sequence <= lease.highest_sequence {
+                return Admission::OldSequence;
+            }
+            lease.highest_sequence = key.sequence;
+            lease.last_seen = now;
+            return Admission::New;
+        }
+        if self.leases.len() >= OPERATION_LEASE_CAP {
+            return Admission::LeaseLimit;
+        }
+        self.leases.insert(
+            key.lease,
+            LeaseState {
+                highest_sequence: key.sequence,
+                last_seen: now,
+            },
+        );
+        Admission::New
+    }
+
+    pub fn insert(&mut self, key: OperationKey, mut record: OperationEvidence) {
+        if record.windows.len() > OPERATION_WINDOW_CAP {
+            record.windows.clear();
+            record.observation = ObservationState::Unavailable;
+        }
+        if !self.entries.contains_key(&key) {
+            self.order.push_back(key.clone());
+        }
+        if record
+            .windows
+            .iter()
+            .any(|window| window.status == ObservationState::Pending)
+        {
+            self.deadlines
+                .insert(key.clone(), Instant::now() + OPERATION_OBSERVATION_TIMEOUT);
+        } else {
+            self.deadlines.remove(&key);
+        }
+        self.entries.insert(key, record);
+        while self.order.len() > OPERATION_HISTORY_CAP {
+            if let Some(expired) = self.order.pop_front() {
+                self.entries.remove(&expired);
+                self.deadlines.remove(&expired);
+            }
+        }
+    }
+
+    pub fn get(&self, key: OperationKey) -> Option<&OperationEvidence> {
+        self.entries.get(&key)
+    }
+
+    pub fn get_mut(&mut self, key: OperationKey) -> Option<&mut OperationEvidence> {
+        self.entries.get_mut(&key)
+    }
+
+    pub fn len(&self) -> usize {
+        self.entries.len()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.entries.is_empty()
+    }
+
+    pub fn observe(&mut self, instance: WindowInstance, event_sequence: u64, observed: Geometry) {
+        for record in self.entries.values_mut() {
+            if !record
+                .windows
+                .iter()
+                .any(|window| window.status == ObservationState::Pending)
+            {
+                continue;
+            }
+            for window in &mut record.windows {
+                if window.instance != instance
+                    || window
+                        .request_sequence
+                        .is_none_or(|sequence| event_sequence < sequence)
+                {
+                    continue;
+                }
+                window.observed = Some(observed);
+                window.observed_sequence = Some(event_sequence);
+                window.status = if window.expected == observed {
+                    ObservationState::Matched
+                } else {
+                    ObservationState::Mismatch
+                };
+            }
+            Self::refresh_aggregate(record);
+        }
+    }
+
+    pub fn close_window(&mut self, instance: WindowInstance) {
+        for record in self.entries.values_mut() {
+            if !record
+                .windows
+                .iter()
+                .any(|window| window.status == ObservationState::Pending)
+            {
+                continue;
+            }
+            if let Some(window) = record
+                .windows
+                .iter_mut()
+                .find(|window| window.instance == instance)
+            {
+                window.status = ObservationState::TargetClosed;
+                Self::refresh_aggregate(record);
+            }
+        }
+    }
+
+    pub fn supersede(&mut self, instances: &[WindowInstance]) {
+        for (key, record) in &mut self.entries {
+            if !record
+                .windows
+                .iter()
+                .any(|window| window.status == ObservationState::Pending)
+            {
+                continue;
+            }
+            let overlaps = record
+                .windows
+                .iter()
+                .any(|window| instances.contains(&window.instance));
+            if overlaps {
+                for window in &mut record.windows {
+                    if window.status == ObservationState::Pending
+                        && instances.contains(&window.instance)
+                    {
+                        window.status = ObservationState::Superseded;
+                    }
+                }
+                Self::refresh_aggregate(record);
+                let has_pending = record
+                    .windows
+                    .iter()
+                    .any(|window| window.status == ObservationState::Pending);
+                // Keep the original absolute deadline. A stream of later
+                // operations must not extend a retained observer forever.
+                if !has_pending {
+                    self.deadlines.remove(key);
+                }
+            }
+        }
+    }
+
+    pub fn expire(&mut self, now: Instant) {
+        let expired: Vec<_> = self
+            .deadlines
+            .iter()
+            .filter(|(_, deadline)| **deadline <= now)
+            .map(|(key, _)| key.clone())
+            .collect();
+        for key in expired {
+            self.deadlines.remove(&key);
+            if let Some(record) = self.entries.get_mut(&key) {
+                if record
+                    .windows
+                    .iter()
+                    .any(|window| window.status == ObservationState::Pending)
+                {
+                    for window in &mut record.windows {
+                        if window.status == ObservationState::Pending {
+                            window.status = ObservationState::Timeout;
+                        }
+                    }
+                    Self::refresh_aggregate(record);
+                }
+            }
+        }
+    }
+
+    pub fn next_deadline(&self) -> Option<Instant> {
+        self.deadlines.values().copied().min()
+    }
+
+    fn refresh_aggregate(record: &mut OperationEvidence) {
+        if record.windows.is_empty() {
+            return;
+        }
+        if record
+            .windows
+            .iter()
+            .any(|window| window.status == ObservationState::TargetClosed)
+        {
+            record.observation = ObservationState::TargetClosed;
+        } else if record
+            .windows
+            .iter()
+            .any(|window| window.status == ObservationState::Mismatch)
+        {
+            record.observation = ObservationState::Mismatch;
+        } else if record
+            .windows
+            .iter()
+            .any(|window| window.status == ObservationState::Unavailable)
+        {
+            record.observation = ObservationState::Unavailable;
+        } else if record
+            .windows
+            .iter()
+            .any(|window| window.status == ObservationState::Timeout)
+        {
+            record.observation = ObservationState::Timeout;
+        } else if record
+            .windows
+            .iter()
+            .any(|window| window.status == ObservationState::Superseded)
+        {
+            record.observation = ObservationState::Superseded;
+        } else if record
+            .windows
+            .iter()
+            .all(|window| window.status == ObservationState::Matched)
+        {
+            record.observation = ObservationState::Matched;
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn record(sequence: u64) -> (OperationKey, OperationEvidence) {
+        let key = OperationKey {
+            generation: "generation-1".to_string(),
+            lease: 2,
+            sequence,
+        };
+        let record = OperationEvidence {
+            generation: key.generation.clone(),
+            lease: key.lease,
+            sequence,
+            execution: ExecutionState::CompletedChanged,
+            observation: ObservationState::Pending,
+            reason: None,
+            windows: Vec::new(),
+        };
+        (key, record)
+    }
+
+    fn geometry(width: u32) -> Geometry {
+        Geometry {
+            x: 0,
+            y: 0,
+            width,
+            height: 10,
+            border_width: 0,
+        }
+    }
+
+    fn window_evidence(xid: u32, request_sequence: u64) -> WindowEvidence {
+        WindowEvidence {
+            instance: WindowInstance {
+                generation: "generation-1".to_string(),
+                incarnation: u64::from(xid),
+                xid,
+            },
+            before: Some(geometry(10)),
+            expected: geometry(11),
+            request_sequence: Some(request_sequence),
+            observed: None,
+            observed_sequence: None,
+            status: ObservationState::Pending,
+        }
+    }
+
+    #[test]
+    fn history_is_bounded_and_keeps_the_newest_evidence() {
+        let mut history = OperationHistory::default();
+        for sequence in 0..(OPERATION_HISTORY_CAP as u64 + 1) {
+            let (key, value) = record(sequence);
+            history.insert(key, value);
+        }
+
+        assert_eq!(history.len(), OPERATION_HISTORY_CAP);
+        assert!(history.get(record(0).0).is_none());
+        assert!(history
+            .get(record(OPERATION_HISTORY_CAP as u64).0)
+            .is_some());
+    }
+
+    #[test]
+    fn replacing_a_record_does_not_consume_another_history_slot() {
+        let mut history = OperationHistory::default();
+        let (key, value) = record(1);
+        history.insert(key.clone(), value.clone());
+        history.insert(key.clone(), value);
+
+        assert_eq!(history.len(), 1);
+        assert_eq!(history.order.len(), 1);
+    }
+
+    #[test]
+    fn oversized_window_sets_are_unavailable_instead_of_partially_matched() {
+        let mut history = OperationHistory::default();
+        let (key, mut value) = record(1);
+        let window = WindowEvidence {
+            instance: WindowInstance {
+                generation: key.generation.clone(),
+                incarnation: 3,
+                xid: 4,
+            },
+            before: Some(geometry(10)),
+            expected: geometry(11),
+            request_sequence: Some(5),
+            observed: None,
+            observed_sequence: None,
+            status: ObservationState::Pending,
+        };
+        value.windows = vec![window; OPERATION_WINDOW_CAP + 1];
+
+        history.insert(key.clone(), value);
+
+        let retained = history.get(key.clone()).expect("retained operation");
+        assert_eq!(retained.observation, ObservationState::Unavailable);
+        assert!(retained.windows.is_empty());
+    }
+
+    #[test]
+    fn repeated_sequence_returns_the_record_and_old_sequences_stay_rejected() {
+        let mut history = OperationHistory::default();
+        let now = Instant::now();
+        let (key, value) = record(3);
+
+        assert_eq!(history.admit(&key, now), Admission::New);
+        history.insert(key.clone(), value.clone());
+        assert_eq!(
+            history.admit(&key, now + Duration::from_millis(1)),
+            Admission::Duplicate(value)
+        );
+        let old = OperationKey {
+            sequence: 2,
+            ..key.clone()
+        };
+        assert_eq!(
+            history.admit(&old, now + Duration::from_millis(2)),
+            Admission::OldSequence
+        );
+    }
+
+    #[test]
+    fn matched_aggregate_waits_for_every_window_and_ignores_older_events() {
+        let mut history = OperationHistory::default();
+        let (key, mut value) = record(1);
+        value.windows = vec![window_evidence(10, 20), window_evidence(11, 30)];
+        history.insert(key.clone(), value);
+
+        let first = window_evidence(10, 20).instance;
+        history.observe(first.clone(), 19, geometry(11));
+        assert_eq!(
+            history.get(key.clone()).unwrap().observation,
+            ObservationState::Pending
+        );
+        history.observe(first, 20, geometry(11));
+        assert_eq!(
+            history.get(key.clone()).unwrap().observation,
+            ObservationState::Pending
+        );
+
+        let second = window_evidence(11, 30).instance;
+        history.observe(second, 30, geometry(11));
+        assert_eq!(
+            history.get(key).unwrap().observation,
+            ObservationState::Matched
+        );
+    }
+
+    #[test]
+    fn observation_deadline_is_monotonic_and_times_out_pending_windows() {
+        let mut history = OperationHistory::default();
+        let (key, mut value) = record(1);
+        value.windows.push(window_evidence(10, 20));
+        history.insert(key.clone(), value);
+        let deadline = history.next_deadline().expect("pending deadline");
+        history.expire(deadline);
+
+        let result = history.get(key).expect("retained operation");
+        assert_eq!(result.observation, ObservationState::Timeout);
+        assert_eq!(result.windows[0].status, ObservationState::Timeout);
+        assert!(history.next_deadline().is_none());
+    }
+
+    #[test]
+    fn xid_reuse_cannot_match_an_old_window_incarnation() {
+        let mut history = OperationHistory::default();
+        let (key, mut value) = record(1);
+        value.windows.push(window_evidence(10, 20));
+        history.insert(key.clone(), value);
+
+        let replacement = WindowInstance {
+            generation: "generation-1".into(),
+            incarnation: 99,
+            xid: 10,
+        };
+        history.observe(replacement, 20, geometry(11));
+
+        let result = history.get(key).unwrap();
+        assert_eq!(result.observation, ObservationState::Pending);
+        assert_eq!(result.windows[0].status, ObservationState::Pending);
+    }
+
+    #[test]
+    fn destruction_and_superseding_are_scoped_to_the_exact_instance() {
+        let mut history = OperationHistory::default();
+        let (key, mut value) = record(1);
+        value.windows = vec![window_evidence(10, 20), window_evidence(11, 20)];
+        history.insert(key.clone(), value);
+        let first = window_evidence(10, 20).instance;
+
+        history.close_window(first.clone());
+        let deadline = history.next_deadline();
+        assert_eq!(
+            history.get(key.clone()).unwrap().windows[0].status,
+            ObservationState::TargetClosed
+        );
+        assert_eq!(
+            history.get(key.clone()).unwrap().windows[1].status,
+            ObservationState::Pending
+        );
+        assert_eq!(history.next_deadline(), deadline);
+        history.supersede(&[window_evidence(11, 20).instance]);
+        let result = history.get(key).unwrap();
+        assert_eq!(result.observation, ObservationState::TargetClosed);
+        assert_eq!(result.windows[1].status, ObservationState::Superseded);
+        assert!(history.next_deadline().is_none());
+    }
+}

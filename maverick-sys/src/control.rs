@@ -95,8 +95,8 @@ use std::time::Duration;
 
 use crate::hub::{ControlCommand, ControlHub};
 use crate::identity::{
-    self, InstanceInfo, DISPATCH_CMD, IDENTIFY_CMD, PING_CMD, QUERY_CMD, QUIT_CMD, RELOAD_CMD,
-    RESTART_CMD, STATE_CMD, SUBSCRIBE_CMD,
+    self, InstanceInfo, DISPATCH_CMD, IDENTIFY_CMD, OPERATE_V2_CMD, PING_CMD, QUERY_CMD, QUIT_CMD,
+    RELOAD_CMD, RESTART_CMD, RESULT_CMD, STATE_CMD, SUBSCRIBE_CMD,
 };
 
 const ORD: Ordering = Ordering::SeqCst;
@@ -389,6 +389,7 @@ fn handle_conn(
     }
     let _ = stream.set_read_timeout(Some(READ_TIMEOUT));
     let mut reader = BufReader::new(stream);
+    let mut operations_v2 = false;
     loop {
         let line = match crate::protocol::read_frame(&mut reader) {
             Ok(Some(line)) => line,
@@ -406,6 +407,26 @@ fn handle_conn(
         // Reject interior control chars that would break framing/logs.
         if cmd.contains(['\n', '\r']) {
             let _ = writer.write_all(b"error invalid command\n");
+            continue;
+        }
+
+        if cmd == "protocol 2 operations 2" {
+            operations_v2 = true;
+            if writer.write_all(b"protocol 2 operations 2\n").is_err() {
+                break;
+            }
+            continue;
+        }
+        if cmd == "protocol" || cmd == "protocol 2" {
+            operations_v2 = false;
+        }
+        if (cmd.starts_with(OPERATE_V2_CMD) || cmd.starts_with(RESULT_CMD)) && !operations_v2 {
+            if writer
+                .write_all(b"error protocol: negotiate operations 2 first\n")
+                .is_err()
+            {
+                break;
+            }
             continue;
         }
 
@@ -563,6 +584,87 @@ fn dispatch_line(cmd: &str, name: &str, identity_json: &str, hub: &ControlHub) -
                     };
                 }
             }
+            if let Some(rest) = tmp.strip_prefix(OPERATE_V2_CMD) {
+                if rest.is_empty() || rest.starts_with(char::is_whitespace) {
+                    if restarting {
+                        return "error restarting\n".to_string();
+                    }
+                    let mut fields = rest.trim_start();
+                    let Some(generation) = take_word(&mut fields) else {
+                        return "error operate2: expected generation, lease, sequence and action\n"
+                            .to_string();
+                    };
+                    let Some(lease) = take_word(&mut fields).and_then(|v| v.parse::<u64>().ok())
+                    else {
+                        return "error operate2: invalid lease\n".to_string();
+                    };
+                    let Some(sequence) = take_word(&mut fields).and_then(|v| v.parse::<u64>().ok())
+                    else {
+                        return "error operate2: invalid sequence\n".to_string();
+                    };
+                    let action = fields.trim();
+                    if !identity::is_valid_sid(generation) || action.is_empty() {
+                        return "error operate2: invalid generation or missing action\n"
+                            .to_string();
+                    }
+                    let key = crate::operations::OperationKey {
+                        generation: generation.to_string(),
+                        lease,
+                        sequence,
+                    };
+                    let (tx, rx) = std::sync::mpsc::sync_channel(1);
+                    if !hub.push_command(ControlCommand::OperationV2 {
+                        key: key.clone(),
+                        action: action.to_string(),
+                        reply: tx,
+                    }) {
+                        return operation_status_json(&key, "rejected", "busy");
+                    }
+                    return match rx.recv_timeout(Duration::from_secs(2)) {
+                        Ok(result) => format!("{}\n", single_line(&result)),
+                        Err(_) => operation_status_json(&key, "timeout", "execution_timeout"),
+                    };
+                }
+            }
+            if let Some(rest) = tmp.strip_prefix(RESULT_CMD) {
+                if rest.is_empty() || rest.starts_with(char::is_whitespace) {
+                    if restarting {
+                        return "error restarting\n".to_string();
+                    }
+                    let mut fields = rest.trim_start();
+                    let Some(generation) = take_word(&mut fields) else {
+                        return "error result: expected generation, lease and sequence\n".into();
+                    };
+                    let Some(lease) = take_word(&mut fields).and_then(|v| v.parse::<u64>().ok())
+                    else {
+                        return "error result: invalid lease\n".to_string();
+                    };
+                    let Some(sequence) = take_word(&mut fields).and_then(|v| v.parse::<u64>().ok())
+                    else {
+                        return "error result: invalid sequence\n".to_string();
+                    };
+                    if !identity::is_valid_sid(generation) || !fields.trim().is_empty() {
+                        return "error result: invalid generation or extra fields\n".to_string();
+                    }
+                    let key = crate::operations::OperationKey {
+                        generation: generation.to_string(),
+                        lease,
+                        sequence,
+                    };
+                    let (tx, rx) = std::sync::mpsc::sync_channel(1);
+                    if !hub.push_command(ControlCommand::OperationResult {
+                        key: key.clone(),
+                        reply: tx,
+                    }) {
+                        return operation_status_json(&key, "unavailable", "busy");
+                    }
+                    return match rx.recv_timeout(Duration::from_secs(2)) {
+                        Ok(Some(evidence)) => format!("{}\n", single_line(&evidence.to_json())),
+                        Ok(None) => format!("{}\n", unavailable_result_json(&key)),
+                        Err(_) => operation_status_json(&key, "timeout", "result_timeout"),
+                    };
+                }
+            }
             // `query <topic>` — same delimiter requirement.
             if let Some(rest) = tmp.strip_prefix(QUERY_CMD) {
                 if rest.is_empty() || rest.starts_with(|c: char| c.is_whitespace()) {
@@ -597,6 +699,41 @@ fn dispatch_line(cmd: &str, name: &str, identity_json: &str, hub: &ControlHub) -
             format!("error unknown-command: {safe}\n")
         }
     }
+}
+
+fn take_word<'a>(input: &mut &'a str) -> Option<&'a str> {
+    *input = input.trim_start();
+    if input.is_empty() {
+        return None;
+    }
+    let end = input.find(char::is_whitespace).unwrap_or(input.len());
+    let (word, rest) = input.split_at(end);
+    *input = rest;
+    Some(word)
+}
+
+fn operation_status_json(
+    key: &crate::operations::OperationKey,
+    status: &str,
+    reason: &str,
+) -> String {
+    format!(
+        "{{\"generation\":{},\"lease\":{},\"sequence\":{},\"execution\":{},\"reason\":{}}}\n",
+        crate::json::json_quote(&key.generation),
+        key.lease,
+        key.sequence,
+        crate::json::json_quote(status),
+        crate::json::json_quote(reason),
+    )
+}
+
+fn unavailable_result_json(key: &crate::operations::OperationKey) -> String {
+    format!(
+        "{{\"generation\":{},\"lease\":{},\"sequence\":{},\"observation\":\"unavailable\"}}",
+        crate::json::json_quote(&key.generation),
+        key.lease,
+        key.sequence,
+    )
 }
 
 /// Stream hub events to a subscribed client until it disconnects or the server

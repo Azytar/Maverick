@@ -614,6 +614,8 @@ pub mod identity;
 #[cfg(any(feature = "json", test))]
 pub mod json;
 #[cfg(feature = "control-ipc")]
+pub mod operations;
+#[cfg(feature = "control-ipc")]
 pub mod protocol;
 
 #[cfg(feature = "control-ipc")]
@@ -622,6 +624,11 @@ pub use control::ControlServer;
 pub use hub::{ControlCommand, ControlHub};
 #[cfg(feature = "control-ipc")]
 pub use identity::{self_info, InstanceInfo, DEFAULT_NAME};
+#[cfg(feature = "control-ipc")]
+pub use operations::{
+    Admission, ExecutionState, Geometry, ObservationState, OperationEvidence, OperationHistory,
+    OperationKey, WindowEvidence, WindowInstance,
+};
 
 /// Shared pieces for the property tests that are compiled into the library
 /// because the functions they cover are private.

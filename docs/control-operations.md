@@ -1,0 +1,67 @@
+# Correlated control operations
+
+`protocol` continues to negotiate the legacy control contract. A client opts in
+on one socket connection with the exact frame:
+
+```text
+protocol 2 operations 2
+```
+
+The server replies `protocol 2 operations 2`. This opts in only to the
+operations-v2 extension; it does not change legacy `dispatch` or `operate`.
+
+## Operation keys and recovery
+
+An operation key is `(generation, lease, sequence)`. `generation` is the
+session id returned by `identify`; a restarted WM has a different generation.
+The client owns its lease token and increasing sequence. It sends:
+
+```text
+operate2 <generation> <lease> <sequence> <action>
+result <generation> <lease> <sequence>
+```
+
+Only `grow_col` and `grow_col_pct` are accepted by this first observed
+implementation. Repeating an existing key returns its retained record. A
+sequence at or below the lease high-water mark is rejected after its record is
+evicted, so retrying never means execute again. A client timeout is not an
+operation deadline: clients recover with `result` using the same key.
+
+Records are bounded to 256 operations, 64 leases and 64 window instances per
+operation. The per-window set is fixed when the action is admitted. If it cannot
+be represented within those bounds, the operation is `unavailable`; it is never
+reported as a partial match. Evicted records also return `unavailable`.
+
+## Execution and observation
+
+Execution and observation are independent fields. Execution states are
+`queued`, `running`, `completed_changed`, `completed_unchanged`, `rejected`,
+`failed`, `cancelled` and `expired`. Observation states are `pending`, `matched`,
+`mismatch`, `target_closed`, `superseded`, `timeout` and `unavailable`.
+
+For each affected tiled window the record contains its generation-scoped
+incarnation, XID, pre-operation server geometry, expected wire geometry,
+request sequence, observed geometry and status. Maverick allocates a fresh
+incarnation on each management lifecycle and invalidates it on unmanage. A
+reused XID therefore does not compare equal to an old operation target.
+
+`matched` means that Maverick received a non-synthetic, root-targeted X11
+`ConfigureNotify` for that exact managed incarnation, with an X11 sequence at
+or after the operation's `ConfigureWindow` request, and the full reported
+`x`, `y`, `width`, `height` and border width equalled the geometry sent by the
+reconciler. Every member of the fixed affected set must match. This is evidence
+of server geometry at the event's point in the request stream. It does not prove
+application rendering or that geometry remained unchanged afterward.
+
+`ConfigureNotify` is used with the same X11 connection's request sequence and
+only after Maverick's configure request was issued and flushed. The WM thread
+continues draining X11 and control events; it does not wait for a separate
+observer or a blocking round trip. A later successful operation that changes a
+still-pending target marks the earlier evidence `superseded`. Destruction marks
+that instance `target_closed`. Pending observations expire after 750 ms.
+
+An operation that issues no configure request, such as a zero delta or a
+single-column resize at its bound, is `completed_unchanged`; its observation
+is `unavailable` because there is no post-operation server event to establish a
+new observation interval. The earlier geometry remains in `before` and is not
+misrepresented as a post-operation observation.

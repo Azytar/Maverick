@@ -52,6 +52,8 @@ use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::mpsc::{sync_channel, Receiver, SyncSender, TrySendError};
 use std::sync::{Arc, Mutex, MutexGuard, TryLockError};
 
+use crate::operations::{OperationEvidence, OperationKey};
+
 /// Maximum queued control commands (server threads → WM thread).
 ///
 /// Each entry is a tiny enum + short `String` (<64 B action). 128 bounds the
@@ -89,6 +91,17 @@ pub enum ControlCommand {
         request_id: u64,
         action: String,
         reply: SyncSender<String>,
+    },
+    /// Protocol-v2 operations-v2 request, carrying generation, lease and sequence.
+    OperationV2 {
+        key: OperationKey,
+        action: String,
+        reply: SyncSender<String>,
+    },
+    /// Recover retained historical evidence without querying current X11 state.
+    OperationResult {
+        key: OperationKey,
+        reply: SyncSender<Option<OperationEvidence>>,
     },
     /// A structured read-only query ("workspaces", "tree", "focused", …).
     /// The WM answers by sending the result JSON through `reply`; the server

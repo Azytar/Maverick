@@ -374,6 +374,19 @@ impl WindowManager {
                     };
                     let _ = reply.send(result);
                 }
+                maverick_sys::ControlCommand::OperationV2 { key, action, reply } => {
+                    let result = self.run_operation_v2(key, &action);
+                    let _ = reply.send(result);
+                }
+                maverick_sys::ControlCommand::OperationResult { key, reply } => {
+                    self.operation_history.expire(std::time::Instant::now());
+                    let result = if key.generation == self.session_id {
+                        self.operation_history.get(key).cloned()
+                    } else {
+                        None
+                    };
+                    let _ = reply.send(result);
+                }
                 maverick_sys::ControlCommand::Query { topic, reply } => {
                     // Answer structured queries from live state; the client is
                     // blocked on the channel until the reply lands. State is
@@ -388,6 +401,238 @@ impl WindowManager {
             }
         }
         Ok(())
+    }
+
+    #[cfg(feature = "control-ipc")]
+    fn run_operation_v2(&mut self, key: maverick_sys::OperationKey, line: &str) -> String {
+        use maverick_sys::{Admission, ExecutionState, ObservationState, OperationEvidence};
+
+        let rejected = |reason: &str| OperationEvidence {
+            generation: key.generation.clone(),
+            lease: key.lease,
+            sequence: key.sequence,
+            execution: ExecutionState::Rejected,
+            observation: ObservationState::Unavailable,
+            reason: Some(reason.to_string()),
+            windows: Vec::new(),
+        };
+        if key.generation != self.session_id {
+            return rejected("generation_mismatch").to_json();
+        }
+        if key.lease == 0 || key.sequence == 0 {
+            return rejected("invalid_lease_or_sequence").to_json();
+        }
+        let admission = self
+            .operation_history
+            .admit(&key, std::time::Instant::now());
+        match admission {
+            Admission::Duplicate(record) => return record.to_json(),
+            Admission::OldSequence => return rejected("old_sequence").to_json(),
+            Admission::LeaseLimit => return rejected("lease_limit").to_json(),
+            Admission::New => {}
+        }
+        let Some(action) = parse_action(line) else {
+            let record = rejected("unknown_action");
+            self.operation_history.insert(key, record.clone());
+            return record.to_json();
+        };
+        if !matches!(
+            action,
+            crate::types::Action::GrowCol(_) | crate::types::Action::GrowColPct(_)
+        ) {
+            let record = rejected("action_not_observable");
+            self.operation_history.insert(key, record.clone());
+            return record.to_json();
+        }
+        let Some((capture, old_weight, blocked)) = self.grow_column_capture() else {
+            let record = rejected("no_target_column");
+            self.operation_history.insert(key, record.clone());
+            return record.to_json();
+        };
+        if blocked {
+            let record = rejected("fullscreen_policy");
+            self.operation_history.insert(key, record.clone());
+            return record.to_json();
+        }
+
+        self.active_operation = Some(capture);
+        if let Err(error) = self.do_action(action) {
+            self.active_operation = None;
+            let mut record = rejected("execution_failed");
+            record.execution = ExecutionState::Failed;
+            record.reason = Some(error.to_string());
+            self.operation_history.insert(key, record.clone());
+            return record.to_json();
+        }
+        if let Err(error) = self
+            .flush_pending()
+            .and_then(|()| self.conn.flush().map_err(Into::into))
+        {
+            self.active_operation = None;
+            let mut record = rejected("reconciliation_failed");
+            record.execution = ExecutionState::Failed;
+            record.reason = Some(error.to_string());
+            self.operation_history.insert(key, record.clone());
+            return record.to_json();
+        }
+        let capture =
+            self.active_operation
+                .take()
+                .unwrap_or_else(|| super::ActiveOperationCapture {
+                    before: std::collections::BTreeMap::new(),
+                    requests: std::collections::HashMap::new(),
+                    overflow: true,
+                });
+        let changed_instances: Vec<_> = capture
+            .before
+            .iter()
+            .filter_map(|(win, (instance, before))| {
+                let expected = capture.requests.get(win).map(|(_, geom)| geom);
+                (expected.is_some() && before.as_ref() != expected.copied().as_ref())
+                    .then_some(instance.clone())
+            })
+            .collect();
+        if !changed_instances.is_empty() {
+            self.operation_history.supersede(&changed_instances);
+        }
+        let new_weight = self.focused_column_weight();
+        let execution = if new_weight.is_some_and(|new| old_weight != new) {
+            ExecutionState::CompletedChanged
+        } else {
+            ExecutionState::CompletedUnchanged
+        };
+        let mut windows = Vec::with_capacity(capture.before.len());
+        let mut unavailable = capture.overflow;
+        for (win, (instance, before)) in capture.before {
+            let (request_sequence, expected) =
+                if let Some((sequence, expected)) = capture.requests.get(&win) {
+                    (Some(*sequence), *expected)
+                } else if let Some(client) = self.engine.state.clients.get(&win) {
+                    unavailable = true;
+                    (
+                        None,
+                        maverick_sys::Geometry {
+                            x: client.geom.x,
+                            y: client.geom.y,
+                            width: client.geom.w,
+                            height: client.geom.h,
+                            border_width: client.border_w,
+                        },
+                    )
+                } else {
+                    unavailable = true;
+                    (
+                        None,
+                        before.unwrap_or(maverick_sys::Geometry {
+                            x: 0,
+                            y: 0,
+                            width: 0,
+                            height: 0,
+                            border_width: 0,
+                        }),
+                    )
+                };
+            windows.push(maverick_sys::WindowEvidence {
+                instance,
+                before,
+                expected,
+                request_sequence,
+                observed: None,
+                observed_sequence: None,
+                status: if request_sequence.is_some() {
+                    ObservationState::Pending
+                } else {
+                    ObservationState::Unavailable
+                },
+            });
+        }
+        let observation = if unavailable || windows.is_empty() {
+            ObservationState::Unavailable
+        } else {
+            ObservationState::Pending
+        };
+        let record = OperationEvidence {
+            generation: key.generation.clone(),
+            lease: key.lease,
+            sequence: key.sequence,
+            execution,
+            observation,
+            reason: None,
+            windows,
+        };
+        self.operation_history.insert(key, record.clone());
+        record.to_json()
+    }
+
+    #[cfg(feature = "control-ipc")]
+    fn grow_column_capture(&self) -> Option<(super::ActiveOperationCapture, f32, bool)> {
+        let monitor = self.engine.state.monitors.get(self.engine.state.sel_mon)?;
+        let workspace = monitor.ws();
+        if workspace.columns.is_empty() {
+            return None;
+        }
+        let column_index = workspace
+            .focus
+            .column_idx
+            .min(workspace.columns.len().saturating_sub(1));
+        let column = &workspace.columns[column_index];
+        let blocked = monitor
+            .focused
+            .and_then(|win| self.engine.state.clients.get(&win))
+            .is_some_and(crate::types::Client::is_fullscreen)
+            || column.windows.iter().any(|win| {
+                self.engine
+                    .state
+                    .clients
+                    .get(win)
+                    .is_some_and(crate::types::Client::is_fullscreen)
+            });
+        let mut before = std::collections::BTreeMap::new();
+        let mut overflow = false;
+        for win in workspace
+            .columns
+            .iter()
+            .flat_map(|item| item.windows.iter().copied())
+        {
+            if before.len() >= maverick_sys::operations::OPERATION_WINDOW_CAP {
+                overflow = true;
+                break;
+            }
+            let Some(instance) = self.window_instance(win) else {
+                overflow = true;
+                continue;
+            };
+            let observed = self
+                .server_geometry
+                .get(&win)
+                .and_then(|(incarnation, _, geom)| {
+                    (*incarnation == instance.incarnation).then_some(*geom)
+                });
+            before.insert(win, (instance.clone(), observed));
+        }
+        if overflow {
+            before.clear();
+        }
+        Some((
+            super::ActiveOperationCapture {
+                before,
+                requests: std::collections::HashMap::new(),
+                overflow,
+            },
+            column.weight,
+            blocked,
+        ))
+    }
+
+    #[cfg(feature = "control-ipc")]
+    fn focused_column_weight(&self) -> Option<f32> {
+        let monitor = self.engine.state.monitors.get(self.engine.state.sel_mon)?;
+        let workspace = monitor.ws();
+        let index = workspace
+            .focus
+            .column_idx
+            .min(workspace.columns.len().saturating_sub(1));
+        workspace.columns.get(index).map(|column| column.weight)
     }
 
     /// Re-read the user TOML (the same fail-safe loader used at startup) and

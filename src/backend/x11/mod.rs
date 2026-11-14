@@ -133,12 +133,21 @@ const KBD_REFRESH_DELAY: std::time::Duration = std::time::Duration::from_millis(
 ///
 /// `keyboard` and `shutdown` are absolute deadlines. `None` throughout means
 /// "no deadline", i.e. block until something happens.
+#[cfg(test)]
 fn wait_timeout(
     keyboard: Option<Instant>,
     shutdown: Option<Instant>,
 ) -> Option<std::time::Duration> {
+    wait_timeout_with_observation(keyboard, shutdown, None)
+}
+
+fn wait_timeout_with_observation(
+    keyboard: Option<Instant>,
+    shutdown: Option<Instant>,
+    observation: Option<Instant>,
+) -> Option<std::time::Duration> {
     let mut timeout = None;
-    for deadline in [keyboard, shutdown].into_iter().flatten() {
+    for deadline in [keyboard, shutdown, observation].into_iter().flatten() {
         let left = deadline.saturating_duration_since(Instant::now());
         timeout = Some(timeout.map_or(left, |current: std::time::Duration| current.min(left)));
     }
@@ -282,6 +291,20 @@ pub struct WindowManager {
     /// JSON on every loop iteration.
     #[cfg(feature = "control-ipc")]
     last_state_json: String,
+    #[cfg(feature = "control-ipc")]
+    /// Window-instance identity survives layout changes and is retired on unmanage.
+    window_incarnations: std::collections::HashMap<Window, u64>,
+    #[cfg(feature = "control-ipc")]
+    next_window_incarnation: u64,
+    #[cfg(feature = "control-ipc")]
+    /// Last server-reported geometry paired with the window incarnation.
+    server_geometry: std::collections::HashMap<Window, (u64, u64, maverick_sys::Geometry)>,
+    #[cfg(feature = "control-ipc")]
+    /// Operation history is owned by the event-loop thread; the control server
+    /// can only request snapshots through the bounded command queue.
+    operation_history: maverick_sys::OperationHistory,
+    #[cfg(feature = "control-ipc")]
+    active_operation: Option<ActiveOperationCapture>,
     /// External dock windows we currently reserve space for, mapped to the
     /// monitor index whose `reserved_regions` hold their reservation. Used to
     /// remove the reservation exactly when the dock is destroyed/unmapped.
@@ -342,6 +365,16 @@ pub struct WindowManager {
     /// The direction list (not a net count) keeps edge clamping exact.
     wheel_steps: Vec<Dir>,
     overviews: BTreeMap<usize, overview::Overview>,
+}
+
+#[cfg(feature = "control-ipc")]
+struct ActiveOperationCapture {
+    before: std::collections::BTreeMap<
+        Window,
+        (maverick_sys::WindowInstance, Option<maverick_sys::Geometry>),
+    >,
+    requests: std::collections::HashMap<Window, (u64, maverick_sys::Geometry)>,
+    overflow: bool,
 }
 
 /// The layout, stacking and pointer work owed by input, drained once per turn.
@@ -473,6 +506,9 @@ impl WindowManager {
                         self.pending.mark(mi, None);
                     }
                 }
+                #[cfg(feature = "control-ipc")]
+                self.on_configure_notify(e, sequence)?;
+                #[cfg(not(feature = "control-ipc"))]
                 self.on_configure_notify(e)?;
             }
             Event::ConfigureRequest(e) => self.on_configure_request(e)?,
@@ -816,6 +852,8 @@ impl WindowManager {
         while let Some((ev, sequence)) = self.conn.poll_for_event_with_sequence()? {
             self.dispatch(ev, sequence)?;
         }
+        #[cfg(feature = "control-ipc")]
+        self.operation_history.expire(Instant::now());
 
         // Settle before blocking, for the same reason the events above were
         // dispatched with geometry from the previous turn already current: a
@@ -845,7 +883,15 @@ impl WindowManager {
         let timeout = if buffered.is_some() {
             Some(std::time::Duration::ZERO)
         } else {
-            wait_timeout(self.kbd_refresh_due, self.shutdown_deadline)
+            #[cfg(feature = "control-ipc")]
+            let observation_deadline = self.operation_history.next_deadline();
+            #[cfg(not(feature = "control-ipc"))]
+            let observation_deadline = None;
+            wait_timeout_with_observation(
+                self.kbd_refresh_due,
+                self.shutdown_deadline,
+                observation_deadline,
+            )
         };
         if let Some((event, sequence)) = buffered {
             self.dispatch(event, sequence)?;
@@ -871,6 +917,8 @@ impl WindowManager {
             while let Some((ev, sequence)) = self.conn.poll_for_event_with_sequence()? {
                 self.dispatch(ev, sequence)?;
             }
+            #[cfg(feature = "control-ipc")]
+            self.operation_history.expire(Instant::now());
         }
 
         // One regrab per burst of keyboard-change notifications (see
@@ -1146,6 +1194,16 @@ impl WindowManager {
             hub: None,
             #[cfg(feature = "control-ipc")]
             last_state_json: String::new(),
+            #[cfg(feature = "control-ipc")]
+            window_incarnations: std::collections::HashMap::new(),
+            #[cfg(feature = "control-ipc")]
+            next_window_incarnation: 0,
+            #[cfg(feature = "control-ipc")]
+            server_geometry: std::collections::HashMap::new(),
+            #[cfg(feature = "control-ipc")]
+            operation_history: maverick_sys::OperationHistory::default(),
+            #[cfg(feature = "control-ipc")]
+            active_operation: None,
             docks: std::collections::HashMap::new(),
             pointer_guard_until: None,
             ptr_truth: PointerTruth::default(),

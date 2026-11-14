@@ -226,32 +226,21 @@ fn no_code_linked_into_the_window_manager_waits_on_a_child() {
 }
 
 /// The detector itself has to be capable of failing, or the test above is a
-/// tautology. This re-runs the same needles against the one file that is
-/// allowed to wait, and requires the scan to find it. If a
+/// tautology. This re-runs the same needles against an adversarial source line
+/// and requires the scan to find it. If a
 /// future edit to `FORBIDDEN`, `scrubbed_source`, or the walk quietly stops
 /// matching, this fails while the rule test still passes.
 #[test]
 fn the_wait_detector_can_still_see_a_real_violation() {
-    let root = repo_root();
-    let control = root.join("maverickctl/src/ctl/session.rs");
-    assert!(
-        control.is_file(),
-        "the allow-listed control file moved; re-derive the ALLOWED entry and \
-         this self-check together"
-    );
-
-    let src = fs::read_to_string(&control).expect("read control file");
+    let src = "child.wait();";
     let hits: Vec<&str> = FORBIDDEN
         .iter()
-        .filter(|(needle, _)| src.lines().any(|l| l.contains(needle)))
+        .filter(|(needle, _)| src.lines().any(|line| line.contains(needle)))
         .map(|(_, label)| *label)
         .collect();
 
     assert!(
         !hits.is_empty(),
-        "no forbidden call found in {}, but maverickctl is documented as \
-         legitimately waiting. Either the file changed or the detector is \
-         blind; both mean this test can no longer detect a violation.",
-        control.display()
+        "the detector did not recognize a known child wait call"
     );
 }

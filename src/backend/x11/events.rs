@@ -287,6 +287,7 @@ impl WindowManager {
     pub(super) fn on_configure_notify(
         &mut self,
         e: ConfigureNotifyEvent,
+        #[cfg(feature = "control-ipc")] sequence: u64,
     ) -> Result<(), Box<dyn std::error::Error>> {
         if e.window == self.root {
             self.handle_monitor_change()?;
@@ -320,6 +321,19 @@ impl WindowManager {
         if e.event == self.root {
             let reported = Rect::new(e.x as i32, e.y as i32, e.width as u32, e.height as u32);
             let reported_bw = e.border_width as u32;
+            #[cfg(feature = "control-ipc")]
+            if let Some(instance) = self.window_instance(e.window) {
+                let geometry = maverick_sys::Geometry {
+                    x: i32::from(e.x),
+                    y: i32::from(e.y),
+                    width: u32::from(e.width),
+                    height: u32::from(e.height),
+                    border_width: reported_bw,
+                };
+                self.server_geometry
+                    .insert(e.window, (instance.incarnation, sequence, geometry));
+                self.operation_history.observe(instance, sequence, geometry);
+            }
             // Observability-only: mirror the *real* geometry X11 reported back.
             // Never read for layout/focus/overlay decisions.
             let model = if let Some(c) = self.engine.state.clients.get_mut(&e.window) {

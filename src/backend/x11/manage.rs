@@ -135,6 +135,9 @@ impl WindowManager {
 
         let mut unmanaged = false;
         let transient_reply;
+        #[cfg(feature = "control-ipc")]
+        #[cfg(feature = "control-ipc")]
+        let initial_server_geometry;
 
         // Pipeline all property reads — fire all requests before any reply.
         // Scoped so Cookies (which borrow self.conn) are dropped before &mut self calls below.
@@ -207,6 +210,8 @@ impl WindowManager {
                 18,
             )?;
 
+            #[cfg(feature = "control-ipc")]
+            let geometry_sequence = c_geometry.sequence_number();
             let geom_r = match c_geometry.reply() {
                 Ok(g) => g,
                 Err(e) => {
@@ -214,6 +219,19 @@ impl WindowManager {
                     return Ok(());
                 }
             };
+            #[cfg(feature = "control-ipc")]
+            {
+                initial_server_geometry = Some((
+                    maverick_sys::Geometry {
+                        x: i32::from(geom_r.x),
+                        y: i32::from(geom_r.y),
+                        width: u32::from(geom_r.width),
+                        height: u32::from(geom_r.height),
+                        border_width: u32::from(geom_r.border_width),
+                    },
+                    geometry_sequence,
+                ));
+            }
             client.geom = Rect::new(
                 geom_r.x as i32,
                 geom_r.y as i32,
@@ -511,6 +529,8 @@ impl WindowManager {
         let is_fl = client.is_float();
 
         self.engine.state.add_client(client);
+        #[cfg(feature = "control-ipc")]
+        self.register_window_incarnation(win, initial_server_geometry)?;
 
         // Resolved from the client's own `ViewId`: a hotplug or a reload between
         // construction and placement must not drop the window into a View that
@@ -707,6 +727,12 @@ impl WindowManager {
             Some(c) => c,
             None => return Ok(()),
         };
+        #[cfg(feature = "control-ipc")]
+        if let Some(instance) = self.window_instance(win) {
+            self.operation_history.close_window(instance);
+            self.window_incarnations.remove(&win);
+            self.server_geometry.remove(&win);
+        }
         // Drop the reconciler's record of this window so a remap re-emits a full
         // configure (its previous applied rect is no longer valid).
         self.applied.forget(win);
@@ -1397,5 +1423,33 @@ impl WindowManager {
             AtomEnum::ATOM,
             &state_atoms,
         );
+    }
+
+    #[cfg(feature = "control-ipc")]
+    fn register_window_incarnation(
+        &mut self,
+        win: Window,
+        initial_geometry: Option<(maverick_sys::Geometry, u64)>,
+    ) -> Result<(), Box<dyn std::error::Error>> {
+        let incarnation = self
+            .next_window_incarnation
+            .checked_add(1)
+            .ok_or_else(|| std::io::Error::other("window incarnation counter exhausted"))?;
+        self.next_window_incarnation = incarnation;
+        self.window_incarnations.insert(win, incarnation);
+        if let Some((geometry, sequence)) = initial_geometry {
+            self.server_geometry
+                .insert(win, (incarnation, sequence, geometry));
+        }
+        Ok(())
+    }
+
+    #[cfg(feature = "control-ipc")]
+    pub(super) fn window_instance(&self, win: Window) -> Option<maverick_sys::WindowInstance> {
+        Some(maverick_sys::WindowInstance {
+            generation: self.session_id.clone(),
+            incarnation: *self.window_incarnations.get(&win)?,
+            xid: win,
+        })
     }
 }
