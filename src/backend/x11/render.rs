@@ -971,13 +971,21 @@ impl WindowManager {
                 height: wire_h,
                 border_width: wire_bw,
             };
+            let current_instance = self.window_instance(win);
+            let mut focus_configured_instance = None;
             if let Some(active) = &mut self.active_operation {
                 if active.before.contains_key(&win) {
                     active.requests.insert(win, (request_sequence, expected));
+                } else if active.focus.is_some() {
+                    focus_configured_instance = current_instance.clone();
                 } else {
                     active.overflow = true;
                 }
-            } else if let Some(instance) = self.window_instance(win) {
+            } else if let Some(instance) = current_instance {
+                self.operation_history
+                    .supersede_at(&instance, request_sequence);
+            }
+            if let Some(instance) = focus_configured_instance {
                 self.operation_history
                     .supersede_at(&instance, request_sequence);
             }
@@ -1231,7 +1239,19 @@ impl WindowManager {
             let stamp = x11rb::CURRENT_TIME;
             trace!("focus_request", "window={w:#x} direct={wants_input}");
             if wants_input {
-                let _ = self.conn.set_input_focus(InputFocus::PARENT, w, stamp);
+                if let Ok(_cookie) = self.conn.set_input_focus(InputFocus::PARENT, w, stamp) {
+                    #[cfg(feature = "control-ipc")]
+                    if let Some(focus) = self
+                        .active_operation
+                        .as_mut()
+                        .and_then(|operation| operation.focus.as_mut())
+                        .filter(|focus| focus.expected.xid == w)
+                    {
+                        if focus.request_sequence.is_none() {
+                            focus.request_sequence = Some(_cookie.sequence_number());
+                        }
+                    }
+                }
                 // A direct request supersedes any outstanding root offer.
                 self.root_focus_pending = None;
             } else {
@@ -1426,6 +1446,18 @@ impl WindowManager {
         }
 
         Ok(())
+    }
+
+    #[cfg(feature = "control-ipc")]
+    pub(super) fn record_focus_request(&mut self, win: Window, sequence: u64) {
+        if let Some(focus) = self
+            .active_operation
+            .as_mut()
+            .and_then(|operation| operation.focus.as_mut())
+            .filter(|focus| focus.expected.xid == win && focus.request_sequence.is_none())
+        {
+            focus.request_sequence = Some(sequence);
+        }
     }
 
     pub(super) fn unfocus(&mut self, win: Window) -> Result<(), Box<dyn std::error::Error>> {

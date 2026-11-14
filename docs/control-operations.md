@@ -46,6 +46,26 @@ other operations. `result` remains usable with the plain operations-v2
 negotiation. Cancellation can be combined explicitly with
 `protocol 2 operations 2 fullscreen 1 cancel 1`.
 
+Targeted focus is negotiated independently with
+`protocol 2 operations 2 focus 1` (or `focus 1 cancel 1`) and sent as:
+
+```text
+focus_window2 <generation> <lease> <sequence> <xid>
+```
+
+The result carries separate `focus` evidence. `expected` identifies the
+generation-scoped managed window incarnation; `request_sequence` orders the
+WM's direct `SetInputFocus` request or its `WM_TAKE_FOCUS` offer marker;
+`observed` identifies the managed instance named by a real Normal `FocusIn`
+event, and `observed_sequence` records its X11 ordering. `matched` requires the
+event to name the same incarnation at or after that request. A destroyed target
+is `target_closed`, a conflicting post-request focus event is `mismatch`, a
+later focus request can make pending evidence `superseded`, and a client that
+does not produce a correlatable FocusIn remains `timeout` or `unavailable`.
+Repeating the current focus may produce no new FocusIn; such an unchanged
+operation is not given fabricated observation evidence. The WM continues to
+drain X11 events without waiting on a client-side coordinator.
+
 Targeted column resize is negotiated independently with
 `protocol 2 operations 2 resize 1` (or its `cancel 1` form), then sent as:
 

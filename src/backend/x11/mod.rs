@@ -377,7 +377,15 @@ struct ActiveOperationCapture {
         (maverick_sys::WindowInstance, Option<maverick_sys::Geometry>),
     >,
     requests: std::collections::HashMap<Window, (u64, maverick_sys::Geometry)>,
+    focus: Option<ActiveFocusCapture>,
     overflow: bool,
+}
+
+#[cfg(feature = "control-ipc")]
+struct ActiveFocusCapture {
+    before: Option<maverick_sys::WindowInstance>,
+    expected: maverick_sys::WindowInstance,
+    request_sequence: Option<u64>,
 }
 
 /// The layout, stacking and pointer work owed by input, drained once per turn.
@@ -517,7 +525,7 @@ impl WindowManager {
             Event::ConfigureRequest(e) => self.on_configure_request(e)?,
             Event::DestroyNotify(e) => self.on_destroy(e)?,
             Event::EnterNotify(e) => self.on_enter(e)?,
-            Event::FocusIn(e) => self.on_focus_in(e)?,
+            Event::FocusIn(e) => self.on_focus_in(e, sequence)?,
             Event::FocusOut(e) => self.on_focus_out(e)?,
             Event::KeyPress(e) => {
                 if crate::log::config_trace_enabled() {

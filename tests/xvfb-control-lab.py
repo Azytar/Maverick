@@ -757,37 +757,6 @@ def main():
             for geom in [constrained_floats[client.xid]["geom"]]
         ), constrained_floats
 
-        if MAVERICKCTL.is_file():
-            with MCPClient(MAVERICKCTL, env) as mcp:
-                mcp_identity = mcp.call("identify_instance", {"session": session_id})
-                assert mcp_identity["wm_generation"] == generation, mcp_identity
-                mcp_resize_xid = int(ids[-1])
-                mcp_resize_delta = (
-                    -100 if query_x11_geometry(env, mcp_resize_xid)["width"] > 600 else 100
-                )
-                mcp_submit = mcp.call(
-                    "resize_window_column",
-                    {"session": session_id, "generation": generation,
-                     "xid": mcp_resize_xid, "delta_pixels": mcp_resize_delta,
-                     "lease": 48114, "sequence": 1},
-                )
-                assert mcp_submit["execution"] == "completed_changed", mcp_submit
-                mcp_evidence = wait_for(
-                    lambda: (value if (value := mcp.call(
-                        "operation_result",
-                        {"session": session_id, "generation": generation,
-                         "lease": 48114, "sequence": 1},
-                    ))["observation"] != "pending" else None),
-                    "MCP operation evidence did not settle",
-                )
-                assert mcp_evidence["observation"] == "matched", mcp_evidence
-                assert len(mcp_evidence["windows"]) >= 2, mcp_evidence
-                assert all(item["status"] == "matched" for item in mcp_evidence["windows"]), mcp_evidence
-                assert all(item["expected"] == item["observed"] for item in mcp_evidence["windows"]), mcp_evidence
-                assert json.loads(send(
-                    sock_path, f"result {generation} 48114 1", v2=True
-                )) == mcp_evidence
-
         lease = 48102
         delayed_socket, delayed_reader = begin_v2(
             sock_path, f"operate2 {generation} {lease} 1 grow_col 80"
@@ -1087,6 +1056,79 @@ def main():
         )
         assert targeted_leave["execution"] == "completed_changed", targeted_leave
         assert targeted_leave["observation"] == "matched", targeted_leave
+
+        if MAVERICKCTL.is_file():
+            with MCPClient(MAVERICKCTL, env) as mcp:
+                mcp_identity = mcp.call("identify_instance", {"session": session_id})
+                assert mcp_identity["wm_generation"] == generation, mcp_identity
+                mcp_resize_xid = int(ids[-1])
+                mcp_resize_delta = (
+                    -100 if query_x11_geometry(env, mcp_resize_xid)["width"] > 600 else 100
+                )
+                mcp_submit = mcp.call(
+                    "resize_window_column",
+                    {"session": session_id, "generation": generation,
+                     "xid": mcp_resize_xid, "delta_pixels": mcp_resize_delta,
+                     "lease": 48114, "sequence": 1},
+                )
+                assert mcp_submit["execution"] == "completed_changed", mcp_submit
+                mcp_evidence = wait_for(
+                    lambda: (value if (value := mcp.call(
+                        "operation_result",
+                        {"session": session_id, "generation": generation,
+                         "lease": 48114, "sequence": 1},
+                    ))["observation"] != "pending" else None),
+                    "MCP operation evidence did not settle",
+                )
+                assert mcp_evidence["observation"] == "matched", mcp_evidence
+                assert len(mcp_evidence["windows"]) >= 2, mcp_evidence
+                assert all(item["status"] == "matched" for item in mcp_evidence["windows"]), mcp_evidence
+                assert all(item["expected"] == item["observed"] for item in mcp_evidence["windows"]), mcp_evidence
+                assert json.loads(send(
+                    sock_path, f"result {generation} 48114 1", v2=True
+                )) == mcp_evidence
+                focus_before = json.loads(send(sock_path, "query focused"))["window"]
+                mcp_focus_xid = int(ids[0])
+                if mcp_focus_xid == focus_before:
+                    mcp_focus_xid = int(ids[-1])
+                mcp_focus_submit = mcp.call(
+                    "focus_window",
+                    {"session": session_id, "generation": generation,
+                     "xid": mcp_focus_xid, "lease": 48115, "sequence": 1},
+                )
+                assert mcp_focus_submit["execution"] == "completed_changed", mcp_focus_submit
+                mcp_focus_result = wait_for(
+                    lambda: (value if (value := mcp.call(
+                        "operation_result",
+                        {"session": session_id, "generation": generation,
+                         "lease": 48115, "sequence": 1},
+                    ))["observation"] != "pending" else None),
+                    "MCP focus evidence did not settle",
+                )
+                focus_evidence = mcp_focus_result["focus"]
+                assert mcp_focus_result["observation"] == "matched", mcp_focus_result
+                assert focus_evidence["status"] == "matched", mcp_focus_result
+                assert focus_evidence["expected"]["xid"] == mcp_focus_xid, mcp_focus_result
+                assert focus_evidence["observed"]["xid"] == mcp_focus_xid, mcp_focus_result
+                assert focus_evidence["observed_sequence"] >= focus_evidence["request_sequence"], mcp_focus_result
+                assert json.loads(send(sock_path, "query focused"))["window"] == mcp_focus_xid
+                if focus_before is not None:
+                    restore_focus = mcp.call(
+                        "focus_window",
+                        {"session": session_id, "generation": generation,
+                         "xid": focus_before, "lease": 48115, "sequence": 2},
+                    )
+                    assert restore_focus["execution"] == "completed_changed", restore_focus
+                    restored_focus = wait_for(
+                        lambda: (value if (value := mcp.call(
+                            "operation_result",
+                            {"session": session_id, "generation": generation,
+                             "lease": 48115, "sequence": 2},
+                        ))["observation"] != "pending" else None),
+                        "MCP focus restoration evidence did not settle",
+                    )
+                    assert restored_focus["observation"] == "matched", restored_focus
+                    assert json.loads(send(sock_path, "query focused"))["window"] == focus_before
 
         fullscreen_id = ids[-1]
         subprocess.run(

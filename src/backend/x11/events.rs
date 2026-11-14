@@ -986,6 +986,7 @@ impl WindowManager {
     pub(super) fn on_focus_in(
         &mut self,
         e: FocusInEvent,
+        _sequence: u64,
     ) -> Result<(), Box<dyn std::error::Error>> {
         if e.mode != NotifyMode::NORMAL {
             return Ok(());
@@ -993,6 +994,9 @@ impl WindowManager {
         if e.detail == NotifyDetail::INFERIOR || e.detail == NotifyDetail::POINTER {
             return Ok(());
         }
+        #[cfg(feature = "control-ipc")]
+        self.operation_history
+            .observe_focus(e.event, self.window_instance(e.event), _sequence);
         let logical = self.engine.state.monitors[self.engine.state.sel_mon].focused;
         if logical != Some(e.event) {
             // A queued notification can precede a newer selection or a client

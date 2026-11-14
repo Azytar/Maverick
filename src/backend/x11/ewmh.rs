@@ -353,11 +353,15 @@ impl WindowManager {
         )?;
         // PropertyNotify is stamped after the preceding focus request. Match
         // the request sequence so a superseded offer cannot use an older reply.
-        self.take_focus_pending = Some((win, cookie.sequence_number() as u16));
+        let request_sequence = cookie.sequence_number();
+        self.take_focus_pending = Some((win, request_sequence as u16));
+        drop(cookie);
+        #[cfg(feature = "control-ipc")]
+        self.record_focus_request(win, request_sequence);
         trace!(
             "focus_offer_pending",
             "window={win:#x} sequence={}",
-            cookie.sequence_number()
+            request_sequence
         );
         Ok(())
     }

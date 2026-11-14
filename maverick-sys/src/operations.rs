@@ -61,6 +61,20 @@ pub struct WindowEvidence {
     pub status: ObservationState,
 }
 
+/// X11 focus evidence for a targeted focus operation.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FocusEvidence {
+    pub before: Option<WindowInstance>,
+    pub expected: WindowInstance,
+    pub request_sequence: Option<u64>,
+    /// Earliest later focus request that can supersede attribution.
+    pub superseded_sequence: Option<u64>,
+    pub observed_xid: Option<u32>,
+    pub observed: Option<WindowInstance>,
+    pub observed_sequence: Option<u64>,
+    pub status: ObservationState,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct OperationEvidence {
     pub generation: String,
@@ -70,6 +84,7 @@ pub struct OperationEvidence {
     pub observation: ObservationState,
     pub reason: Option<String>,
     pub windows: Vec<WindowEvidence>,
+    pub focus: Option<FocusEvidence>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
@@ -152,9 +167,43 @@ impl OperationEvidence {
             })
             .collect::<Vec<_>>()
             .join(",");
+        let focus = self.focus.as_ref().map_or_else(String::new, |focus| {
+            let instance = |value: &WindowInstance| {
+                format!(
+                    "{{\"generation\":{},\"incarnation\":{},\"xid\":{}}}",
+                    json_quote(&value.generation),
+                    value.incarnation,
+                    value.xid
+                )
+            };
+            format!(
+                ",\"focus\":{{\"before\":{},\"expected\":{},\
+                 \"request_sequence\":{},\"observed_xid\":{},\"observed\":{},\
+                 \"observed_sequence\":{},\"status\":{}}}",
+                focus
+                    .before
+                    .as_ref()
+                    .map_or_else(|| "null".to_string(), instance),
+                instance(&focus.expected),
+                focus
+                    .request_sequence
+                    .map_or_else(|| "null".into(), |v| v.to_string()),
+                focus
+                    .observed_xid
+                    .map_or_else(|| "null".into(), |v| v.to_string()),
+                focus
+                    .observed
+                    .as_ref()
+                    .map_or_else(|| "null".to_string(), instance),
+                focus
+                    .observed_sequence
+                    .map_or_else(|| "null".into(), |v| v.to_string()),
+                json_quote(focus.status.as_str()),
+            )
+        });
         format!(
             "{{\"generation\":{},\"lease\":{},\"sequence\":{},\
-             \"execution\":{},\"observation\":{},\"reason\":{},\"windows\":[{}]}}",
+             \"execution\":{},\"observation\":{},\"reason\":{},\"windows\":[{}]{} }}",
             json_quote(&self.generation),
             self.lease,
             self.sequence,
@@ -164,6 +213,7 @@ impl OperationEvidence {
                 .as_deref()
                 .map_or_else(|| "null".to_string(), json_quote),
             windows,
+            focus,
         )
     }
 }
@@ -177,7 +227,7 @@ struct LeaseState {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Admission {
     New,
-    Duplicate(OperationEvidence),
+    Duplicate(Box<OperationEvidence>),
     OldSequence,
     LeaseLimit,
 }
@@ -188,7 +238,7 @@ impl OperationHistory {
             now.saturating_duration_since(lease.last_seen) < OPERATION_LEASE_IDLE
         });
         if let Some(record) = self.entries.get(key) {
-            return Admission::Duplicate(record.clone());
+            return Admission::Duplicate(Box::new(record.clone()));
         }
         if let Some(lease) = self.leases.get_mut(&key.lease) {
             if key.sequence <= lease.highest_sequence {
@@ -223,6 +273,10 @@ impl OperationHistory {
             .windows
             .iter()
             .any(|window| window.status == ObservationState::Pending)
+            || record
+                .focus
+                .as_ref()
+                .is_some_and(|focus| focus.status == ObservationState::Pending)
         {
             self.deadlines
                 .insert(key.clone(), Instant::now() + OPERATION_OBSERVATION_TIMEOUT);
@@ -295,6 +349,10 @@ impl OperationHistory {
                 .windows
                 .iter()
                 .any(|window| window.status == ObservationState::Pending)
+                && !record
+                    .focus
+                    .as_ref()
+                    .is_some_and(|focus| focus.status == ObservationState::Pending)
             {
                 continue;
             }
@@ -305,6 +363,61 @@ impl OperationHistory {
             {
                 window.status = ObservationState::TargetClosed;
                 Self::refresh_aggregate(record);
+            }
+            if let Some(focus) = record.focus.as_mut().filter(|focus| {
+                focus.status == ObservationState::Pending && focus.expected == instance
+            }) {
+                focus.status = ObservationState::TargetClosed;
+                Self::refresh_aggregate(record);
+            }
+        }
+    }
+
+    /// Attribute a server FocusIn event to the original managed incarnation.
+    pub fn observe_focus(
+        &mut self,
+        observed_xid: u32,
+        observed: Option<WindowInstance>,
+        event_sequence: u64,
+    ) {
+        for record in self.entries.values_mut() {
+            let Some(focus) = record.focus.as_mut().filter(|focus| {
+                focus.status == ObservationState::Pending
+                    && focus
+                        .request_sequence
+                        .is_some_and(|sequence| event_sequence >= sequence)
+            }) else {
+                continue;
+            };
+            focus.observed_xid = Some(observed_xid);
+            focus.observed = observed.clone();
+            focus.observed_sequence = Some(event_sequence);
+            focus.status = if focus
+                .superseded_sequence
+                .is_some_and(|sequence| event_sequence >= sequence)
+            {
+                ObservationState::Superseded
+            } else if observed.as_ref() == Some(&focus.expected) {
+                ObservationState::Matched
+            } else {
+                ObservationState::Mismatch
+            };
+            Self::refresh_aggregate(record);
+        }
+    }
+
+    pub fn supersede_focus_at(&mut self, sequence: u64) {
+        for record in self.entries.values_mut() {
+            if let Some(focus) = record
+                .focus
+                .as_mut()
+                .filter(|focus| focus.status == ObservationState::Pending)
+            {
+                focus.superseded_sequence = Some(
+                    focus
+                        .superseded_sequence
+                        .map_or(sequence, |old| old.min(sequence)),
+                );
             }
         }
     }
@@ -375,11 +488,22 @@ impl OperationHistory {
                     .windows
                     .iter()
                     .any(|window| window.status == ObservationState::Pending)
+                    || record
+                        .focus
+                        .as_ref()
+                        .is_some_and(|focus| focus.status == ObservationState::Pending)
                 {
                     for window in &mut record.windows {
                         if window.status == ObservationState::Pending {
                             window.status = ObservationState::Timeout;
                         }
+                    }
+                    if let Some(focus) = record
+                        .focus
+                        .as_mut()
+                        .filter(|focus| focus.status == ObservationState::Pending)
+                    {
+                        focus.status = ObservationState::Timeout;
                     }
                     Self::refresh_aggregate(record);
                 }
@@ -392,6 +516,10 @@ impl OperationHistory {
     }
 
     fn refresh_aggregate(record: &mut OperationEvidence) {
+        if let Some(focus) = &record.focus {
+            record.observation = focus.status;
+            return;
+        }
         if record.windows.is_empty() {
             return;
         }
@@ -453,6 +581,7 @@ mod tests {
             observation: ObservationState::Pending,
             reason: None,
             windows: Vec::new(),
+            focus: None,
         };
         (key, record)
     }
@@ -482,6 +611,97 @@ mod tests {
             observed_sequence: None,
             status: ObservationState::Pending,
         }
+    }
+
+    fn focus_record(sequence: u64) -> (OperationKey, OperationEvidence, WindowInstance) {
+        let (key, mut evidence) = record(sequence);
+        let target = WindowInstance {
+            generation: key.generation.clone(),
+            incarnation: sequence,
+            xid: 0x42000 + sequence as u32,
+        };
+        evidence.focus = Some(FocusEvidence {
+            before: None,
+            expected: target.clone(),
+            request_sequence: Some(sequence * 10),
+            superseded_sequence: None,
+            observed_xid: None,
+            observed: None,
+            observed_sequence: None,
+            status: ObservationState::Pending,
+        });
+        (key, evidence, target)
+    }
+
+    #[test]
+    fn focus_observation_requires_a_post_request_event_for_the_same_incarnation() {
+        let mut history = OperationHistory::default();
+        let (key, evidence, target) = focus_record(1);
+        history.insert(key.clone(), evidence);
+
+        history.observe_focus(target.xid, Some(target.clone()), 9);
+        assert_eq!(
+            history
+                .get(key.clone())
+                .unwrap()
+                .focus
+                .as_ref()
+                .unwrap()
+                .status,
+            ObservationState::Pending
+        );
+        history.observe_focus(target.xid, Some(target.clone()), 10);
+        let result = history.get(key).unwrap();
+        let focus = result.focus.as_ref().unwrap();
+        assert_eq!(focus.status, ObservationState::Matched);
+        assert_eq!(focus.observed_sequence, Some(10));
+        assert_eq!(result.observation, ObservationState::Matched);
+        let json = crate::json::parse(&result.to_json()).unwrap();
+        assert_eq!(json.str_field("observation"), "matched");
+        assert_eq!(
+            json.get("focus").unwrap().num_field("observed_xid"),
+            u64::from(target.xid)
+        );
+    }
+
+    #[test]
+    fn focus_observation_rejects_a_reused_xid_from_a_new_incarnation() {
+        let mut history = OperationHistory::default();
+        let (key, evidence, old) = focus_record(2);
+        let mut replacement = old.clone();
+        replacement.incarnation += 1;
+        history.insert(key.clone(), evidence);
+
+        history.observe_focus(replacement.xid, Some(replacement), 20);
+        let result = history.get(key).unwrap();
+        assert_eq!(result.observation, ObservationState::Mismatch);
+        assert_eq!(
+            result.focus.as_ref().unwrap().status,
+            ObservationState::Mismatch
+        );
+    }
+
+    #[test]
+    fn focus_observation_preserves_prior_evidence_and_marks_later_events_superseded() {
+        let mut first_history = OperationHistory::default();
+        let (first_key, first, target) = focus_record(3);
+        first_history.insert(first_key.clone(), first);
+        first_history.supersede_focus_at(40);
+        first_history.observe_focus(target.xid, Some(target.clone()), 39);
+        assert_eq!(
+            first_history.get(first_key).unwrap().observation,
+            ObservationState::Matched
+        );
+
+        let mut second_history = OperationHistory::default();
+        let (second_key, second, target) = focus_record(4);
+        second_history.insert(second_key.clone(), second);
+        second_history.supersede_focus_at(50);
+        second_history.observe_focus(target.xid, Some(target), 50);
+        assert_eq!(
+            second_history.get(second_key).unwrap().observation,
+            ObservationState::Superseded
+        );
     }
 
     #[test]
@@ -547,7 +767,7 @@ mod tests {
         history.insert(key.clone(), value.clone());
         assert_eq!(
             history.admit(&key, now + Duration::from_millis(1)),
-            Admission::Duplicate(value)
+            Admission::Duplicate(Box::new(value))
         );
         let old = OperationKey {
             sequence: 2,
