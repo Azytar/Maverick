@@ -140,7 +140,11 @@ def main():
     )
     config = runtime / "config/maverick"
     config.mkdir(parents=True)
-    (config / "config.toml").write_text("[autostart]\ncommands = []\n")
+    # Non-zero borders exercise the X11 distinction between the configured
+    # client interior and the server's complete geometry observation.
+    (config / "config.toml").write_text(
+        "[general]\nborder_width = 4\n[autostart]\ncommands = []\n"
+    )
     children = []
     xlib_clients = []
 
@@ -192,6 +196,7 @@ def main():
         assert single["observation"] == "matched", single
         assert len(single["windows"]) == 1, single
         assert single["windows"][0]["expected"] == single["windows"][0]["observed"], single
+        assert single["windows"][0]["observed"]["border_width"] == 4, single
         subprocess.run(["xdotool", "windowclose", first_id], env=env, check=True)
         wait_for(
             lambda: not any(
@@ -259,6 +264,7 @@ def main():
         assert len(result["windows"]) >= 2, result
         assert all(item["status"] == "matched" for item in result["windows"]), result
         assert all(item["expected"] == item["observed"] for item in result["windows"]), result
+        assert all(item["observed"]["border_width"] == 4 for item in result["windows"]), result
         assert all(item["window"]["xid"] != hinted_client.xid for item in result["windows"]), result
         # The WM settled every X11 event while this client held its socket open
         # and did not read the operation reply.
