@@ -21,8 +21,8 @@ use crate::core::commands::{
     CollapseColumn, Command, CreateView, FocusDirection, FocusMonitor, FocusWindow, GrowColumn,
     KillWindow, MoveToWorkspace, MoveWindow, MoveWindowToMonitor, NewColumn, NextView,
     OverviewEnter, OverviewNav, PageSnap, PreviousView, Quit, Reload, RemoveView, Restart,
-    RestoreLayout, ReturnToOriginView, SetLayout, Spawn, ToggleFloat, ToggleFullscreen,
-    ToggleMaximize, ToggleOverview, ViewWorkspace, ViewportZoom,
+    RestoreLayout, ReturnToOriginView, SetFullscreen, SetLayout, Spawn, ToggleFloat,
+    ToggleFullscreen, ToggleMaximize, ToggleOverview, ViewWorkspace, ViewportZoom,
 };
 use crate::core::effect::Effect;
 use crate::core::event::{Event, EventBus, EventHandler};
@@ -269,6 +269,7 @@ impl Engine {
             Action::CloseWindow(win) => self.execute(KillWindow(win)),
             Action::ToggleFloatWindow(win) => self.execute(ToggleFloat(Some(win))),
             Action::ToggleFullscreenWindow(win) => self.execute(ToggleFullscreen(Some(win))),
+            Action::SetFullscreenWindow(win, on) => self.execute(SetFullscreen(win, on)),
             Action::Spawn(cmd) => self.execute(Spawn(cmd)),
             Action::Quit => self.execute(Quit),
             Action::Restart => self.execute(Restart),

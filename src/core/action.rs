@@ -96,6 +96,7 @@ pub fn name(a: &Action) -> &'static str {
         Action::CloseWindow(..) => "close_window",
         Action::ToggleFloatWindow(..) => "float_window",
         Action::ToggleFullscreenWindow(..) => "fullscreen_window",
+        Action::SetFullscreenWindow(..) => "set_fullscreen_window",
         Action::SetLayout(_) => "set_layout",
         Action::GrowCol(_) => "grow_col",
         Action::GrowColPct(_) => "grow_col_pct",
@@ -157,6 +158,17 @@ fn parse_window_id(s: &str) -> Option<WindowId> {
 fn dir_and_window(arg: &str) -> Option<(Dir, WindowId)> {
     let (dir, id) = arg.split_once(char::is_whitespace)?;
     Some((dir_from(dir)?, parse_window_id(id)?))
+}
+
+fn window_and_bool(arg: &str) -> Option<(WindowId, bool)> {
+    let (window, state) = arg.split_once(char::is_whitespace)?;
+    let window = parse_window_id(window)?;
+    let on = match state.trim() {
+        "true" => true,
+        "false" => false,
+        _ => return None,
+    };
+    Some((window, on))
 }
 
 /// Parse a finite float, rejecting the values `f32::from_str` admits but a
@@ -290,6 +302,10 @@ pub fn parse(input: &str) -> Option<Action> {
             .then(|| parse_window_id(arg))
             .flatten()
             .map(Action::ToggleFullscreenWindow),
+        "set_fullscreen_window" => has_arg
+            .then(|| window_and_bool(arg))
+            .flatten()
+            .map(|(win, on)| Action::SetFullscreenWindow(win, on)),
         "move_window" => has_arg
             .then(|| dir_and_window(arg))
             .flatten()
@@ -468,6 +484,10 @@ mod tests {
             (
                 Action::ToggleFullscreenWindow(0x42003),
                 "fullscreen_window:0x42003",
+            ),
+            (
+                Action::SetFullscreenWindow(0x42003, true),
+                "set_fullscreen_window:0x42003 true",
             ),
             (
                 Action::MoveWindow(Dir::Left, 0x42003),

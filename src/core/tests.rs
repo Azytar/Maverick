@@ -5130,6 +5130,33 @@ mod unit_tests {
     }
 
     #[test]
+    fn explicit_fullscreen_state_is_idempotent_for_a_window() {
+        use crate::types::Action;
+
+        let mut engine = setup_engine();
+        assert!(t_manage(&mut engine, 1));
+
+        let enter = engine.dispatch(Action::SetFullscreenWindow(1, true));
+        assert!(engine.state.clients[&1].is_fullscreen());
+        assert!(!enter.is_empty(), "the first set changes fullscreen state");
+
+        let repeat_enter = engine.dispatch(Action::SetFullscreenWindow(1, true));
+        assert!(engine.state.clients[&1].is_fullscreen());
+        assert!(repeat_enter.is_empty(), "setting true twice is idempotent");
+
+        let leave = engine.dispatch(Action::SetFullscreenWindow(1, false));
+        assert!(!engine.state.clients[&1].is_fullscreen());
+        assert!(
+            !leave.is_empty(),
+            "the first clear changes fullscreen state"
+        );
+
+        let repeat_leave = engine.dispatch(Action::SetFullscreenWindow(1, false));
+        assert!(!engine.state.clients[&1].is_fullscreen());
+        assert!(repeat_leave.is_empty(), "setting false twice is idempotent");
+    }
+
+    #[test]
     fn fullscreen_policy_accessors() {
         use crate::types::{Client, FullscreenPolicy, WinFlags};
         let mut c = Client::new(1, 0, ViewId::new(0));

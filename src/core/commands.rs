@@ -1304,6 +1304,27 @@ impl Command for ToggleFullscreen {
     }
 }
 
+/// Set one window's fullscreen state without toggling it when the requested
+/// state is already active.
+#[derive(Debug, Clone, Copy)]
+pub struct SetFullscreen(pub WindowId, pub bool);
+
+impl Command for SetFullscreen {
+    fn execute(&mut self, state: &mut State, cfg: &mut Cfg) -> CommandReport {
+        let (win, on) = (self.0, self.1);
+        let Some(client) = state.clients.get(&win) else {
+            return CommandReport::new(Vec::new());
+        };
+        if client.is_fullscreen() == on {
+            return CommandReport::new(Vec::new());
+        }
+
+        // Keep topology, snapshot restoration, camera handling, EWMH effects,
+        // and event publication on the existing fullscreen transition path.
+        ToggleFullscreen(Some(win)).execute(state, cfg)
+    }
+}
+
 #[derive(Debug, Clone, Copy)]
 pub struct RestoreLayout(pub Option<WindowId>);
 
