@@ -89,6 +89,7 @@ class DelayedOperationReply:
         self.workers = []
         self.errors = []
         self.delayed_disconnects = 0
+        self.delayed_request_seen = threading.Event()
 
     def __enter__(self):
         if self.upstream_path.exists():
@@ -156,6 +157,7 @@ class DelayedOperationReply:
                     and fields[3] == self.sequence
                 ):
                     delayed_response = True
+                    self.delayed_request_seen.set()
                     time.sleep(self.delay)
                 client.sendall(response)
         except (OSError, TimeoutError) as error:
@@ -712,10 +714,43 @@ def main():
             )
             assert cli_result["observation"] == "matched", cli_result
             assert all(item["expected"] == item["observed"] for item in cli_result["windows"]), cli_result
-            with DelayedOperationReply(sock_path, lease, 3):
-                timed_out_submit = subprocess.run(
+            with DelayedOperationReply(sock_path, lease, 3) as relay:
+                timed_out_process = subprocess.Popen(
                     [str(MAVERICKCTL), "resize-observed", session_id, "20", str(lease), "3"],
-                    env=env, text=True, capture_output=True, check=False,
+                    env=env, text=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                )
+                assert relay.delayed_request_seen.wait(timeout=2), (
+                    "control relay did not hold the coordinator response"
+                )
+                # Keep the request coordinator blocked past execution while the
+                # WM continues to consume X11 map and destroy events.
+                during_delay_client = XlibWindow(display, fixed_hints=True)
+                xlib_clients.append(during_delay_client)
+
+                def delayed_client_is_managed():
+                    tree = json.loads(send(sock_path, "query tree"))
+                    return any(
+                        window["id"] == during_delay_client.xid
+                        for monitor in tree["monitors"]
+                        for workspace in monitor["workspaces"]
+                        for window in workspace["floats"]
+                    )
+
+                wait_for(
+                    delayed_client_is_managed,
+                    "WM did not process X11 map while the coordinator response was delayed",
+                )
+                during_delay_client.destroy()
+                wait_for(
+                    lambda: not delayed_client_is_managed(),
+                    "WM did not process X11 destroy while the coordinator response was delayed",
+                )
+                timed_out_stdout, timed_out_stderr = timed_out_process.communicate(timeout=6)
+                timed_out_submit = subprocess.CompletedProcess(
+                    timed_out_process.args,
+                    timed_out_process.returncode,
+                    timed_out_stdout,
+                    timed_out_stderr,
                 )
             assert timed_out_submit.returncode == 0, (
                 timed_out_submit.stdout,
