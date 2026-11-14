@@ -272,6 +272,8 @@ fn main() {
     };
     #[cfg(feature = "control-ipc")]
     let sid = info.session_id.clone();
+    #[cfg(feature = "control-ipc")]
+    let wm_generation = maverick_sys::identity::new_session_id();
 
     // Export the session id so child processes (notably `maverickctl`) target
     // *this* instance by default, even when several Mavericks run on different
@@ -303,7 +305,8 @@ fn main() {
         if let Err(e) = maverick_sys::identity::write_meta(&info) {
             log::warn!("failed to write instance ficha: {e}");
         }
-        let identity_json = maverick_sys::control::identity_json(&info);
+        let identity_json =
+            maverick_sys::control::identity_json_with_generation(&info, &wm_generation);
         // The hub bridges the control-socket thread and the WM event loop: it
         // queues dispatched commands, caches the state snapshot, and fans out
         // events to `subscribe` clients.
@@ -341,6 +344,7 @@ fn main() {
             #[cfg(feature = "control-ipc")]
             {
                 manager.set_session_id(sid.clone());
+                manager.set_wm_generation(wm_generation.clone());
                 manager.set_hub(hub);
                 if let Some(server) = control {
                     manager.set_control(server);

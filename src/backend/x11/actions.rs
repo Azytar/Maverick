@@ -319,6 +319,11 @@ impl WindowManager {
         self.session_id = sid;
     }
 
+    #[cfg(feature = "control-ipc")]
+    pub fn set_wm_generation(&mut self, generation: String) {
+        self.wm_generation = generation;
+    }
+
     /// Attach the control hub bridging the socket thread and the WM loop, and
     /// subscribe the `HubEventSink` to the typed `EventBus` so domain events
     /// render onto the `subscribe` wire protocol.
@@ -380,7 +385,7 @@ impl WindowManager {
                 }
                 maverick_sys::ControlCommand::OperationResult { key, reply } => {
                     self.operation_history.expire(std::time::Instant::now());
-                    let result = if key.generation == self.session_id {
+                    let result = if key.generation == self.wm_generation {
                         self.operation_history.get(key).cloned()
                     } else {
                         None
@@ -416,7 +421,7 @@ impl WindowManager {
             reason: Some(reason.to_string()),
             windows: Vec::new(),
         };
-        if key.generation != self.session_id {
+        if key.generation != self.wm_generation {
             return rejected("generation_mismatch").to_json();
         }
         if key.lease == 0 || key.sequence == 0 {

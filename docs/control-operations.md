@@ -12,8 +12,9 @@ operations-v2 extension; it does not change legacy `dispatch` or `operate`.
 
 ## Operation keys and recovery
 
-An operation key is `(generation, lease, sequence)`. `generation` is the
-session id returned by `identify`; a restarted WM has a different generation.
+An operation key is `(generation, lease, sequence)`. `generation` is
+`wm_generation` returned by `identify`; it changes on every WM process start,
+including re-exec. `session_id` remains the stable socket and identity-file key.
 The client owns its lease token and increasing sequence. It sends:
 
 ```text

@@ -267,6 +267,9 @@ pub struct WindowManager {
     /// Session id (random, per-session) used as the control-socket/ficha key.
     #[cfg(feature = "control-ipc")]
     session_id: String,
+    /// Random process generation, distinct from the stable socket/session id.
+    #[cfg(feature = "control-ipc")]
+    wm_generation: String,
     /// Config file path that was loaded at boot (the --config override when
     /// given, otherwise the resolved XDG path, or `None` when the compiled
     /// defaults were used). `reload_config` re-reads this exact file: the
@@ -1187,6 +1190,8 @@ impl WindowManager {
             control: None,
             #[cfg(feature = "control-ipc")]
             session_id: String::new(),
+            #[cfg(feature = "control-ipc")]
+            wm_generation: String::new(),
             config_path,
             launch_args,
             shutdown_deadline: None,

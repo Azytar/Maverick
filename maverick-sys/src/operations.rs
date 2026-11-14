@@ -594,6 +594,28 @@ mod tests {
     }
 
     #[test]
+    fn geometry_mismatch_and_generation_change_cannot_match() {
+        let mut history = OperationHistory::default();
+        let (key, mut value) = record(1);
+        value.windows.push(window_evidence(10, 20));
+        history.insert(key.clone(), value);
+
+        let mut new_generation = window_evidence(10, 20).instance;
+        new_generation.generation = "generation-2".into();
+        history.observe(new_generation, 20, geometry(11));
+        assert_eq!(
+            history.get(key.clone()).unwrap().observation,
+            ObservationState::Pending
+        );
+
+        let old_instance = window_evidence(10, 20).instance;
+        history.observe(old_instance, 20, geometry(12));
+        let result = history.get(key).unwrap();
+        assert_eq!(result.observation, ObservationState::Mismatch);
+        assert_eq!(result.windows[0].observed, Some(geometry(12)));
+    }
+
+    #[test]
     fn destruction_and_superseding_are_scoped_to_the_exact_instance() {
         let mut history = OperationHistory::default();
         let (key, mut value) = record(1);

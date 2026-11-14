@@ -1,6 +1,8 @@
 #!/usr/bin/env python3
 """Stage-1 correlated-operation smoke lab; never connects to the host display."""
 import json
+import ctypes
+import ctypes.util
 import os
 import pathlib
 import shutil
@@ -11,6 +13,7 @@ import time
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 MAVERICK = pathlib.Path(os.environ.get("MAVERICK_BIN", ROOT / "target/debug/maverick"))
+MAVERICKCTL = pathlib.Path(os.environ.get("MAVERICKCTL_BIN", ROOT.parent / "maverickctl/target/release/maverickctl"))
 
 
 def free_display():
@@ -50,6 +53,37 @@ def wait_for(predicate, message, seconds=5):
     raise AssertionError(message)
 
 
+class XlibWindow:
+    """A real X11 client used to force resource-id reuse across connections."""
+
+    def __init__(self, display_name):
+        self.x11 = ctypes.CDLL(ctypes.util.find_library("X11"))
+        self.x11.XOpenDisplay.argtypes = [ctypes.c_char_p]
+        self.x11.XOpenDisplay.restype = ctypes.c_void_p
+        self.x11.XDefaultRootWindow.argtypes = [ctypes.c_void_p]
+        self.x11.XDefaultRootWindow.restype = ctypes.c_ulong
+        self.x11.XCreateSimpleWindow.argtypes = [
+            ctypes.c_void_p, ctypes.c_ulong, ctypes.c_int, ctypes.c_int,
+            ctypes.c_uint, ctypes.c_uint, ctypes.c_uint, ctypes.c_ulong, ctypes.c_ulong,
+        ]
+        self.x11.XCreateSimpleWindow.restype = ctypes.c_ulong
+        self.x11.XMapWindow.argtypes = [ctypes.c_void_p, ctypes.c_ulong]
+        self.x11.XSync.argtypes = [ctypes.c_void_p, ctypes.c_int]
+        self.x11.XCloseDisplay.argtypes = [ctypes.c_void_p]
+        self.display = self.x11.XOpenDisplay(display_name.encode())
+        if not self.display:
+            raise RuntimeError("could not connect Xlib probe to isolated Xvfb")
+        root = self.x11.XDefaultRootWindow(self.display)
+        self.xid = int(self.x11.XCreateSimpleWindow(self.display, root, 30, 30, 180, 120, 0, 0, 0))
+        self.x11.XMapWindow(self.display, self.xid)
+        self.x11.XSync(self.display, 0)
+
+    def close(self):
+        if self.display:
+            self.x11.XCloseDisplay(self.display)
+            self.display = None
+
+
 def main():
     display = free_display()
     runtime = pathlib.Path(tempfile.mkdtemp(prefix="maverick-observed-lab-"))
@@ -82,20 +116,42 @@ def main():
             lambda: next(control_dir.glob("*/control.sock"), None) if control_dir.exists() else None,
             "Maverick control socket did not start",
         )
-        generation = json.loads(send(sock_path, "identify"))["session_id"]
+        initial_identity = json.loads(send(sock_path, "identify"))
+        generation = initial_identity["wm_generation"]
+        session_id = initial_identity["session_id"]
+        unnegotiated = send(sock_path, f"operate2 {generation} 48000 1 grow_col 1")
+        assert unnegotiated.startswith("error protocol:"), unnegotiated
 
         # A zero delta must remain a semantic no-op, with no fabricated server
         # observation when Maverick issued no ConfigureWindow request.
         start(["xterm", "-geometry", "80x24+20+20"])
         time.sleep(0.5)
+        first_id = subprocess.check_output(
+            ["xdotool", "search", "--class", "XTerm"], env=env, text=True
+        ).split()[0]
         lease = 48101
         unchanged = json.loads(send(sock_path, f"operate2 {generation} {lease} 1 grow_col 0", v2=True))
         assert unchanged["execution"] == "completed_unchanged", unchanged
         recovered = json.loads(send(sock_path, f"result {generation} {lease} 1", v2=True))
         assert recovered == unchanged, (unchanged, recovered)
+        subprocess.run(["xdotool", "windowclose", first_id], env=env, check=True)
+        wait_for(
+            lambda: not any(
+                column["windows"]
+                for monitor in json.loads(send(sock_path, "query tree"))["monitors"]
+                for workspace in monitor["workspaces"]
+                for column in workspace["columns"]
+            ),
+            "destroyed target stayed managed",
+        )
+        gone = json.loads(send(sock_path, f"operate2 {generation} 48103 1 grow_col 5", v2=True))
+        assert gone["execution"] == "rejected" and gone["reason"] == "no_target_column", gone
+        assert gone["windows"] == [], gone
 
         # Two independently managed windows are in the fixed operation target
         # set. Drop the submitter before reading, then recover by the same key.
+        start(["xterm", "-geometry", "80x24+20+20"])
+        time.sleep(0.5)
         start(["xterm", "-geometry", "80x24+300+20"])
         time.sleep(0.7)
         ids = subprocess.check_output(["xdotool", "search", "--class", "XTerm"], env=env, text=True).split()
@@ -103,6 +159,7 @@ def main():
             raise AssertionError(f"expected two XTerm windows, got {ids}")
         subprocess.run(["xdotool", "windowfocus", ids[-1]], env=env, check=True)
         time.sleep(0.1)
+
         lease = 48102
         send(sock_path, f"operate2 {generation} {lease} 1 grow_col 80", v2=True, read_reply=False)
         result = wait_for(
@@ -119,7 +176,135 @@ def main():
         assert len(result["windows"]) >= 2, result
         assert all(item["status"] == "matched" for item in result["windows"]), result
         assert all(item["expected"] == item["observed"] for item in result["windows"]), result
-        print(json.dumps({"generation": generation, "unchanged": unchanged, "multi_window": result}, sort_keys=True))
+        cli_result = None
+        if MAVERICKCTL.is_file():
+            submit = subprocess.run(
+                [str(MAVERICKCTL), "resize-observed", "stage1-observed", "20", str(lease), "2"],
+                env=env, text=True, capture_output=True, check=True,
+            )
+            assert json.loads(submit.stdout)["sequence"] == 2, submit.stdout
+            cli_result = wait_for(
+                lambda: (value if (value := json.loads(subprocess.run(
+                    [str(MAVERICKCTL), "operation-result", "stage1-observed", str(lease), "2"],
+                    env=env, text=True, capture_output=True, check=True,
+                ).stdout))["observation"] != "pending" else None),
+                "maverickctl could not recover its observed resize",
+            )
+            assert cli_result["observation"] == "matched", cli_result
+            assert all(item["expected"] == item["observed"] for item in cli_result["windows"]), cli_result
+        send(sock_path, f"operate2 {generation} 48106 1 grow_col 20", v2=True)
+        send(sock_path, f"operate2 {generation} 48106 2 grow_col 20", v2=True)
+        successive = wait_for(
+            lambda: (value if (value := json.loads(send(sock_path, f"result {generation} 48106 1", v2=True)))
+                     ["observation"] != "pending" else None),
+            "first successive operation did not settle",
+        )
+        successive_latest = wait_for(
+            lambda: (value if (value := json.loads(send(sock_path, f"result {generation} 48106 2", v2=True)))
+                     ["observation"] != "pending" else None),
+            "second successive operation did not settle",
+        )
+        assert successive["observation"] in ("matched", "superseded"), successive
+        assert all(item["status"] in ("matched", "superseded") for item in successive["windows"]), successive
+        assert successive_latest["observation"] in ("matched", "superseded"), successive_latest
+        assert all(
+            item["status"] in ("matched", "superseded") for item in successive_latest["windows"]
+        ), successive_latest
+        # Xlib's client resource base is reused after disconnect on Xvfb. Keep
+        # the old operation key and verify the new lifecycle receives a new
+        # Maverick incarnation even though the numeric XID repeats.
+        old_client = XlibWindow(display)
+        reused_xid = old_client.xid
+        time.sleep(0.3)
+        send(sock_path, f"operate2 {generation} 48105 1 grow_col 30", v2=True, read_reply=False)
+        old_client.close()
+        time.sleep(0.2)
+        new_client = XlibWindow(display)
+        assert new_client.xid == reused_xid, (hex(reused_xid), hex(new_client.xid))
+        time.sleep(0.4)
+        old_result = wait_for(
+            lambda: (value if (value := json.loads(send(sock_path, f"result {generation} 48105 1", v2=True)))
+                     ["observation"] != "pending" else None),
+            "old incarnation evidence did not settle",
+        )
+        old_window = next(
+            (item for item in old_result["windows"] if item["window"]["xid"] == reused_xid), None
+        )
+        assert old_window is not None, old_result
+        old_incarnation = old_window["window"]["incarnation"]
+        wait_for(
+            lambda: any(
+                window["id"] == reused_xid
+                for monitor in json.loads(send(sock_path, "query tree"))["monitors"]
+                for workspace in monitor["workspaces"]
+                for column in workspace["columns"]
+                for window in column["windows"]
+            ),
+            "XID-reused window was not newly managed",
+        )
+        reused_operation = json.loads(
+            send(sock_path, f"operate2 {generation} 48105 2 grow_col 15", v2=True)
+        )
+        reused_operation = wait_for(
+            lambda: (value if (value := json.loads(send(sock_path, f"result {generation} 48105 2", v2=True)))
+                     ["observation"] != "pending" else None),
+            "new XID incarnation evidence did not settle",
+        )
+        new_window = next(
+            (item for item in reused_operation["windows"] if item["window"]["xid"] == reused_xid), None
+        )
+        assert new_window is not None, reused_operation
+        assert new_window["window"]["incarnation"] != old_incarnation, (old_result, reused_operation)
+        assert json.loads(send(sock_path, f"result {generation} 48105 1", v2=True)) == old_result
+        new_client.close()
+        fullscreen_id = ids[-1]
+        subprocess.run(
+            ["wmctrl", "-i", "-r", hex(int(fullscreen_id)), "-b", "add,fullscreen"],
+            env=env, check=True,
+        )
+        wait_for(
+            lambda: any(
+                window["fullscreen"]
+                for monitor in json.loads(send(sock_path, "query tree"))["monitors"]
+                for workspace in monitor["workspaces"]
+                for column in workspace["columns"]
+                for window in column["windows"]
+            ),
+            "fullscreen policy was not applied",
+        )
+        fullscreen = json.loads(send(sock_path, f"operate2 {generation} 48104 1 grow_col 25", v2=True))
+        assert fullscreen["execution"] == "rejected", fullscreen
+        assert fullscreen["reason"] == "fullscreen_policy", fullscreen
+        assert fullscreen["observation"] == "unavailable" and not fullscreen["windows"], fullscreen
+        assert send(sock_path, "restart") == "ok"
+
+        def restarted_identity():
+            try:
+                return json.loads(send(sock_path, "identify"))
+            except (OSError, json.JSONDecodeError):
+                return None
+
+        new_identity = wait_for(
+            lambda: (value if (value := restarted_identity())
+                     and value["wm_generation"] != generation else None),
+            "WM restart did not publish a fresh generation",
+            seconds=10,
+        )
+        assert new_identity["session_id"] == session_id, new_identity
+        after_restart = json.loads(
+            send(sock_path, f"result {generation} {lease} 1", v2=True)
+        )
+        assert after_restart["observation"] == "unavailable", after_restart
+        print(json.dumps({"generation": generation, "unchanged": unchanged,
+                          "destroyed_before_execute": gone, "multi_window": result,
+                          "maverickctl": cli_result,
+                          "successive": [successive, successive_latest],
+                          "xid_reuse": {"xid": reused_xid, "old_incarnation": old_incarnation,
+                                        "new_incarnation": new_window["window"]["incarnation"]},
+                          "fullscreen": fullscreen,
+                          "restart": {"new_generation": new_identity["wm_generation"],
+                                      "session_id": new_identity["session_id"],
+                                      "old_result": after_restart}}, sort_keys=True))
     finally:
         for child in reversed(children):
             if child.poll() is None:

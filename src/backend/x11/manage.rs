@@ -1447,7 +1447,7 @@ impl WindowManager {
     #[cfg(feature = "control-ipc")]
     pub(super) fn window_instance(&self, win: Window) -> Option<maverick_sys::WindowInstance> {
         Some(maverick_sys::WindowInstance {
-            generation: self.session_id.clone(),
+            generation: self.wm_generation.clone(),
             incarnation: *self.window_incarnations.get(&win)?,
             xid: win,
         })

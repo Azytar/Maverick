@@ -789,8 +789,43 @@ pub fn identity_json(info: &InstanceInfo) -> String {
     )
 }
 
+/// Identity JSON for a running WM process. `session_id` locates the stable
+/// socket; `wm_generation` changes on every process start, including re-exec.
+pub fn identity_json_with_generation(info: &InstanceInfo, generation: &str) -> String {
+    let mut json = identity_json(info);
+    json.pop();
+    json.push_str(&format!(
+        ",\"wm_generation\":{}}}",
+        crate::json::json_quote(generation)
+    ));
+    json
+}
+
 #[cfg(test)]
 mod tests {
+
+    #[test]
+    fn identify_exposes_a_process_generation_separate_from_the_stable_session_id() {
+        use super::*;
+        let info = InstanceInfo {
+            name: "lab".into(),
+            session_id: "stable-session".into(),
+            pid: 10,
+            display: ":240".into(),
+            tty_nr: 0,
+            x_server_identity: "Xvfb".into(),
+            start_time: 1,
+            exe: String::new(),
+            started_at: 2,
+            alive: true,
+        };
+        let first = identity_json_with_generation(&info, "wm-generation-a");
+        let second = identity_json_with_generation(&info, "wm-generation-b");
+        assert!(first.contains("\"session_id\":\"stable-session\""));
+        assert!(first.contains("\"wm_generation\":\"wm-generation-a\""));
+        assert!(second.contains("\"session_id\":\"stable-session\""));
+        assert!(second.contains("\"wm_generation\":\"wm-generation-b\""));
+    }
 
     #[test]
     fn shutdown_wakes_and_releases_the_idle_accept_thread() {
