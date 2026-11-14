@@ -562,6 +562,13 @@ def main():
                      ["observation"] != "pending" else None),
             "old incarnation evidence did not settle",
         )
+        duplicate_after_lost_reply = json.loads(
+            send(sock_path, f"operate2 {generation} 48105 1 grow_col 999", v2=True)
+        )
+        assert duplicate_after_lost_reply == old_result, (
+            duplicate_after_lost_reply,
+            old_result,
+        )
         old_window = next(
             (item for item in old_result["windows"] if item["window"]["xid"] == reused_xid), None
         )
@@ -641,7 +648,8 @@ def main():
                           "successive": [successive, successive_latest],
                           "xid_reuse": {"xid": reused_xid, "old_incarnation": old_incarnation,
                                         "new_incarnation": new_window["window"]["incarnation"],
-                                        "old_status": old_lifecycle_status},
+                                        "old_status": old_lifecycle_status,
+                                        "duplicate_recovery": duplicate_after_lost_reply},
                           "fullscreen": fullscreen,
                           "restart": {"new_generation": new_identity["wm_generation"],
                                       "session_id": new_identity["session_id"],
