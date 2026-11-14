@@ -126,6 +126,7 @@ class XlibWindow:
         self.x11.XCreateSimpleWindow.restype = ctypes.c_ulong
         self.x11.XMapWindow.argtypes = [ctypes.c_void_p, ctypes.c_ulong]
         self.x11.XSelectInput.argtypes = [ctypes.c_void_p, ctypes.c_ulong, ctypes.c_long]
+        self.x11.XDestroyWindow.argtypes = [ctypes.c_void_p, ctypes.c_ulong]
         self.x11.XSetWMNormalHints.argtypes = [
             ctypes.c_void_p, ctypes.c_ulong, ctypes.POINTER(XSizeHints),
         ]
@@ -146,10 +147,7 @@ class XlibWindow:
             hints.max_aspect = XAspect(5, 3)
             self.x11.XSetWMNormalHints(self.display, self.xid, ctypes.byref(hints))
         if resize_redirect:
-            # XResizeRedirectMask: the server reports a ResizeRequest to this
-            # client and preserves its current inside size when another client
-            # tries to resize the window.
-            self.x11.XSelectInput(self.display, self.xid, 1 << 18)
+            self.set_resize_redirect()
         self.x11.XMapWindow(self.display, self.xid)
         self.x11.XSync(self.display, 0)
 
@@ -157,6 +155,17 @@ class XlibWindow:
         if self.display:
             self.x11.XCloseDisplay(self.display)
             self.display = None
+
+    def set_resize_redirect(self):
+        # XResizeRedirectMask: the server reports a ResizeRequest to this
+        # client and preserves its current inside size when another client
+        # tries to resize the window.
+        self.x11.XSelectInput(self.display, self.xid, 1 << 18)
+        self.x11.XSync(self.display, 0)
+
+    def destroy(self):
+        self.x11.XDestroyWindow(self.display, self.xid)
+        self.x11.XSync(self.display, 0)
 
 
 def main():
@@ -288,6 +297,128 @@ def main():
                 for column in workspace["columns"]
             ),
             "destroyed ResizeRedirect target stayed managed",
+        )
+
+        # Keep a ResizeRedirect target in the left column. First shrink it
+        # normally, then add a right-hand column and grow the left column while
+        # its x coordinate stays fixed. The server applies no geometry change
+        # for the refused width/height and therefore emits no ConfigureNotify
+        # for that target; destroying it while its evidence is pending must
+        # settle that member as target_closed.
+        close_during_observation_client = XlibWindow(display)
+        xlib_clients.append(close_during_observation_client)
+        close_xid = close_during_observation_client.xid
+        wait_for(
+            lambda: any(
+                window["id"] == close_xid
+                for monitor in json.loads(send(sock_path, "query tree"))["monitors"]
+                for workspace in monitor["workspaces"]
+                for column in workspace["columns"]
+                for window in column["windows"]
+            ),
+            "target-close fixture was not managed",
+        )
+        shrink = json.loads(
+            send(sock_path, f"operate2 {generation} 48111 1 grow_col -40", v2=True)
+        )
+        shrink = wait_for(
+            lambda: (value if (value := json.loads(
+                send(sock_path, f"result {generation} 48111 1", v2=True)
+            ))["observation"] != "pending" else None),
+            "target-close fixture did not shrink",
+        )
+        assert shrink["execution"] == "completed_changed", shrink
+        assert shrink["observation"] == "matched", shrink
+        assert len(shrink["windows"]) == 1, shrink
+
+        start(["xterm", "-geometry", "80x24+300+20"])
+        second_xterm_id = wait_for(
+            lambda: (value if (value := subprocess.run(
+                ["xdotool", "search", "--class", "XTerm"],
+                env=env,
+                text=True,
+                capture_output=True,
+            )).returncode == 0 else None),
+            "second column window did not start",
+        ).stdout.strip().split()[-1]
+        second_xid = int(second_xterm_id)
+        wait_for(
+            lambda: any(
+                window["id"] == second_xid
+                for monitor in json.loads(send(sock_path, "query tree"))["monitors"]
+                for workspace in monitor["workspaces"]
+                for column in workspace["columns"]
+                for window in column["windows"]
+            ),
+            "second column window was not managed",
+        )
+        assert send(sock_path, f"dispatch focus_window:{hex(close_xid)}") == "ok"
+        close_during_observation_client.set_resize_redirect()
+        wait_for(
+            lambda: (value if (value := json.loads(
+                send(sock_path, "query focused")
+            ))["window"] == close_xid else None),
+            "ResizeRedirect target did not regain focus",
+        )
+
+        def focused_left_column():
+            tree = json.loads(send(sock_path, "query tree"))
+            windows = [
+                window
+                for monitor in tree["monitors"]
+                for workspace in monitor["workspaces"]
+                for column in workspace["columns"]
+                for window in column["windows"]
+            ]
+            return next((window for window in windows if window["id"] == close_xid), None)
+
+        left_before_grow = wait_for(
+            focused_left_column,
+            "ResizeRedirect target disappeared before the growth operation",
+        )
+        close_submit = json.loads(
+            send(sock_path, f"operate2 {generation} 48111 2 grow_col 20", v2=True)
+        )
+        pending_close = wait_for(
+            lambda: (value if (value := json.loads(
+                send(sock_path, f"result {generation} 48111 2", v2=True)
+            ))["observation"] == "pending" and any(
+                item["window"]["xid"] == second_xid and item["status"] == "matched"
+                for item in value["windows"]
+            ) else None),
+            "ResizeRedirect target did not remain pending alongside its matched sibling",
+        )
+        assert close_submit["execution"] == "completed_changed", close_submit
+        assert len(pending_close["windows"]) == 2, pending_close
+        closing_member = next(
+            item for item in pending_close["windows"] if item["window"]["xid"] == close_xid
+        )
+        assert closing_member["before"]["x"] == closing_member["expected"]["x"], pending_close
+        assert closing_member["before"]["width"] != closing_member["expected"]["width"], pending_close
+        assert closing_member["status"] == "pending", pending_close
+        assert left_before_grow["geom"][0] == closing_member["before"]["x"], pending_close
+        close_during_observation_client.destroy()
+        closed_during_observation = wait_for(
+            lambda: (value if (value := json.loads(
+                send(sock_path, f"result {generation} 48111 2", v2=True)
+            ))["observation"] != "pending" else None),
+            "destroyed pending target did not settle",
+        )
+        assert closed_during_observation["observation"] == "target_closed", closed_during_observation
+        assert next(
+            item for item in closed_during_observation["windows"]
+            if item["window"]["xid"] == close_xid
+        )["status"] == "target_closed", closed_during_observation
+        close_during_observation_client.close()
+        subprocess.run(["xdotool", "windowclose", second_xterm_id], env=env, check=True)
+        wait_for(
+            lambda: not any(
+                column["windows"]
+                for monitor in json.loads(send(sock_path, "query tree"))["monitors"]
+                for workspace in monitor["workspaces"]
+                for column in workspace["columns"]
+            ),
+            "target-close fixture left managed windows behind",
         )
 
         # Two independently managed windows are in the fixed operation target
@@ -503,6 +634,7 @@ def main():
         print(json.dumps({"generation": generation, "unchanged": unchanged,
                           "single_window": single,
                           "geometry_mismatch": mismatch,
+                          "destroyed_during_observation": closed_during_observation,
                           "destroyed_before_execute": gone, "multi_window": result,
                           "maverickctl": cli_result,
                           "successive": [successive, successive_latest],
