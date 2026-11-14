@@ -54,6 +54,8 @@ pub struct WindowEvidence {
     pub before: Option<Geometry>,
     pub expected: Geometry,
     pub request_sequence: Option<u64>,
+    /// Earliest later configure request that can supersede attribution.
+    pub superseded_sequence: Option<u64>,
     pub observed: Option<Geometry>,
     pub observed_sequence: Option<u64>,
     pub status: ObservationState,
@@ -272,7 +274,12 @@ impl OperationHistory {
                 }
                 window.observed = Some(observed);
                 window.observed_sequence = Some(event_sequence);
-                window.status = if window.expected == observed {
+                window.status = if window
+                    .superseded_sequence
+                    .is_some_and(|sequence| event_sequence >= sequence)
+                {
+                    ObservationState::Superseded
+                } else if window.expected == observed {
                     ObservationState::Matched
                 } else {
                     ObservationState::Mismatch
@@ -334,6 +341,23 @@ impl OperationHistory {
                     self.deadlines.remove(key);
                 }
             }
+        }
+    }
+
+    /// Bound the sequence range that can still prove an earlier request. An
+    /// echo ordered before this later request remains valid historical evidence.
+    pub fn supersede_at(&mut self, instance: &WindowInstance, sequence: u64) {
+        for record in self.entries.values_mut() {
+            for window in &mut record.windows {
+                if window.status == ObservationState::Pending && window.instance == *instance {
+                    window.superseded_sequence = Some(
+                        window
+                            .superseded_sequence
+                            .map_or(sequence, |previous| previous.min(sequence)),
+                    );
+                }
+            }
+            Self::refresh_aggregate(record);
         }
     }
 
@@ -453,6 +477,7 @@ mod tests {
             before: Some(geometry(10)),
             expected: geometry(11),
             request_sequence: Some(request_sequence),
+            superseded_sequence: None,
             observed: None,
             observed_sequence: None,
             status: ObservationState::Pending,
@@ -498,6 +523,7 @@ mod tests {
             before: Some(geometry(10)),
             expected: geometry(11),
             request_sequence: Some(5),
+            superseded_sequence: None,
             observed: None,
             observed_sequence: None,
             status: ObservationState::Pending,
@@ -592,6 +618,43 @@ mod tests {
         let result = history.get(key).unwrap();
         assert_eq!(result.observation, ObservationState::Pending);
         assert_eq!(result.windows[0].status, ObservationState::Pending);
+    }
+
+    #[test]
+    fn a_later_configure_request_does_not_erase_an_earlier_ordered_observation() {
+        let (key, mut record) = record(30);
+        record.windows.push(window_evidence(11, 10));
+        let instance = record.windows[0].instance.clone();
+        let mut history = OperationHistory::default();
+        history.insert(key.clone(), record);
+        history.supersede_at(&instance, 20);
+
+        assert_eq!(
+            history.get(key.clone()).unwrap().windows[0].status,
+            ObservationState::Pending
+        );
+        history.observe(instance, 19, geometry(11));
+        assert_eq!(
+            history.get(key).unwrap().windows[0].status,
+            ObservationState::Matched,
+            "a server echo ordered before the later request proves the old operation"
+        );
+    }
+
+    #[test]
+    fn geometry_after_a_later_configure_request_is_superseded() {
+        let (key, mut record) = record(31);
+        record.windows.push(window_evidence(11, 10));
+        let instance = record.windows[0].instance.clone();
+        let mut history = OperationHistory::default();
+        history.insert(key.clone(), record);
+        history.supersede_at(&instance, 20);
+        history.observe(instance, 20, geometry(11));
+
+        let result = history.get(key).unwrap();
+        assert_eq!(result.observation, ObservationState::Superseded);
+        assert_eq!(result.windows[0].status, ObservationState::Superseded);
+        assert_eq!(result.windows[0].observed_sequence, Some(20));
     }
 
     #[test]

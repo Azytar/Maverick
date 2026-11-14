@@ -978,7 +978,8 @@ impl WindowManager {
                     active.overflow = true;
                 }
             } else if let Some(instance) = self.window_instance(win) {
-                self.operation_history.supersede(&[instance]);
+                self.operation_history
+                    .supersede_at(&instance, request_sequence);
             }
         }
 

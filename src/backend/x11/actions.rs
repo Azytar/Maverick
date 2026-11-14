@@ -382,12 +382,13 @@ impl WindowManager {
                 maverick_sys::ControlCommand::OperationV2 {
                     key,
                     action,
+                    targeted,
                     permit,
                     reply,
                 } => {
                     let result = match permit.claim() {
                         maverick_sys::OperationClaim::Claimed => {
-                            let result = self.run_operation_v2(key, &action, None);
+                            let result = self.run_operation_v2(key, &action, targeted, None);
                             permit.finish();
                             result
                         }
@@ -395,6 +396,7 @@ impl WindowManager {
                             let result = self.run_operation_v2(
                                 key,
                                 &action,
+                                targeted,
                                 Some(maverick_sys::ExecutionState::Cancelled),
                             );
                             permit.finish();
@@ -404,13 +406,14 @@ impl WindowManager {
                             let result = self.run_operation_v2(
                                 key,
                                 &action,
+                                targeted,
                                 Some(maverick_sys::ExecutionState::Expired),
                             );
                             permit.finish();
                             result
                         }
                         maverick_sys::OperationClaim::Duplicate => {
-                            self.run_operation_v2(key, &action, None)
+                            self.run_operation_v2(key, &action, targeted, None)
                         }
                     };
                     let _ = reply.send(result);
@@ -445,6 +448,7 @@ impl WindowManager {
         &mut self,
         key: maverick_sys::OperationKey,
         line: &str,
+        targeted: bool,
         terminal_state: Option<maverick_sys::ExecutionState>,
     ) -> String {
         use maverick_sys::{Admission, ExecutionState, ObservationState, OperationEvidence};
@@ -495,24 +499,50 @@ impl WindowManager {
             self.operation_history.insert(key, record.clone());
             return record.to_json();
         };
-        if !matches!(
+        let is_grow = matches!(
             action,
             crate::types::Action::GrowCol(_) | crate::types::Action::GrowColPct(_)
-        ) {
+        );
+        let fullscreen_target = match &action {
+            crate::types::Action::SetFullscreenWindow(win, on) if targeted => Some((*win, *on)),
+            _ => None,
+        };
+        if !is_grow && fullscreen_target.is_none() {
             let record = rejected("action_not_observable");
             self.operation_history.insert(key, record.clone());
             return record.to_json();
         }
-        let Some((capture, old_weight, blocked)) = self.grow_column_capture() else {
-            let record = rejected("no_target_column");
-            self.operation_history.insert(key, record.clone());
-            return record.to_json();
-        };
-        if blocked {
-            let record = rejected("fullscreen_policy");
+        if targeted && fullscreen_target.is_none() {
+            let record = rejected("targeted_action_not_supported");
             self.operation_history.insert(key, record.clone());
             return record.to_json();
         }
+        let (capture, old_weight, old_fullscreen) = if let Some((win, _)) = fullscreen_target {
+            let Some(client) = self.engine.state.clients.get(&win) else {
+                let record = rejected("target_not_managed");
+                self.operation_history.insert(key, record.clone());
+                return record.to_json();
+            };
+            let old_fullscreen = client.is_fullscreen();
+            let Some(capture) = self.managed_geometry_capture() else {
+                let record = rejected("target_capture_unavailable");
+                self.operation_history.insert(key, record.clone());
+                return record.to_json();
+            };
+            (capture, None, Some((win, old_fullscreen)))
+        } else {
+            let Some((capture, weight, blocked)) = self.grow_column_capture() else {
+                let record = rejected("no_target_column");
+                self.operation_history.insert(key, record.clone());
+                return record.to_json();
+            };
+            if blocked {
+                let record = rejected("fullscreen_policy");
+                self.operation_history.insert(key, record.clone());
+                return record.to_json();
+            }
+            (capture, Some(weight), None)
+        };
 
         self.active_operation = Some(capture);
         if let Err(error) = self.do_action(action) {
@@ -546,16 +576,25 @@ impl WindowManager {
             .before
             .iter()
             .filter_map(|(win, (instance, before))| {
-                let expected = capture.requests.get(win).map(|(_, geom)| geom);
-                (expected.is_some() && before.as_ref() != expected.copied().as_ref())
-                    .then_some(instance.clone())
+                let (sequence, expected) = capture.requests.get(win)?;
+                (before.as_ref() != Some(expected)).then_some((instance.clone(), *sequence))
             })
             .collect();
-        if !changed_instances.is_empty() {
-            self.operation_history.supersede(&changed_instances);
+        for (instance, sequence) in changed_instances {
+            self.operation_history.supersede_at(&instance, sequence);
         }
-        let new_weight = self.focused_column_weight();
-        let execution = if new_weight.is_some_and(|new| old_weight != new) {
+        let changed = if let Some((win, before)) = old_fullscreen {
+            self.engine
+                .state
+                .clients
+                .get(&win)
+                .is_some_and(|client| client.is_fullscreen() != before)
+        } else {
+            old_weight
+                .zip(self.focused_column_weight())
+                .is_some_and(|(before, after)| before != after)
+        };
+        let execution = if changed {
             ExecutionState::CompletedChanged
         } else {
             ExecutionState::CompletedUnchanged
@@ -563,6 +602,13 @@ impl WindowManager {
         let mut windows = Vec::with_capacity(capture.before.len());
         let mut unavailable = capture.overflow;
         for (win, (instance, before)) in capture.before {
+            // The targeted operation's membership policy is the fixed set of
+            // managed instances that received a ConfigureWindow request in its
+            // reconciliation. Siblings changed by fullscreen topology are
+            // included; untouched clients are not represented as observations.
+            if targeted && !capture.requests.contains_key(&win) {
+                continue;
+            }
             let (request_sequence, expected) =
                 if let Some((sequence, expected)) = capture.requests.get(&win) {
                     (Some(*sequence), *expected)
@@ -596,6 +642,7 @@ impl WindowManager {
                 before,
                 expected,
                 request_sequence,
+                superseded_sequence: None,
                 observed: None,
                 observed_sequence: None,
                 status: if request_sequence.is_some() {
@@ -621,6 +668,37 @@ impl WindowManager {
         };
         self.operation_history.insert(key, record.clone());
         record.to_json()
+    }
+
+    #[cfg(feature = "control-ipc")]
+    fn managed_geometry_capture(&self) -> Option<super::ActiveOperationCapture> {
+        let mut before = std::collections::BTreeMap::new();
+        let mut overflow = false;
+        for win in self.engine.state.clients.keys().copied() {
+            if before.len() >= maverick_sys::operations::OPERATION_WINDOW_CAP {
+                overflow = true;
+                break;
+            }
+            let Some(instance) = self.window_instance(win) else {
+                overflow = true;
+                continue;
+            };
+            let observed = self
+                .server_geometry
+                .get(&win)
+                .and_then(|(incarnation, _, geom)| {
+                    (*incarnation == instance.incarnation).then_some(*geom)
+                });
+            before.insert(win, (instance, observed));
+        }
+        if overflow {
+            before.clear();
+        }
+        Some(super::ActiveOperationCapture {
+            before,
+            requests: std::collections::HashMap::new(),
+            overflow,
+        })
     }
 
     #[cfg(feature = "control-ipc")]

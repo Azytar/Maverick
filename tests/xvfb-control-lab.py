@@ -61,6 +61,25 @@ def cancel_operation(sock_path, generation, lease, sequence):
     return json.loads(result)
 
 
+def set_fullscreen_observed(sock_path, generation, lease, sequence, xid, on):
+    """Use the separately negotiated targeted-fullscreen operation extension."""
+    client = socket.socket(socket.AF_UNIX)
+    client.settimeout(4)
+    client.connect(str(sock_path))
+    reader = client.makefile("rb")
+    client.sendall(b"protocol 2 operations 2 fullscreen 1\n")
+    if reader.readline().strip() != b"protocol 2 operations 2 fullscreen 1":
+        raise AssertionError("targeted-fullscreen negotiation failed")
+    client.sendall(
+        f"set_fullscreen2 {generation} {lease} {sequence} {xid} {str(on).lower()}\n".encode()
+    )
+    result = reader.readline().decode().strip()
+    client.close()
+    if not result:
+        raise AssertionError("missing targeted-fullscreen response")
+    return json.loads(result)
+
+
 def begin_v2(sock_path, line):
     """Send a negotiated request but leave its response unread and connected."""
     client = socket.socket(socket.AF_UNIX)
@@ -885,6 +904,41 @@ def main():
         assert new_window["window"]["incarnation"] != old_incarnation, (old_result, reused_operation)
         assert json.loads(send(sock_path, f"result {generation} 48105 1", v2=True)) == old_result
         new_client.close()
+
+        targeted_xid = int(ids[0])
+        targeted_enter = set_fullscreen_observed(
+            sock_path, generation, 48112, 1, targeted_xid, True
+        )
+        targeted_enter = wait_for(
+            lambda: (value if (value := json.loads(
+                send(sock_path, f"result {generation} 48112 1", v2=True)
+            ))["observation"] != "pending" else None),
+            "targeted fullscreen enter did not settle",
+        )
+        assert targeted_enter["execution"] == "completed_changed", targeted_enter
+        assert targeted_enter["observation"] == "matched", targeted_enter
+        assert targeted_enter["windows"], targeted_enter
+        assert all(item["status"] == "matched" for item in targeted_enter["windows"]), targeted_enter
+        assert all(item["expected"] == item["observed"] for item in targeted_enter["windows"]), targeted_enter
+        assert any(item["window"]["xid"] == targeted_xid for item in targeted_enter["windows"]), targeted_enter
+        targeted_repeat = set_fullscreen_observed(
+            sock_path, generation, 48112, 2, targeted_xid, True
+        )
+        assert targeted_repeat["execution"] == "completed_unchanged", targeted_repeat
+        assert targeted_repeat["observation"] == "unavailable", targeted_repeat
+        assert not targeted_repeat["windows"], targeted_repeat
+        targeted_leave = set_fullscreen_observed(
+            sock_path, generation, 48112, 3, targeted_xid, False
+        )
+        targeted_leave = wait_for(
+            lambda: (value if (value := json.loads(
+                send(sock_path, f"result {generation} 48112 3", v2=True)
+            ))["observation"] != "pending" else None),
+            "targeted fullscreen clear did not settle",
+        )
+        assert targeted_leave["execution"] == "completed_changed", targeted_leave
+        assert targeted_leave["observation"] == "matched", targeted_leave
+
         fullscreen_id = ids[-1]
         subprocess.run(
             ["wmctrl", "-i", "-r", hex(int(fullscreen_id)), "-b", "add,fullscreen"],
@@ -931,6 +985,9 @@ def main():
                           "maverickctl": cli_result,
                           "client_timeout_recovery": timeout_result,
                           "successive": [successive, successive_latest],
+                          "targeted_fullscreen": {"enter": targeted_enter,
+                                                  "repeat": targeted_repeat,
+                                                  "leave": targeted_leave},
                           "xid_reuse": {"xid": reused_xid, "old_incarnation": old_incarnation,
                                         "new_incarnation": new_window["window"]["incarnation"],
                                         "old_status": old_lifecycle_status,

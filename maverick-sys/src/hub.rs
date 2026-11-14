@@ -249,6 +249,7 @@ pub enum ControlCommand {
     OperationV2 {
         key: OperationKey,
         action: String,
+        targeted: bool,
         permit: Arc<OperationPermit>,
         reply: SyncSender<String>,
     },
@@ -385,6 +386,27 @@ impl ControlHub {
         action: String,
         reply: SyncSender<String>,
     ) -> Result<(), QueueOperationError> {
+        self.queue_operation_v2_with_mode(key, action, false, reply)
+    }
+
+    /// Queue a window-targeted correlated operation admitted by an explicit
+    /// targeted-operation protocol capability.
+    pub fn queue_targeted_operation_v2(
+        &self,
+        key: OperationKey,
+        action: String,
+        reply: SyncSender<String>,
+    ) -> Result<(), QueueOperationError> {
+        self.queue_operation_v2_with_mode(key, action, true, reply)
+    }
+
+    fn queue_operation_v2_with_mode(
+        &self,
+        key: OperationKey,
+        action: String,
+        targeted: bool,
+        reply: SyncSender<String>,
+    ) -> Result<(), QueueOperationError> {
         let Ok(mut permits) = self.inner.operation_permits.lock() else {
             return Err(QueueOperationError::Capacity);
         };
@@ -415,6 +437,7 @@ impl ControlHub {
         let command = ControlCommand::OperationV2 {
             key: key.clone(),
             action,
+            targeted,
             permit,
             reply,
         };

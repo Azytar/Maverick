@@ -103,6 +103,7 @@ const ORD: Ordering = Ordering::SeqCst;
 const READ_TIMEOUT: Duration = Duration::from_millis(500);
 /// Maximum concurrent connection handler threads (short commands + subscribers).
 const MAX_CONCURRENT: usize = 32;
+const SET_FULLSCREEN_V2_CMD: &str = "set_fullscreen2";
 /// Maximum concurrent `subscribe` streams, enforced atomically at registration
 /// by [`crate::hub::ControlHub::try_subscribe`].
 ///
@@ -391,6 +392,7 @@ fn handle_conn(
     let mut reader = BufReader::new(stream);
     let mut operations_v2 = false;
     let mut operation_cancel_v1 = false;
+    let mut fullscreen_operation_v1 = false;
     loop {
         let line = match crate::protocol::read_frame(&mut reader) {
             Ok(Some(line)) => line,
@@ -414,6 +416,7 @@ fn handle_conn(
         if cmd == "protocol 2 operations 2" {
             operations_v2 = true;
             operation_cancel_v1 = false;
+            fullscreen_operation_v1 = false;
             if writer.write_all(b"protocol 2 operations 2\n").is_err() {
                 break;
             }
@@ -422,8 +425,33 @@ fn handle_conn(
         if cmd == "protocol 2 operations 2 cancel 1" {
             operations_v2 = true;
             operation_cancel_v1 = true;
+            fullscreen_operation_v1 = false;
             if writer
                 .write_all(b"protocol 2 operations 2 cancel 1\n")
+                .is_err()
+            {
+                break;
+            }
+            continue;
+        }
+        if cmd == "protocol 2 operations 2 fullscreen 1" {
+            operations_v2 = true;
+            operation_cancel_v1 = false;
+            fullscreen_operation_v1 = true;
+            if writer
+                .write_all(b"protocol 2 operations 2 fullscreen 1\n")
+                .is_err()
+            {
+                break;
+            }
+            continue;
+        }
+        if cmd == "protocol 2 operations 2 fullscreen 1 cancel 1" {
+            operations_v2 = true;
+            operation_cancel_v1 = true;
+            fullscreen_operation_v1 = true;
+            if writer
+                .write_all(b"protocol 2 operations 2 fullscreen 1 cancel 1\n")
                 .is_err()
             {
                 break;
@@ -433,6 +461,7 @@ fn handle_conn(
         if cmd == "protocol" || cmd == "protocol 2" {
             operations_v2 = false;
             operation_cancel_v1 = false;
+            fullscreen_operation_v1 = false;
         }
         if (cmd.starts_with(OPERATE_V2_CMD) || cmd.starts_with(RESULT_CMD)) && !operations_v2 {
             if writer
@@ -446,6 +475,15 @@ fn handle_conn(
         if cmd.starts_with("cancel2") && !operation_cancel_v1 {
             if writer
                 .write_all(b"error protocol: negotiate operations 2 cancel 1 first\n")
+                .is_err()
+            {
+                break;
+            }
+            continue;
+        }
+        if cmd.starts_with(SET_FULLSCREEN_V2_CMD) && !fullscreen_operation_v1 {
+            if writer
+                .write_all(b"error protocol: negotiate operations 2 fullscreen 1 first\n")
                 .is_err()
             {
                 break;
@@ -604,6 +642,58 @@ fn dispatch_line(cmd: &str, name: &str, identity_json: &str, hub: &ControlHub) -
                         Err(_) => {
                             format!("{{\"request_id\":{request_id},\"status\":\"timeout\"}}\n")
                         }
+                    };
+                }
+            }
+            if let Some(rest) = tmp.strip_prefix(SET_FULLSCREEN_V2_CMD) {
+                if rest.is_empty() || rest.starts_with(char::is_whitespace) {
+                    if restarting {
+                        return "error restarting\n".to_string();
+                    }
+                    let mut fields = rest.trim_start();
+                    let Some(generation) = take_word(&mut fields) else {
+                        return "error set_fullscreen2: expected generation, lease, sequence, xid and state\n".into();
+                    };
+                    let Some(lease) = take_word(&mut fields).and_then(|v| v.parse::<u64>().ok())
+                    else {
+                        return "error set_fullscreen2: invalid lease\n".into();
+                    };
+                    let Some(sequence) = take_word(&mut fields).and_then(|v| v.parse::<u64>().ok())
+                    else {
+                        return "error set_fullscreen2: invalid sequence\n".into();
+                    };
+                    let Some(xid) = take_word(&mut fields) else {
+                        return "error set_fullscreen2: missing xid\n".into();
+                    };
+                    let Some(on) = take_word(&mut fields) else {
+                        return "error set_fullscreen2: missing state\n".into();
+                    };
+                    if !identity::is_valid_sid(generation) || !fields.trim().is_empty() {
+                        return "error set_fullscreen2: invalid generation or extra fields\n"
+                            .into();
+                    }
+                    let on = match on {
+                        "true" => true,
+                        "false" => false,
+                        _ => return "error set_fullscreen2: state must be true or false\n".into(),
+                    };
+                    let action = format!("set_fullscreen_window {xid} {on}");
+                    let key = crate::operations::OperationKey {
+                        generation: generation.to_string(),
+                        lease,
+                        sequence,
+                    };
+                    let (tx, rx) = std::sync::mpsc::sync_channel(1);
+                    if let Err(error) = hub.queue_targeted_operation_v2(key.clone(), action, tx) {
+                        let reason = match error {
+                            crate::hub::QueueOperationError::QueueFull => "busy",
+                            crate::hub::QueueOperationError::Capacity => "operation_capacity",
+                        };
+                        return operation_status_json(&key, "rejected", reason);
+                    }
+                    return match rx.recv_timeout(crate::hub::OPERATION_EXECUTION_TIMEOUT) {
+                        Ok(result) => format!("{}\n", single_line(&result)),
+                        Err(_) => operation_status_json(&key, "timeout", "execution_timeout"),
                     };
                 }
             }
@@ -972,6 +1062,86 @@ mod tests {
             .send("{\"execution\":\"completed_unchanged\"}".into())
             .unwrap();
         assert!(operation.join().unwrap().contains("completed_unchanged"));
+        server.shutdown();
+    }
+
+    #[test]
+    fn targeted_fullscreen_requires_its_negotiated_extension() {
+        use super::*;
+        use std::io::{BufRead, BufReader, Write};
+        use std::os::unix::net::UnixStream;
+
+        crate::prop_support::runtime_root();
+        let name = format!("fullscreenop{}", std::process::id());
+        let hub = ControlHub::new();
+        let server = ControlServer::spawn(&name, "{}".into(), hub.clone()).expect("server");
+        let path = identity::sock_path(&name);
+
+        let mut legacy = UnixStream::connect(&path).expect("legacy socket");
+        legacy
+            .set_read_timeout(Some(Duration::from_secs(2)))
+            .unwrap();
+        let mut reader = BufReader::new(legacy.try_clone().unwrap());
+        legacy.write_all(b"protocol 2 operations 2\n").unwrap();
+        let mut line = String::new();
+        reader.read_line(&mut line).unwrap();
+        legacy
+            .write_all(b"set_fullscreen2 generation-1 80 1 0x123 true\n")
+            .unwrap();
+        line.clear();
+        reader.read_line(&mut line).unwrap();
+        assert!(
+            line.contains("negotiate operations 2 fullscreen 1"),
+            "{line}"
+        );
+        assert!(!crate::wait_readable_fds(
+            &[hub.wake_fd()],
+            Some(Duration::from_millis(20))
+        ));
+
+        let operation_name = name.clone();
+        let operation = std::thread::spawn(move || {
+            let mut stream = UnixStream::connect(identity::sock_path(&operation_name))
+                .expect("targeted operation socket");
+            stream
+                .set_read_timeout(Some(Duration::from_secs(4)))
+                .unwrap();
+            let mut reader = BufReader::new(stream.try_clone().unwrap());
+            stream
+                .write_all(b"protocol 2 operations 2 fullscreen 1\n")
+                .unwrap();
+            let mut line = String::new();
+            reader.read_line(&mut line).unwrap();
+            assert_eq!(line.trim(), "protocol 2 operations 2 fullscreen 1");
+            stream
+                .write_all(b"set_fullscreen2 generation-1 80 1 0x123 true\n")
+                .unwrap();
+            line.clear();
+            reader.read_line(&mut line).unwrap();
+            line
+        });
+
+        assert!(crate::wait_readable_fds(
+            &[hub.wake_fd()],
+            Some(Duration::from_secs(2))
+        ));
+        let mut commands = hub.drain_commands();
+        let ControlCommand::OperationV2 {
+            action,
+            targeted,
+            permit,
+            reply,
+            ..
+        } = commands.pop().expect("targeted operation")
+        else {
+            panic!("targeted operation command expected");
+        };
+        assert!(targeted);
+        assert_eq!(action, "set_fullscreen_window 0x123 true");
+        assert_eq!(permit.claim(), crate::hub::OperationClaim::Claimed);
+        permit.finish();
+        reply.send("{\"execution\":\"rejected\"}".into()).unwrap();
+        assert!(operation.join().unwrap().contains("rejected"));
         server.shutdown();
     }
 

@@ -34,6 +34,18 @@ execution and does not change the execution result.
 The permit registry is bounded to 256 keys, matching the result-history cap;
 capacity pressure rejects new correlated operations instead of growing memory.
 
+Targeted fullscreen is a separate additive capability. Negotiate
+`protocol 2 operations 2 fullscreen 1` on the connection, then send:
+
+```text
+set_fullscreen2 <generation> <lease> <sequence> <xid> <true|false>
+```
+
+This uses the same `(generation, lease, sequence)` history and recovery key as
+other operations. `result` remains usable with the plain operations-v2
+negotiation. Cancellation can be combined explicitly with
+`protocol 2 operations 2 fullscreen 1 cancel 1`.
+
 ## Operation keys and recovery
 
 An operation key is `(generation, lease, sequence)`. `generation` is
@@ -46,8 +58,11 @@ operate2 <generation> <lease> <sequence> <action>
 result <generation> <lease> <sequence>
 ```
 
-Only `grow_col` and `grow_col_pct` are accepted by this first observed
-implementation. Repeating an existing key returns its retained record. A
+Under plain operations-v2 negotiation, only `grow_col` and `grow_col_pct` are
+accepted. The targeted-fullscreen capability adds idempotent set-to-true and
+set-to-false for one XID. Its evidence set is every managed window that receives a
+ConfigureWindow request during that fullscreen reconciliation, including
+layout siblings. Repeating an existing key returns its retained record. A
 sequence at or below the lease high-water mark is rejected after its record is
 evicted, so retrying never means execute again. A client timeout is not an
 operation deadline: clients recover with `result` using the same key.
