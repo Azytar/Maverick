@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Stage-1 correlated-operation smoke lab; never connects to the host display."""
+"""Correlated-operation and MCP smoke lab; never connects to the host display."""
 import json
 import ctypes
 import ctypes.util
@@ -761,7 +761,7 @@ def main():
             with MCPClient(MAVERICKCTL, env) as mcp:
                 mcp_identity = mcp.call("identify_instance", {"session": session_id})
                 assert mcp_identity["wm_generation"] == generation, mcp_identity
-                mcp_resize_xid = int(ids[0])
+                mcp_resize_xid = int(ids[-1])
                 mcp_resize_delta = (
                     -100 if query_x11_geometry(env, mcp_resize_xid)["width"] > 600 else 100
                 )
@@ -781,7 +781,7 @@ def main():
                     "MCP operation evidence did not settle",
                 )
                 assert mcp_evidence["observation"] == "matched", mcp_evidence
-                assert len(mcp_evidence["windows"]) >= 1, mcp_evidence
+                assert len(mcp_evidence["windows"]) >= 2, mcp_evidence
                 assert all(item["status"] == "matched" for item in mcp_evidence["windows"]), mcp_evidence
                 assert all(item["expected"] == item["observed"] for item in mcp_evidence["windows"]), mcp_evidence
                 assert json.loads(send(
