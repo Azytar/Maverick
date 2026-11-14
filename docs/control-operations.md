@@ -19,13 +19,18 @@ connection. On an extended connection:
 cancel2 <generation> <lease> <sequence>
 ```
 
-returns `cancellation` as `cancelled`, `already_cancelled`, `too_late`, or
-`unknown`. `cancelled` is linearized by an atomic state transition shared with
+returns `cancellation` as `cancelled`, `already_cancelled`, `too_late`, `expired`,
+or `unknown`. `cancelled` is linearized by an atomic state transition shared with
 the WM thread: it guarantees that the WM will not begin the action. When the WM
 processes the queued item, it records execution as `cancelled` under the same
 operation key.
 `too_late` means the WM has claimed the operation, so cancellation cannot
 reverse it. Cancellation does not wait for the WM or block its event loop.
+The monotonic claim deadline is two seconds from admission. If the WM has not
+claimed an operation by then, it records `expired` and skips it when draining
+the queue. This bounds queue residence; it does not interrupt an action the WM
+has already claimed. The separate 750 ms observation deadline starts after
+execution and does not change the execution result.
 The permit registry is bounded to 256 keys, matching the result-history cap;
 capacity pressure rejects new correlated operations instead of growing memory.
 

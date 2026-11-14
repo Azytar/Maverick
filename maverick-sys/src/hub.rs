@@ -52,6 +52,7 @@ use std::os::unix::io::{AsRawFd, RawFd};
 use std::sync::atomic::{AtomicBool, AtomicU8, AtomicUsize, Ordering};
 use std::sync::mpsc::{sync_channel, Receiver, SyncSender, TrySendError};
 use std::sync::{Arc, Mutex, MutexGuard, TryLockError};
+use std::time::{Duration, Instant};
 
 use crate::operations::{OperationEvidence, OperationKey};
 
@@ -71,20 +72,27 @@ pub const SUB_CAP: usize = 64;
 /// Retained operation cancellation tokens. This matches the operation history
 /// cap and bounds shared state even when clients abandon requests.
 pub const OPERATION_CONTROL_CAP: usize = 256;
+/// Maximum time an admitted operation may wait before the WM claims it.
+pub const OPERATION_EXECUTION_TIMEOUT: Duration = Duration::from_secs(2);
 
 const OP_QUEUED: u8 = 0;
 const OP_CANCELLED: u8 = 1;
 const OP_RUNNING: u8 = 2;
 const OP_FINISHED: u8 = 3;
+const OP_EXPIRED: u8 = 4;
 
 /// Shared atomic claim state for one operations-v2 request.
 #[derive(Debug)]
-pub struct OperationPermit(AtomicU8);
+pub struct OperationPermit {
+    state: AtomicU8,
+    deadline: Instant,
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum OperationClaim {
     Claimed,
     Cancelled,
+    Expired,
     Duplicate,
 }
 
@@ -92,6 +100,7 @@ pub enum OperationClaim {
 pub enum CancelOperation {
     Cancelled,
     AlreadyCancelled,
+    Expired,
     TooLate,
     Unknown,
 }
@@ -104,41 +113,71 @@ pub enum QueueOperationError {
 
 impl OperationPermit {
     fn new() -> Self {
-        Self(AtomicU8::new(OP_QUEUED))
+        Self {
+            state: AtomicU8::new(OP_QUEUED),
+            deadline: Instant::now() + OPERATION_EXECUTION_TIMEOUT,
+        }
     }
 
     /// Linearization point shared with cancellation: exactly one of this CAS
     /// and `cancel` can claim the queued state.
     pub fn claim(&self) -> OperationClaim {
-        match self
-            .0
-            .compare_exchange(OP_QUEUED, OP_RUNNING, Ordering::AcqRel, Ordering::Acquire)
-        {
+        match self.state.compare_exchange(
+            OP_QUEUED,
+            OP_RUNNING,
+            Ordering::AcqRel,
+            Ordering::Acquire,
+        ) {
+            Ok(_) if Instant::now() >= self.deadline => {
+                let _ = self.state.compare_exchange(
+                    OP_RUNNING,
+                    OP_EXPIRED,
+                    Ordering::AcqRel,
+                    Ordering::Acquire,
+                );
+                OperationClaim::Expired
+            }
             Ok(_) => OperationClaim::Claimed,
             Err(OP_CANCELLED) => OperationClaim::Cancelled,
+            Err(OP_EXPIRED) => OperationClaim::Expired,
             Err(_) => OperationClaim::Duplicate,
         }
     }
 
     pub fn cancel(&self) -> CancelOperation {
-        match self
-            .0
-            .compare_exchange(OP_QUEUED, OP_CANCELLED, Ordering::AcqRel, Ordering::Acquire)
-        {
+        if Instant::now() >= self.deadline {
+            return match self.state.compare_exchange(
+                OP_QUEUED,
+                OP_EXPIRED,
+                Ordering::AcqRel,
+                Ordering::Acquire,
+            ) {
+                Ok(_) | Err(OP_EXPIRED) => CancelOperation::Expired,
+                Err(OP_CANCELLED) => CancelOperation::AlreadyCancelled,
+                Err(_) => CancelOperation::TooLate,
+            };
+        }
+        match self.state.compare_exchange(
+            OP_QUEUED,
+            OP_CANCELLED,
+            Ordering::AcqRel,
+            Ordering::Acquire,
+        ) {
             Ok(_) => CancelOperation::Cancelled,
             Err(OP_CANCELLED) => CancelOperation::AlreadyCancelled,
+            Err(OP_EXPIRED) => CancelOperation::Expired,
             Err(_) => CancelOperation::TooLate,
         }
     }
 
     pub fn finish(&self) {
-        let _ = self.0.compare_exchange(
+        let _ = self.state.compare_exchange(
             OP_RUNNING,
             OP_FINISHED,
             Ordering::Release,
             Ordering::Relaxed,
         );
-        let _ = self.0.compare_exchange(
+        let _ = self.state.compare_exchange(
             OP_CANCELLED,
             OP_FINISHED,
             Ordering::Release,
@@ -147,7 +186,7 @@ impl OperationPermit {
     }
 
     fn is_finished(&self) -> bool {
-        self.0.load(Ordering::Acquire) == OP_FINISHED
+        matches!(self.state.load(Ordering::Acquire), OP_FINISHED | OP_EXPIRED)
     }
 }
 
@@ -685,6 +724,7 @@ mod tests {
                     assert_eq!(permit.claim(), OperationClaim::Cancelled);
                     permit.finish();
                 }
+                (OperationClaim::Expired, CancelOperation::Expired) => permit.finish(),
                 result => panic!("claim/cancel race had an invalid outcome: {result:?}"),
             }
             assert_eq!(permit.cancel(), CancelOperation::TooLate);
@@ -718,6 +758,17 @@ mod tests {
             hub.queue_operation_v2(overflow, "grow_col 1".into(), reply),
             Err(QueueOperationError::Capacity)
         );
+    }
+
+    #[test]
+    fn an_unclaimed_operation_expires_at_its_monotonic_deadline() {
+        let cancel_permit = OperationPermit::new();
+        let claim_permit = OperationPermit::new();
+        std::thread::sleep(OPERATION_EXECUTION_TIMEOUT + Duration::from_millis(10));
+        assert_eq!(cancel_permit.cancel(), CancelOperation::Expired);
+        assert_eq!(claim_permit.claim(), OperationClaim::Expired);
+        assert!(cancel_permit.is_finished());
+        assert!(claim_permit.is_finished());
     }
 
     #[test]

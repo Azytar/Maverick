@@ -644,7 +644,7 @@ fn dispatch_line(cmd: &str, name: &str, identity_json: &str, hub: &ControlHub) -
                         };
                         return operation_status_json(&key, "rejected", reason);
                     }
-                    return match rx.recv_timeout(Duration::from_secs(2)) {
+                    return match rx.recv_timeout(crate::hub::OPERATION_EXECUTION_TIMEOUT) {
                         Ok(result) => format!("{}\n", single_line(&result)),
                         Err(_) => operation_status_json(&key, "timeout", "execution_timeout"),
                     };
@@ -678,6 +678,7 @@ fn dispatch_line(cmd: &str, name: &str, identity_json: &str, hub: &ControlHub) -
                     let status = match hub.cancel_operation_v2(&key) {
                         crate::hub::CancelOperation::Cancelled => "cancelled",
                         crate::hub::CancelOperation::AlreadyCancelled => "already_cancelled",
+                        crate::hub::CancelOperation::Expired => "expired",
                         crate::hub::CancelOperation::TooLate => "too_late",
                         crate::hub::CancelOperation::Unknown => "unknown",
                     };

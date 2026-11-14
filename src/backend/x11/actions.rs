@@ -387,17 +387,30 @@ impl WindowManager {
                 } => {
                     let result = match permit.claim() {
                         maverick_sys::OperationClaim::Claimed => {
-                            let result = self.run_operation_v2(key, &action, false);
+                            let result = self.run_operation_v2(key, &action, None);
                             permit.finish();
                             result
                         }
                         maverick_sys::OperationClaim::Cancelled => {
-                            let result = self.run_operation_v2(key, &action, true);
+                            let result = self.run_operation_v2(
+                                key,
+                                &action,
+                                Some(maverick_sys::ExecutionState::Cancelled),
+                            );
+                            permit.finish();
+                            result
+                        }
+                        maverick_sys::OperationClaim::Expired => {
+                            let result = self.run_operation_v2(
+                                key,
+                                &action,
+                                Some(maverick_sys::ExecutionState::Expired),
+                            );
                             permit.finish();
                             result
                         }
                         maverick_sys::OperationClaim::Duplicate => {
-                            self.run_operation_v2(key, &action, false)
+                            self.run_operation_v2(key, &action, None)
                         }
                     };
                     let _ = reply.send(result);
@@ -432,7 +445,7 @@ impl WindowManager {
         &mut self,
         key: maverick_sys::OperationKey,
         line: &str,
-        cancelled: bool,
+        terminal_state: Option<maverick_sys::ExecutionState>,
     ) -> String {
         use maverick_sys::{Admission, ExecutionState, ObservationState, OperationEvidence};
 
@@ -460,14 +473,18 @@ impl WindowManager {
             Admission::LeaseLimit => return rejected("lease_limit").to_json(),
             Admission::New => {}
         }
-        if cancelled {
+        if let Some(execution) = terminal_state {
             let record = OperationEvidence {
                 generation: key.generation.clone(),
                 lease: key.lease,
                 sequence: key.sequence,
-                execution: ExecutionState::Cancelled,
+                execution,
                 observation: ObservationState::Unavailable,
-                reason: Some("cancelled_before_execution".to_string()),
+                reason: Some(match execution {
+                    ExecutionState::Cancelled => "cancelled_before_execution".to_string(),
+                    ExecutionState::Expired => "execution_deadline_elapsed".to_string(),
+                    _ => "operation_not_started".to_string(),
+                }),
                 windows: Vec::new(),
             };
             self.operation_history.insert(key, record.clone());
