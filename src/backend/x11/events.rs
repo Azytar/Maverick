@@ -574,7 +574,10 @@ impl WindowManager {
     pub(super) fn on_property(
         &mut self,
         e: PropertyNotifyEvent,
+        sequence: u64,
     ) -> Result<(), Box<dyn std::error::Error>> {
+        #[cfg(not(feature = "control-ipc"))]
+        let _ = sequence;
         if e.window == self.check_win && e.atom == self.atoms.maverick_timestamp {
             trace!(
                 "focus_clock",
@@ -604,6 +607,12 @@ impl WindowManager {
         if e.atom == self.atoms.wm_protocols {
             self.protocols.borrow_mut().remove(&e.window);
             return Ok(());
+        }
+        #[cfg(feature = "control-ipc")]
+        if e.atom == self.atoms.net_wm_desktop && e.state == Property::NEW_VALUE {
+            if let Some(instance) = self.window_instance(e.window) {
+                self.operation_history.observe_view_move(instance, sequence);
+            }
         }
         // A dock changing (or clearing) its strut updates its reservation. This
         // fires for unmanaged windows too, so handle it before the DELETE guard

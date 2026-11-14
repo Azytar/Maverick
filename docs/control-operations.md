@@ -66,6 +66,21 @@ Repeating the current focus may produce no new FocusIn; such an unchanged
 operation is not given fabricated observation evidence. The WM continues to
 drain X11 events without waiting on a client-side coordinator.
 
+Targeted View moves negotiate `protocol 2 operations 2 move-view 1` (or
+`move-view 1 cancel 1`) and send:
+
+```text
+move_window_view2 <generation> <lease> <sequence> <xid> <1-based-view>
+```
+
+The result carries `view_move` evidence. `matched` requires a non-delete
+`_NET_WM_DESKTOP` `PropertyNotify` for the same managed incarnation at the
+exact sequence of Maverick's `ChangeProperty` request. The request value
+provides the observed desktop index. This proves the X server processed that
+property write; it does not imply that the View is visible or that the client
+rendered anything. It is observed on the WM event stream without a blocking
+round trip.
+
 Targeted column resize is negotiated independently with
 `protocol 2 operations 2 resize 1` (or its `cancel 1` form), then sent as:
 

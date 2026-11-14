@@ -378,6 +378,7 @@ struct ActiveOperationCapture {
     >,
     requests: std::collections::HashMap<Window, (u64, maverick_sys::Geometry)>,
     focus: Option<ActiveFocusCapture>,
+    view_move: Option<ActiveViewMoveCapture>,
     overflow: bool,
 }
 
@@ -385,6 +386,16 @@ struct ActiveOperationCapture {
 struct ActiveFocusCapture {
     before: Option<maverick_sys::WindowInstance>,
     expected: maverick_sys::WindowInstance,
+    request_sequence: Option<u64>,
+}
+
+#[cfg(feature = "control-ipc")]
+struct ActiveViewMoveCapture {
+    window: maverick_sys::WindowInstance,
+    monitor: usize,
+    before_view: u32,
+    expected_view: u32,
+    expected_desktop: u32,
     request_sequence: Option<u64>,
 }
 
@@ -574,7 +585,7 @@ impl WindowManager {
                     self.pending.mark(mi, None);
                 }
             }
-            Event::PropertyNotify(e) => self.on_property(e)?,
+            Event::PropertyNotify(e) => self.on_property(e, sequence)?,
             Event::UnmapNotify(e) => self.on_unmap(e)?,
             // RandR change events (config/grab selected in `setup_root`): both
             // the 1.5 `NotifyEvent` (crtc/output changes) and the classic

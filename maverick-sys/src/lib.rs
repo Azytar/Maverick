@@ -630,7 +630,7 @@ pub use identity::{self_info, InstanceInfo, DEFAULT_NAME};
 #[cfg(feature = "control-ipc")]
 pub use operations::{
     Admission, ExecutionState, FocusEvidence, Geometry, ObservationState, OperationEvidence,
-    OperationHistory, OperationKey, WindowEvidence, WindowInstance,
+    OperationHistory, OperationKey, ViewMoveEvidence, WindowEvidence, WindowInstance,
 };
 
 /// Shared pieces for the property tests that are compiled into the library

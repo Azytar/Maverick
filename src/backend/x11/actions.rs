@@ -148,13 +148,26 @@ impl WindowManager {
                 );
             }
             Effect::SetWindowDesktop { win, ws } => {
-                let _ = self.conn.change_property32(
+                if let Ok(_request) = self.conn.change_property32(
                     PropMode::REPLACE,
                     win,
                     self.atoms.net_wm_desktop,
                     AtomEnum::CARDINAL,
                     &[ws as u32],
-                );
+                ) {
+                    #[cfg(feature = "control-ipc")]
+                    if let Some(move_) = self
+                        .active_operation
+                        .as_mut()
+                        .and_then(|operation| operation.view_move.as_mut())
+                        .filter(|move_| move_.window.xid == win)
+                    {
+                        let sequence = _request.sequence_number();
+                        move_.request_sequence = Some(sequence);
+                        self.operation_history
+                            .supersede_view_move_at(&move_.window, sequence);
+                    }
+                }
             }
             Effect::RefreshDesktops => {
                 self.update_ewmh_desktop_count()?;
@@ -462,6 +475,7 @@ impl WindowManager {
             reason: Some(reason.to_string()),
             windows: Vec::new(),
             focus: None,
+            view_move: None,
         };
         if key.generation != self.wm_generation {
             return rejected("generation_mismatch").to_json();
@@ -492,6 +506,7 @@ impl WindowManager {
                 }),
                 windows: Vec::new(),
                 focus: None,
+                view_move: None,
             };
             self.operation_history.insert(key, record.clone());
             return record.to_json();
@@ -517,10 +532,15 @@ impl WindowManager {
             crate::types::Action::FocusWindow(win) if targeted => Some(*win),
             _ => None,
         };
+        let view_move_target = match &action {
+            crate::types::Action::MoveWindowToView(win, view) if targeted => Some((*win, *view)),
+            _ => None,
+        };
         if !is_grow
             && fullscreen_target.is_none()
             && resize_target.is_none()
             && focus_target.is_none()
+            && view_move_target.is_none()
         {
             let record = rejected("action_not_observable");
             self.operation_history.insert(key, record.clone());
@@ -530,13 +550,67 @@ impl WindowManager {
             && fullscreen_target.is_none()
             && resize_target.is_none()
             && focus_target.is_none()
+            && view_move_target.is_none()
         {
             let record = rejected("targeted_action_not_supported");
             self.operation_history.insert(key, record.clone());
             return record.to_json();
         }
-        let (capture, old_weight, old_fullscreen, weight_target, old_focus) =
-            if let Some(win) = focus_target {
+        let (capture, old_weight, old_fullscreen, weight_target, old_focus, old_view_move) =
+            if let Some((win, view_index)) = view_move_target {
+                let Some(client) = self.engine.state.clients.get(&win) else {
+                    let record = rejected("target_not_managed");
+                    self.operation_history.insert(key, record.clone());
+                    return record.to_json();
+                };
+                let monitor = client.monitor;
+                let before_view = client.workspace.get();
+                let Some(expected_view) = self
+                    .engine
+                    .state
+                    .monitors
+                    .get(monitor)
+                    .and_then(|monitor| monitor.view_id(view_index))
+                else {
+                    let record = rejected("target_view_missing");
+                    self.operation_history.insert(key, record.clone());
+                    return record.to_json();
+                };
+                if self.engine.state.monitors[monitor]
+                    .view_index(client.workspace)
+                    .is_none()
+                {
+                    let record = rejected("source_view_missing");
+                    self.operation_history.insert(key, record.clone());
+                    return record.to_json();
+                }
+                let Some(instance) = self.window_instance(win) else {
+                    let record = rejected("target_not_managed");
+                    self.operation_history.insert(key, record.clone());
+                    return record.to_json();
+                };
+                (
+                    super::ActiveOperationCapture {
+                        before: std::collections::BTreeMap::new(),
+                        requests: std::collections::HashMap::new(),
+                        focus: None,
+                        view_move: Some(super::ActiveViewMoveCapture {
+                            window: instance,
+                            monitor,
+                            before_view,
+                            expected_view: expected_view.get(),
+                            expected_desktop: view_index as u32,
+                            request_sequence: None,
+                        }),
+                        overflow: false,
+                    },
+                    None,
+                    None,
+                    None,
+                    None,
+                    Some((win, before_view, expected_view.get())),
+                )
+            } else if let Some(win) = focus_target {
                 let Some(expected) = self.window_instance(win) else {
                     let record = rejected("target_not_managed");
                     self.operation_history.insert(key, record.clone());
@@ -562,12 +636,14 @@ impl WindowManager {
                             expected,
                             request_sequence: None,
                         }),
+                        view_move: None,
                         overflow: false,
                     },
                     None,
                     None,
                     None,
                     Some(old_focus),
+                    None,
                 )
             } else if let Some((win, _)) = fullscreen_target {
                 let Some(client) = self.engine.state.clients.get(&win) else {
@@ -581,7 +657,7 @@ impl WindowManager {
                     self.operation_history.insert(key, record.clone());
                     return record.to_json();
                 };
-                (capture, None, Some((win, old_fullscreen)), None, None)
+                (capture, None, Some((win, old_fullscreen)), None, None, None)
             } else if let Some((win, _)) = resize_target {
                 let Some((capture, weight, blocked)) = self.grow_target_column_capture(win) else {
                     let record = rejected("target_not_resizable");
@@ -593,7 +669,7 @@ impl WindowManager {
                     self.operation_history.insert(key, record.clone());
                     return record.to_json();
                 }
-                (capture, Some(weight), None, Some(win), None)
+                (capture, Some(weight), None, Some(win), None, None)
             } else {
                 let Some((capture, weight, blocked)) = self.grow_column_capture() else {
                     let record = rejected("no_target_column");
@@ -605,7 +681,7 @@ impl WindowManager {
                     self.operation_history.insert(key, record.clone());
                     return record.to_json();
                 }
-                (capture, Some(weight), None, None, None)
+                (capture, Some(weight), None, None, None, None)
             };
 
         self.active_operation = Some(capture);
@@ -635,6 +711,7 @@ impl WindowManager {
                     before: std::collections::BTreeMap::new(),
                     requests: std::collections::HashMap::new(),
                     focus: None,
+                    view_move: None,
                     overflow: true,
                 });
         if let Some(sequence) = capture
@@ -655,7 +732,13 @@ impl WindowManager {
         for (instance, sequence) in changed_instances {
             self.operation_history.supersede_at(&instance, sequence);
         }
-        let changed = if let Some(old_focus) = old_focus {
+        let changed = if let Some((win, before, expected)) = old_view_move {
+            self.engine
+                .state
+                .clients
+                .get(&win)
+                .is_some_and(|client| client.workspace.get() == expected && before != expected)
+        } else if let Some(old_focus) = old_focus {
             self.engine
                 .state
                 .monitors
@@ -752,10 +835,31 @@ impl WindowManager {
                 status,
             }
         });
+        let view_move = capture.view_move.map(|move_| {
+            let status = if move_.request_sequence.is_some() {
+                ObservationState::Pending
+            } else {
+                ObservationState::Unavailable
+            };
+            maverick_sys::ViewMoveEvidence {
+                window: move_.window,
+                monitor: move_.monitor,
+                before_view: move_.before_view,
+                expected_view: move_.expected_view,
+                expected_desktop: move_.expected_desktop,
+                request_sequence: move_.request_sequence,
+                superseded_sequence: None,
+                observed_desktop: None,
+                observed_sequence: None,
+                status,
+            }
+        });
         let observation = if focus.is_some() {
             focus
                 .as_ref()
                 .map_or(ObservationState::Unavailable, |focus| focus.status)
+        } else if let Some(move_) = view_move.as_ref() {
+            move_.status
         } else if unavailable || windows.is_empty() {
             ObservationState::Unavailable
         } else {
@@ -770,6 +874,7 @@ impl WindowManager {
             reason: None,
             windows,
             focus,
+            view_move,
         };
         self.operation_history.insert(key, record.clone());
         record.to_json()
@@ -803,6 +908,7 @@ impl WindowManager {
             before,
             requests: std::collections::HashMap::new(),
             focus: None,
+            view_move: None,
             overflow,
         })
     }
@@ -861,6 +967,7 @@ impl WindowManager {
                 before,
                 requests: std::collections::HashMap::new(),
                 focus: None,
+                view_move: None,
                 overflow,
             },
             column.weight,
@@ -950,6 +1057,7 @@ impl WindowManager {
                 before,
                 requests: std::collections::HashMap::new(),
                 focus: None,
+                view_move: None,
                 overflow,
             },
             column.weight,

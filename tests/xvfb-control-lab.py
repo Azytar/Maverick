@@ -421,6 +421,7 @@ def main():
     display = free_display()
     runtime = pathlib.Path(tempfile.mkdtemp(prefix="maverick-observed-lab-"))
     env = os.environ.copy()
+    env.pop("XAUTHORITY", None)
     env.update(
         DISPLAY=display,
         XDG_RUNTIME_DIR=str(runtime),
@@ -1182,6 +1183,54 @@ def main():
         )
         assert json.loads(send(sock_path, "query focused"))["window"] == focus_before_view_move
 
+        observed_destination_index = (destination_index + 1) % len(monitor["workspaces"])
+        observed_destination_view = observed_destination_index + 1
+        observed_view_move = json.loads(subprocess.run(
+            [str(MAVERICKCTL), "window", "send-view-observed", session_id,
+             hex(move_target), str(observed_destination_view), "48130", "1"],
+            env=env, text=True, capture_output=True, check=True,
+        ).stdout)
+        assert observed_view_move["execution"] == "completed_changed", observed_view_move
+        observed_view_move = wait_for(
+            lambda: (value if (value := json.loads(send(
+                sock_path, f"result {generation} 48130 1", v2=True
+            )))['observation'] != "pending" else None),
+            "CLI View-move observation did not settle",
+        )
+        assert observed_view_move["observation"] == "matched", observed_view_move
+        view_evidence = observed_view_move["view_move"]
+        assert view_evidence["window"]["xid"] == move_target, observed_view_move
+        assert view_evidence["window"]["incarnation"] > 0, observed_view_move
+        assert view_evidence["expected_view"] > 0, observed_view_move
+        assert view_evidence["expected_desktop"] == observed_destination_index, observed_view_move
+        assert view_evidence["observed_desktop"] == observed_destination_index, observed_view_move
+        assert view_evidence["observed_sequence"] == view_evidence["request_sequence"], observed_view_move
+        desktop_property = subprocess.check_output(
+            ["xprop", "-id", hex(move_target), "_NET_WM_DESKTOP"],
+            env=env, text=True,
+        )
+        assert desktop_property.rstrip().endswith(f"= {observed_destination_index}"), desktop_property
+        assert json.loads(send(sock_path, "query focused"))["window"] == focus_before_view_move
+        with MCPClient(MAVERICKCTL, env) as mcp:
+            mcp_view_move = mcp.call(
+                "move_window_to_view",
+                {"session": session_id, "generation": generation,
+                 "xid": move_target, "view": destination_view,
+                 "lease": 48131, "sequence": 1},
+            )
+            assert mcp_view_move["execution"] == "completed_changed", mcp_view_move
+            mcp_view_move = wait_for(
+                lambda: (value if (value := mcp.call(
+                    "operation_result",
+                    {"session": session_id, "generation": generation,
+                     "lease": 48131, "sequence": 1},
+                ))["observation"] != "pending" else None),
+                "MCP View-move observation did not settle",
+            )
+            assert mcp_view_move["observation"] == "matched", mcp_view_move
+            assert mcp_view_move["view_move"]["window"]["incarnation"] == view_evidence["window"]["incarnation"], mcp_view_move
+            assert mcp_view_move["view_move"]["observed_sequence"] == mcp_view_move["view_move"]["request_sequence"], mcp_view_move
+
         fullscreen_id = ids[-1]
         subprocess.run(
             ["wmctrl", "-i", "-r", hex(int(fullscreen_id)), "-b", "add,fullscreen"],
@@ -1244,7 +1293,9 @@ def main():
                           "view_move": {"window": move_target,
                                         "destination_view": destination_view,
                                         "preserved_column_width": destination_column["width"],
-                                        "focus": focus_before_view_move},
+                                        "focus": focus_before_view_move,
+                                        "observed": observed_view_move,
+                                        "mcp": mcp_view_move},
                           "restart": {"new_generation": new_identity["wm_generation"],
                                       "session_id": new_identity["session_id"],
                                       "old_result": after_restart}}, sort_keys=True))
