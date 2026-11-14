@@ -54,6 +54,13 @@ reconciler. Every member of the fixed affected set must match. This is evidence
 of server geometry at the event's point in the request stream. It does not prove
 application rendering or that geometry remained unchanged afterward.
 
+`mismatch` means the same identity and request-sequence conditions hold, but
+the server-reported geometry differs from the wire geometry. The first valid
+post-request observation is retained for that window; a later repair configure
+cannot rewrite it as evidence for the original operation. The Xvfb regression
+uses a client selecting `ResizeRedirect`: the server keeps its old interior
+size, reports the resulting geometry, and Maverick returns `mismatch`.
+
 `ConfigureNotify` is used with the same X11 connection's request sequence and
 only after Maverick's configure request was issued and flushed. The WM thread
 continues draining X11 and control events; it does not wait for a separate
