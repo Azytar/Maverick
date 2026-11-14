@@ -285,6 +285,29 @@ def main():
         assert all(
             item["status"] in ("matched", "superseded") for item in successive_latest["windows"]
         ), successive_latest
+
+        # Exercise the real bounded history through Maverick's IPC path. A
+        # single monotonically increasing sequence avoids consuming one lease
+        # slot per request; after overflow the oldest evidence must be reported
+        # unavailable while the newest result remains recoverable.
+        newest_pressure_record = None
+        for sequence in range(1, 301):
+            newest_pressure_record = json.loads(
+                send(sock_path, f"operate2 {generation} 48107 {sequence} grow_col 0", v2=True)
+            )
+            assert newest_pressure_record["execution"] == "completed_unchanged", newest_pressure_record
+        evicted_pressure_record = json.loads(
+            send(sock_path, f"result {generation} 48107 1", v2=True)
+        )
+        retained_pressure_record = json.loads(
+            send(sock_path, f"result {generation} 48107 300", v2=True)
+        )
+        assert evicted_pressure_record["observation"] == "unavailable", evicted_pressure_record
+        assert retained_pressure_record == newest_pressure_record, (
+            retained_pressure_record,
+            newest_pressure_record,
+        )
+
         # Xlib's client resource base is reused after disconnect on Xvfb. Keep
         # the old operation key and verify the new lifecycle receives a new
         # Maverick incarnation even though the numeric XID repeats.
