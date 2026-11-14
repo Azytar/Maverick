@@ -66,10 +66,28 @@ def wait_for(predicate, message, seconds=5):
     raise AssertionError(message)
 
 
+class XAspect(ctypes.Structure):
+    _fields_ = [("x", ctypes.c_int), ("y", ctypes.c_int)]
+
+
+class XSizeHints(ctypes.Structure):
+    _fields_ = [
+        ("flags", ctypes.c_long),
+        ("x", ctypes.c_int), ("y", ctypes.c_int),
+        ("width", ctypes.c_int), ("height", ctypes.c_int),
+        ("min_width", ctypes.c_int), ("min_height", ctypes.c_int),
+        ("max_width", ctypes.c_int), ("max_height", ctypes.c_int),
+        ("width_inc", ctypes.c_int), ("height_inc", ctypes.c_int),
+        ("min_aspect", XAspect), ("max_aspect", XAspect),
+        ("base_width", ctypes.c_int), ("base_height", ctypes.c_int),
+        ("win_gravity", ctypes.c_int),
+    ]
+
+
 class XlibWindow:
     """A real X11 client used to force resource-id reuse across connections."""
 
-    def __init__(self, display_name):
+    def __init__(self, display_name, fixed_hints=False):
         self.x11 = ctypes.CDLL(ctypes.util.find_library("X11"))
         self.x11.XOpenDisplay.argtypes = [ctypes.c_char_p]
         self.x11.XOpenDisplay.restype = ctypes.c_void_p
@@ -81,6 +99,9 @@ class XlibWindow:
         ]
         self.x11.XCreateSimpleWindow.restype = ctypes.c_ulong
         self.x11.XMapWindow.argtypes = [ctypes.c_void_p, ctypes.c_ulong]
+        self.x11.XSetWMNormalHints.argtypes = [
+            ctypes.c_void_p, ctypes.c_ulong, ctypes.POINTER(XSizeHints),
+        ]
         self.x11.XSync.argtypes = [ctypes.c_void_p, ctypes.c_int]
         self.x11.XCloseDisplay.argtypes = [ctypes.c_void_p]
         self.display = self.x11.XOpenDisplay(display_name.encode())
@@ -88,6 +109,15 @@ class XlibWindow:
             raise RuntimeError("could not connect Xlib probe to isolated Xvfb")
         root = self.x11.XDefaultRootWindow(self.display)
         self.xid = int(self.x11.XCreateSimpleWindow(self.display, root, 30, 30, 180, 120, 0, 0, 0))
+        if fixed_hints:
+            hints = XSizeHints()
+            hints.flags = (1 << 4) | (1 << 5) | (1 << 6) | (1 << 7) | (1 << 8)
+            hints.min_width = hints.max_width = hints.base_width = 200
+            hints.min_height = hints.max_height = hints.base_height = 120
+            hints.width_inc = hints.height_inc = 10
+            hints.min_aspect = XAspect(5, 3)
+            hints.max_aspect = XAspect(5, 3)
+            self.x11.XSetWMNormalHints(self.display, self.xid, ctypes.byref(hints))
         self.x11.XMapWindow(self.display, self.xid)
         self.x11.XSync(self.display, 0)
 
@@ -112,6 +142,7 @@ def main():
     config.mkdir(parents=True)
     (config / "config.toml").write_text("[autostart]\ncommands = []\n")
     children = []
+    xlib_clients = []
 
     def start(argv):
         child = subprocess.Popen(argv, env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
@@ -173,6 +204,29 @@ def main():
         subprocess.run(["xdotool", "windowfocus", ids[-1]], env=env, check=True)
         time.sleep(0.1)
 
+        hinted_client = XlibWindow(display, fixed_hints=True)
+        xlib_clients.append(hinted_client)
+
+        def hinted_float_tree():
+            tree = json.loads(send(sock_path, "query tree"))
+            found = any(
+                window["id"] == hinted_client.xid
+                for monitor in tree["monitors"]
+                for workspace in monitor["workspaces"]
+                for window in workspace["floats"]
+            )
+            return tree if found else None
+
+        hinted_tree = wait_for(hinted_float_tree, "fixed-size ICCCM client was not managed as a float")
+        hinted_window = next(
+            window
+            for monitor in hinted_tree["monitors"]
+            for workspace in monitor["workspaces"]
+            for window in workspace["floats"]
+            if window["id"] == hinted_client.xid
+        )
+        assert hinted_window["geom"][2:] == [200, 120], hinted_window
+
         lease = 48102
         delayed_socket, delayed_reader = begin_v2(
             sock_path, f"operate2 {generation} {lease} 1 grow_col 80"
@@ -191,6 +245,7 @@ def main():
         assert len(result["windows"]) >= 2, result
         assert all(item["status"] == "matched" for item in result["windows"]), result
         assert all(item["expected"] == item["observed"] for item in result["windows"]), result
+        assert all(item["window"]["xid"] != hinted_client.xid for item in result["windows"]), result
         # The WM settled every X11 event while this client held its socket open
         # and did not read the operation reply.
         delayed_reply = json.loads(delayed_reader.readline())
@@ -234,12 +289,14 @@ def main():
         # the old operation key and verify the new lifecycle receives a new
         # Maverick incarnation even though the numeric XID repeats.
         old_client = XlibWindow(display)
+        xlib_clients.append(old_client)
         reused_xid = old_client.xid
         time.sleep(0.3)
         send(sock_path, f"operate2 {generation} 48105 1 grow_col 30", v2=True, read_reply=False)
         old_client.close()
         time.sleep(0.2)
         new_client = XlibWindow(display)
+        xlib_clients.append(new_client)
         assert new_client.xid == reused_xid, (hex(reused_xid), hex(new_client.xid))
         time.sleep(0.4)
         old_result = wait_for(
@@ -329,6 +386,10 @@ def main():
                                       "session_id": new_identity["session_id"],
                                       "old_result": after_restart}}, sort_keys=True))
     finally:
+        # Close probe connections before stopping Xvfb; Xlib otherwise prints
+        # a fatal I/O error during interpreter shutdown and hides assertions.
+        for xlib_client in xlib_clients:
+            xlib_client.close()
         for child in reversed(children):
             if child.poll() is None:
                 child.terminate()
