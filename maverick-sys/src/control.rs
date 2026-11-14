@@ -716,6 +716,28 @@ fn dispatch_line(cmd: &str, name: &str, identity_json: &str, hub: &ControlHub) -
                         lease,
                         sequence,
                     };
+                    if let Some(status) = hub.operation_status_v2(&key) {
+                        use crate::hub::OperationPermitStatus as PermitStatus;
+                        use crate::operations::{ExecutionState, ObservationState};
+                        let progress = match status {
+                            PermitStatus::Queued => {
+                                Some((ExecutionState::Queued, ObservationState::Pending))
+                            }
+                            PermitStatus::Running => {
+                                Some((ExecutionState::Running, ObservationState::Pending))
+                            }
+                            PermitStatus::Cancelled => {
+                                Some((ExecutionState::Cancelled, ObservationState::Unavailable))
+                            }
+                            PermitStatus::Expired => {
+                                Some((ExecutionState::Expired, ObservationState::Unavailable))
+                            }
+                            PermitStatus::Finished => None,
+                        };
+                        if let Some((execution, observation)) = progress {
+                            return operation_progress_json(&key, execution, observation);
+                        }
+                    }
                     let (tx, rx) = std::sync::mpsc::sync_channel(1);
                     if !hub.push_command(ControlCommand::OperationResult {
                         key: key.clone(),
@@ -789,6 +811,21 @@ fn operation_status_json(
         key.sequence,
         crate::json::json_quote(status),
         crate::json::json_quote(reason),
+    )
+}
+
+fn operation_progress_json(
+    key: &crate::operations::OperationKey,
+    execution: crate::operations::ExecutionState,
+    observation: crate::operations::ObservationState,
+) -> String {
+    format!(
+        "{{\"generation\":{},\"lease\":{},\"sequence\":{},\"execution\":{},\"observation\":{},\"reason\":null,\"windows\":[]}}\n",
+        crate::json::json_quote(&key.generation),
+        key.lease,
+        key.sequence,
+        crate::json::json_quote(execution.as_str()),
+        crate::json::json_quote(observation.as_str()),
     )
 }
 
@@ -868,6 +905,75 @@ pub fn identity_json_with_generation(info: &InstanceInfo, generation: &str) -> S
 
 #[cfg(test)]
 mod tests {
+
+    #[test]
+    fn result_reports_queued_and_running_permit_states_without_waiting_for_the_wm() {
+        use super::*;
+        use std::io::{BufRead, BufReader, Write};
+        use std::os::unix::net::UnixStream;
+
+        crate::prop_support::runtime_root();
+        let name = format!("resultprogress{}", std::process::id());
+        let hub = ControlHub::new();
+        let server = ControlServer::spawn(&name, "{}".into(), hub.clone()).expect("server");
+        let operation_name = name.clone();
+        let operation = std::thread::spawn(move || {
+            let mut stream = UnixStream::connect(identity::sock_path(&operation_name))
+                .expect("operation socket");
+            stream
+                .set_read_timeout(Some(Duration::from_secs(4)))
+                .unwrap();
+            let mut reader = BufReader::new(stream.try_clone().unwrap());
+            stream.write_all(b"protocol 2 operations 2\n").unwrap();
+            let mut line = String::new();
+            reader.read_line(&mut line).unwrap();
+            stream
+                .write_all(b"operate2 generation-1 79 1 grow_col 20\n")
+                .unwrap();
+            line.clear();
+            reader.read_line(&mut line).unwrap();
+            line
+        });
+
+        assert!(
+            crate::wait_readable_fds(&[hub.wake_fd()], Some(Duration::from_secs(2))),
+            "queued operation wakes the WM"
+        );
+        let read_result = |expected: &str| {
+            let mut stream =
+                UnixStream::connect(identity::sock_path(&name)).expect("result socket");
+            stream
+                .set_read_timeout(Some(Duration::from_secs(2)))
+                .unwrap();
+            let mut reader = BufReader::new(stream.try_clone().unwrap());
+            stream.write_all(b"protocol 2 operations 2\n").unwrap();
+            let mut line = String::new();
+            reader.read_line(&mut line).unwrap();
+            stream.write_all(b"result generation-1 79 1\n").unwrap();
+            line.clear();
+            reader.read_line(&mut line).unwrap();
+            assert!(
+                line.contains(&format!("\"execution\":\"{expected}\"")),
+                "{line}"
+            );
+            assert!(line.contains("\"windows\":[]"), "{line}");
+        };
+
+        read_result("queued");
+        let mut commands = hub.drain_commands();
+        let ControlCommand::OperationV2 { permit, reply, .. } = commands.pop().expect("operation")
+        else {
+            panic!("operation command expected");
+        };
+        assert_eq!(permit.claim(), crate::hub::OperationClaim::Claimed);
+        read_result("running");
+        permit.finish();
+        reply
+            .send("{\"execution\":\"completed_unchanged\"}".into())
+            .unwrap();
+        assert!(operation.join().unwrap().contains("completed_unchanged"));
+        server.shutdown();
+    }
 
     #[test]
     fn negotiated_cancel_prevents_a_queued_operation_from_being_claimed() {

@@ -96,6 +96,16 @@ pub enum OperationClaim {
     Duplicate,
 }
 
+/// Snapshot of an admitted operation's atomic execution permit.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum OperationPermitStatus {
+    Queued,
+    Running,
+    Cancelled,
+    Expired,
+    Finished,
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum CancelOperation {
     Cancelled,
@@ -116,6 +126,27 @@ impl OperationPermit {
         Self {
             state: AtomicU8::new(OP_QUEUED),
             deadline: Instant::now() + OPERATION_EXECUTION_TIMEOUT,
+        }
+    }
+
+    /// Return the current state, atomically expiring an unclaimed request once
+    /// its monotonic queue deadline has elapsed.
+    pub fn permit_state(&self) -> OperationPermitStatus {
+        let state = self.state.load(Ordering::Acquire);
+        if state == OP_QUEUED && Instant::now() >= self.deadline {
+            let _ = self.state.compare_exchange(
+                OP_QUEUED,
+                OP_EXPIRED,
+                Ordering::AcqRel,
+                Ordering::Acquire,
+            );
+        }
+        match self.state.load(Ordering::Acquire) {
+            OP_QUEUED => OperationPermitStatus::Queued,
+            OP_RUNNING => OperationPermitStatus::Running,
+            OP_CANCELLED => OperationPermitStatus::Cancelled,
+            OP_EXPIRED => OperationPermitStatus::Expired,
+            _ => OperationPermitStatus::Finished,
         }
     }
 
@@ -408,6 +439,13 @@ impl ControlHub {
         permits
             .get(key)
             .map_or(CancelOperation::Unknown, |permit| permit.cancel())
+    }
+
+    /// Read progress without queuing a result request behind the WM. Terminal
+    /// geometry evidence still comes from the WM-owned operation history.
+    pub fn operation_status_v2(&self, key: &OperationKey) -> Option<OperationPermitStatus> {
+        let permits = self.inner.operation_permits.lock().ok()?;
+        permits.get(key).map(|permit| permit.permit_state())
     }
 
     /// Hold delivery until the handler has written the receipt. The gate owns

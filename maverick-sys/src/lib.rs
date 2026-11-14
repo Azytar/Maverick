@@ -623,7 +623,7 @@ pub use control::ControlServer;
 #[cfg(feature = "control-ipc")]
 pub use hub::{
     CancelOperation, ControlCommand, ControlHub, OperationClaim, OperationPermit,
-    QueueOperationError,
+    OperationPermitStatus, QueueOperationError,
 };
 #[cfg(feature = "control-ipc")]
 pub use identity::{self_info, InstanceInfo, DEFAULT_NAME};

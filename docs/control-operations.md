@@ -52,6 +52,13 @@ sequence at or below the lease high-water mark is rejected after its record is
 evicted, so retrying never means execute again. A client timeout is not an
 operation deadline: clients recover with `result` using the same key.
 
+While a key is queued or running, `result` returns that point-in-time execution
+state with `observation: "pending"` and an empty `windows` array. This progress
+snapshot comes from the shared atomic permit and does not queue a read behind
+the WM event loop. Query the same key again for the retained terminal record
+and its fixed target set. A cancelled or expired permit can likewise be
+reported before the WM archives its terminal record.
+
 Records are bounded to 256 operations, 64 leases and 64 window instances per
 operation. The per-window set is fixed when the action is admitted. If it cannot
 be represented within those bounds, the operation is `unavailable`; it is never
