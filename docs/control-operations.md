@@ -111,6 +111,41 @@ by the resize reconciliation, including columns shifted by the width change.
 Execution is `completed_unchanged` when the target column is already at its
 limit or the requested delta is zero.
 
+## Targeted XTEST key input
+
+Raw keycode input is an explicit capability. Negotiate
+`protocol 2 operations 2 input-keycode 1`, then send:
+
+```text
+input_keycode2 <generation> <lease> <sequence> <xid> <keycode>
+```
+
+The keycode is an X11 server keycode (8 through 255), not a keysym or text.
+Maverick accepts only a currently managed, visible window that accepts direct
+input. It records that window's management incarnation, then a single bounded
+worker opens a separate X11 connection. Under a server grab, that worker checks
+the target is viewable and that its `_MAVERICK_WINDOW_INCARNATION` property
+still matches, saves the current X input focus, directs focus to the target,
+sends one XTEST press/release pair, issues a server round trip, restores the
+prior focus and releases the grab. A reused XID with a different or absent
+incarnation property is rejected before input is sent.
+
+The result is correlated by the same `(generation, lease, sequence)` key and
+recovered with `result`; after the client wait expires it must not resubmit the
+input under a new key. At most one key-input worker runs at once. While that
+worker waits on X11, the WM event loop continues processing X11 and control
+events. `input.server_processed: true` means the server processed the checked
+XTEST press and release requests before the round trip completed. It cannot
+prove that the application received, interpreted or acted on the key. The
+operation therefore reports `observation: unavailable`.
+
+Maverick rejects keycodes outside the server's configured range, hidden or
+unmanaged targets, targets that do not accept direct input, and concurrent
+input while the worker is occupied. If focus restoration or the X11 connection
+fails, the operation reports failure without claiming successful delivery.
+This capability is independent of cancellation and must be negotiated
+explicitly.
+
 ## Operation keys and recovery
 
 An operation key is `(generation, lease, sequence)`. `generation` is

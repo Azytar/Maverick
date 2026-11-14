@@ -90,6 +90,14 @@ pub struct ViewMoveEvidence {
     pub status: ObservationState,
 }
 
+/// XTEST input accepted by the server; this does not prove application handling.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct InputEvidence {
+    pub window: WindowInstance,
+    pub keycode: u8,
+    pub server_processed: bool,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct OperationEvidence {
     pub generation: String,
@@ -101,6 +109,7 @@ pub struct OperationEvidence {
     pub windows: Vec<WindowEvidence>,
     pub focus: Option<FocusEvidence>,
     pub view_move: Option<ViewMoveEvidence>,
+    pub input: Option<InputEvidence>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
@@ -237,9 +246,19 @@ impl OperationEvidence {
                 json_quote(move_.status.as_str()),
             )
             });
+        let input = self.input.as_ref().map_or_else(String::new, |input| {
+            format!(
+                ",\"input\":{{\"window\":{{\"generation\":{},\"incarnation\":{},\"xid\":{}}},\"keycode\":{},\"server_processed\":{}}}",
+                json_quote(&input.window.generation),
+                input.window.incarnation,
+                input.window.xid,
+                input.keycode,
+                input.server_processed,
+            )
+        });
         format!(
             "{{\"generation\":{},\"lease\":{},\"sequence\":{},\
-             \"execution\":{},\"observation\":{},\"reason\":{},\"windows\":[{}]{}{} }}",
+             \"execution\":{},\"observation\":{},\"reason\":{},\"windows\":[{}]{}{}{} }}",
             json_quote(&self.generation),
             self.lease,
             self.sequence,
@@ -251,6 +270,7 @@ impl OperationEvidence {
             windows,
             focus,
             view_move,
+            input,
         )
     }
 }
@@ -318,6 +338,7 @@ impl OperationHistory {
                 .view_move
                 .as_ref()
                 .is_some_and(|move_| move_.status == ObservationState::Pending)
+            || (record.input.is_some() && record.observation == ObservationState::Pending)
         {
             self.deadlines
                 .insert(key.clone(), Instant::now() + OPERATION_OBSERVATION_TIMEOUT);
@@ -586,6 +607,7 @@ impl OperationHistory {
                         .view_move
                         .as_ref()
                         .is_some_and(|move_| move_.status == ObservationState::Pending)
+                    || (record.input.is_some() && record.observation == ObservationState::Pending)
                 {
                     for window in &mut record.windows {
                         if window.status == ObservationState::Pending {
@@ -605,6 +627,9 @@ impl OperationHistory {
                         .filter(|move_| move_.status == ObservationState::Pending)
                     {
                         move_.status = ObservationState::Timeout;
+                    }
+                    if record.input.is_some() {
+                        record.observation = ObservationState::Timeout;
                     }
                     Self::refresh_aggregate(record);
                 }
@@ -688,6 +713,7 @@ mod tests {
             windows: Vec::new(),
             focus: None,
             view_move: None,
+            input: None,
         };
         (key, record)
     }
@@ -700,6 +726,51 @@ mod tests {
             height: 10,
             border_width: 0,
         }
+    }
+
+    #[test]
+    fn input_evidence_is_recoverable_and_does_not_claim_application_handling() {
+        let (key, mut evidence) = record(4);
+        evidence.execution = ExecutionState::CompletedChanged;
+        evidence.observation = ObservationState::Unavailable;
+        evidence.reason = Some("server_input_processed_application_handling_unverified".into());
+        evidence.input = Some(InputEvidence {
+            window: WindowInstance {
+                generation: key.generation.clone(),
+                incarnation: 12,
+                xid: 0x42003,
+            },
+            keycode: 38,
+            server_processed: true,
+        });
+        let json = crate::json::parse(&evidence.to_json()).unwrap();
+        let input = json.get("input").unwrap();
+        assert_eq!(input.num_field("keycode"), 38);
+        assert!(input.bool_field("server_processed"));
+        assert_eq!(input.get("window").unwrap().num_field("incarnation"), 12);
+        assert_eq!(json.str_field("observation"), "unavailable");
+    }
+
+    #[test]
+    fn pending_input_evidence_expires_without_fabricating_delivery() {
+        let (key, mut evidence) = record(5);
+        evidence.execution = ExecutionState::Queued;
+        evidence.input = Some(InputEvidence {
+            window: WindowInstance {
+                generation: key.generation.clone(),
+                incarnation: 13,
+                xid: 0x42004,
+            },
+            keycode: 38,
+            server_processed: false,
+        });
+        let mut history = OperationHistory::default();
+        history.insert(key.clone(), evidence);
+        history.expire(Instant::now() + OPERATION_OBSERVATION_TIMEOUT);
+        let recovered = history.get(key).unwrap();
+        assert_eq!(recovered.execution, ExecutionState::Queued);
+        assert_eq!(recovered.observation, ObservationState::Timeout);
+        assert!(!recovered.input.as_ref().unwrap().server_processed);
     }
 
     fn window_evidence(xid: u32, request_sequence: u64) -> WindowEvidence {

@@ -40,6 +40,147 @@ use std::os::unix::io::AsRawFd;
 /// NOT a per-client wait.
 const SHUTDOWN_BUDGET: std::time::Duration = std::time::Duration::from_secs(3);
 
+#[cfg(feature = "control-ipc")]
+fn parse_input_keycode(line: &str) -> Option<(Window, u8)> {
+    let mut fields = line.strip_prefix("input_keycode ")?.split_whitespace();
+    let xid = fields.next()?;
+    let xid = xid
+        .strip_prefix("0x")
+        .or_else(|| xid.strip_prefix("0X"))
+        .map_or_else(
+            || xid.parse::<u32>().ok(),
+            |hex| u32::from_str_radix(hex, 16).ok(),
+        )?;
+    let keycode = fields.next()?.parse::<u8>().ok()?;
+    (xid != 0 && keycode >= 8 && fields.next().is_none()).then_some((xid, keycode))
+}
+
+#[cfg(feature = "control-ipc")]
+fn run_x11_keycode_input(
+    instance: &maverick_sys::WindowInstance,
+    keycode: u8,
+    incarnation_atom: Atom,
+) -> Result<(), String> {
+    let (conn, screen_number) = x11rb::connect(None).map_err(|error| error.to_string())?;
+    let root = conn
+        .setup()
+        .roots
+        .get(screen_number)
+        .ok_or_else(|| "x11_screen_missing".to_string())?
+        .root;
+    let version = conn
+        .xtest_get_version(2, 2)
+        .map_err(|error| error.to_string())?
+        .reply()
+        .map_err(|error| error.to_string())?;
+    if version.major_version < 2 {
+        return Err("xtest_version_unsupported".into());
+    }
+    let setup = conn.setup();
+    if keycode < setup.min_keycode || keycode > setup.max_keycode {
+        return Err("keycode_out_of_range".into());
+    }
+    conn.grab_server()
+        .map_err(|error| error.to_string())?
+        .check()
+        .map_err(|error| error.to_string())?;
+
+    let mut restore_focus = None;
+    let injected = (|| -> Result<(), String> {
+        let target = instance.xid;
+        let attributes = conn
+            .get_window_attributes(target)
+            .map_err(|error| error.to_string())?
+            .reply()
+            .map_err(|error| error.to_string())?;
+        if attributes.map_state != MapState::VIEWABLE {
+            return Err("target_not_viewable".into());
+        }
+        let incarnation = conn
+            .get_property(false, target, incarnation_atom, AtomEnum::CARDINAL, 0, 2)
+            .map_err(|error| error.to_string())?
+            .reply()
+            .map_err(|error| error.to_string())?;
+        let values = incarnation
+            .value32()
+            .map(|values| values.collect::<Vec<_>>());
+        let expected = [
+            instance.incarnation as u32,
+            (instance.incarnation >> 32) as u32,
+        ];
+        if incarnation.format != 32
+            || incarnation.type_ != AtomEnum::CARDINAL.into()
+            || values.as_deref() != Some(expected.as_slice())
+        {
+            return Err("target_incarnation_mismatch".into());
+        }
+        let current_focus = conn
+            .get_input_focus()
+            .map_err(|error| error.to_string())?
+            .reply()
+            .map_err(|error| error.to_string())?
+            .focus;
+        if current_focus == 0 {
+            return Err("input_focus_none_cannot_be_restored".into());
+        }
+        restore_focus = Some(current_focus);
+        conn.set_input_focus(InputFocus::PARENT, target, x11rb::CURRENT_TIME)
+            .map_err(|error| error.to_string())?
+            .check()
+            .map_err(|error| error.to_string())?;
+        let press = xtest::fake_input(
+            &conn,
+            KEY_PRESS_EVENT,
+            keycode,
+            x11rb::CURRENT_TIME,
+            root,
+            0,
+            0,
+            0,
+        )
+        .map_err(|error| error.to_string())?;
+        let release = xtest::fake_input(
+            &conn,
+            KEY_RELEASE_EVENT,
+            keycode,
+            x11rb::CURRENT_TIME,
+            root,
+            0,
+            0,
+            0,
+        )
+        .map_err(|error| error.to_string())?;
+        let press_result = press.check().map_err(|error| error.to_string());
+        let release_result = release.check().map_err(|error| error.to_string());
+        press_result?;
+        release_result?;
+        conn.get_input_focus()
+            .map_err(|error| error.to_string())?
+            .reply()
+            .map_err(|error| error.to_string())?;
+        Ok(())
+    })();
+    let restored = restore_focus.map_or(Ok(()), |focus| {
+        conn.set_input_focus(InputFocus::PARENT, focus, x11rb::CURRENT_TIME)
+            .map_err(|error| error.to_string())
+            .and_then(|cookie| cookie.check().map_err(|error| error.to_string()))
+    });
+    let ungrabbed = conn
+        .ungrab_server()
+        .map_err(|error| error.to_string())
+        .and_then(|cookie| cookie.check().map_err(|error| error.to_string()));
+    match (injected, restored, ungrabbed) {
+        (Ok(()), Ok(()), Ok(())) => Ok(()),
+        (Err(error), Ok(()), Ok(())) => Err(error),
+        (Ok(()), Err(error), Ok(())) => Err(format!("focus_restore_failed: {error}")),
+        (Ok(()), Ok(()), Err(error)) => Err(format!("server_ungrab_failed: {error}")),
+        (Err(primary), Err(restore), _) => {
+            Err(format!("{primary}; focus_restore_failed: {restore}"))
+        }
+        (_, _, Err(ungrab)) => Err(format!("server_ungrab_failed: {ungrab}")),
+    }
+}
+
 impl WindowManager {
     /// The backend's action entry point: the Engine owns *all* domain logic
     /// (State mutation) and returns the semantic Effects; the backend only
@@ -440,6 +581,19 @@ impl WindowManager {
                     };
                     let _ = reply.send(result);
                 }
+                maverick_sys::ControlCommand::InputResult { key, evidence } => {
+                    if key.generation == self.wm_generation
+                        && self
+                            .operation_history
+                            .get(key.clone())
+                            .is_some_and(|current| {
+                                current.execution == maverick_sys::ExecutionState::Queued
+                            })
+                    {
+                        self.operation_history.insert(key, *evidence);
+                    }
+                    self.input_worker_busy.store(false, Ordering::Release);
+                }
                 maverick_sys::ControlCommand::Query { topic, reply } => {
                     // Answer structured queries from live state; the client is
                     // blocked on the channel until the reply lands. State is
@@ -476,6 +630,7 @@ impl WindowManager {
             windows: Vec::new(),
             focus: None,
             view_move: None,
+            input: None,
         };
         if key.generation != self.wm_generation {
             return rejected("generation_mismatch").to_json();
@@ -507,9 +662,13 @@ impl WindowManager {
                 windows: Vec::new(),
                 focus: None,
                 view_move: None,
+                input: None,
             };
             self.operation_history.insert(key, record.clone());
             return record.to_json();
+        }
+        if let Some((win, keycode)) = parse_input_keycode(line) {
+            return self.run_input_keycode_operation(key, win, keycode);
         }
         let Some(action) = parse_action(line) else {
             let record = rejected("unknown_action");
@@ -937,9 +1096,152 @@ impl WindowManager {
             windows,
             focus,
             view_move,
+            input: None,
         };
         self.operation_history.insert(key, record.clone());
         record.to_json()
+    }
+
+    #[cfg(feature = "control-ipc")]
+    fn run_input_keycode_operation(
+        &mut self,
+        key: maverick_sys::OperationKey,
+        win: Window,
+        keycode: u8,
+    ) -> String {
+        use maverick_sys::{ExecutionState, InputEvidence, ObservationState, OperationEvidence};
+
+        let rejected = |reason: &str| OperationEvidence {
+            generation: key.generation.clone(),
+            lease: key.lease,
+            sequence: key.sequence,
+            execution: ExecutionState::Rejected,
+            observation: ObservationState::Unavailable,
+            reason: Some(reason.to_string()),
+            windows: Vec::new(),
+            focus: None,
+            view_move: None,
+            input: None,
+        };
+        let Some(client) = self.engine.state.clients.get(&win) else {
+            let record = rejected("target_not_managed");
+            self.operation_history.insert(key, record.clone());
+            return record.to_json();
+        };
+        let Some(monitor) = self.engine.state.monitors.get(client.monitor) else {
+            let record = rejected("target_monitor_missing");
+            self.operation_history.insert(key, record.clone());
+            return record.to_json();
+        };
+        if client.wm_hidden || monitor.ws().id != client.workspace {
+            let record = rejected("target_view_hidden");
+            self.operation_history.insert(key, record.clone());
+            return record.to_json();
+        }
+        if !client.wants_input {
+            let record = rejected("target_does_not_accept_direct_input");
+            self.operation_history.insert(key, record.clone());
+            return record.to_json();
+        }
+        let Some(instance) = self.window_instance(win) else {
+            let record = rejected("target_not_managed");
+            self.operation_history.insert(key, record.clone());
+            return record.to_json();
+        };
+        let setup = self.conn.setup();
+        if keycode < setup.min_keycode || keycode > setup.max_keycode {
+            let record = rejected("keycode_out_of_range");
+            self.operation_history.insert(key, record.clone());
+            return record.to_json();
+        }
+        let Some(hub) = self.hub.clone() else {
+            let record = rejected("control_unavailable");
+            self.operation_history.insert(key, record.clone());
+            return record.to_json();
+        };
+        if self
+            .input_worker_busy
+            .compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire)
+            .is_err()
+        {
+            let record = rejected("input_worker_busy");
+            self.operation_history.insert(key, record.clone());
+            return record.to_json();
+        }
+
+        let queued = OperationEvidence {
+            generation: key.generation.clone(),
+            lease: key.lease,
+            sequence: key.sequence,
+            execution: ExecutionState::Queued,
+            observation: ObservationState::Pending,
+            reason: None,
+            windows: Vec::new(),
+            focus: None,
+            view_move: None,
+            input: Some(InputEvidence {
+                window: instance.clone(),
+                keycode,
+                server_processed: false,
+            }),
+        };
+        self.operation_history.insert(key.clone(), queued.clone());
+        let worker_queued = queued.clone();
+        let worker_key = key.clone();
+        let worker_generation = key.generation.clone();
+        let atom = self.atoms.maverick_incarnation;
+        let spawn = std::thread::Builder::new()
+            .name("maverick-xtest-input".into())
+            .spawn(move || {
+                let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                    run_x11_keycode_input(&instance, keycode, atom)
+                }))
+                .unwrap_or_else(|_| Err("input_worker_panicked".to_string()));
+                let evidence = match result {
+                    Ok(()) => OperationEvidence {
+                        generation: worker_generation,
+                        lease: worker_key.lease,
+                        sequence: worker_key.sequence,
+                        execution: ExecutionState::CompletedChanged,
+                        observation: ObservationState::Unavailable,
+                        reason: Some(
+                            "server_input_processed_application_handling_unverified".into(),
+                        ),
+                        windows: Vec::new(),
+                        focus: None,
+                        view_move: None,
+                        input: Some(InputEvidence {
+                            window: instance,
+                            keycode,
+                            server_processed: true,
+                        }),
+                    },
+                    Err(error) => {
+                        let mut failed = worker_queued;
+                        failed.execution = ExecutionState::Failed;
+                        failed.observation = ObservationState::Unavailable;
+                        failed.reason = Some(error);
+                        failed
+                    }
+                };
+                let command = maverick_sys::ControlCommand::InputResult {
+                    key: worker_key,
+                    evidence: Box::new(evidence),
+                };
+                while !hub.push_command(command.clone()) {
+                    std::thread::sleep(std::time::Duration::from_millis(10));
+                }
+            });
+        if let Err(error) = spawn {
+            self.input_worker_busy.store(false, Ordering::Release);
+            let mut failed = queued;
+            failed.execution = ExecutionState::Failed;
+            failed.observation = ObservationState::Unavailable;
+            failed.reason = Some(format!("input_worker_start_failed: {error}"));
+            self.operation_history.insert(key, failed.clone());
+            return failed.to_json();
+        }
+        queued.to_json()
     }
 
     #[cfg(feature = "control-ipc")]

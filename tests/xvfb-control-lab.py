@@ -354,6 +354,21 @@ class XlibWindow:
             ctypes.c_void_p, ctypes.c_ulong, ctypes.POINTER(XSizeHints),
         ]
         self.x11.XSync.argtypes = [ctypes.c_void_p, ctypes.c_int]
+        self.x11.XGrabServer.argtypes = [ctypes.c_void_p]
+        self.x11.XUngrabServer.argtypes = [ctypes.c_void_p]
+        self.x11.XPending.argtypes = [ctypes.c_void_p]
+        self.x11.XPending.restype = ctypes.c_int
+        self.x11.XNextEvent.argtypes = [ctypes.c_void_p, ctypes.c_void_p]
+        self.x11.XGetInputFocus.argtypes = [
+            ctypes.c_void_p, ctypes.POINTER(ctypes.c_ulong), ctypes.POINTER(ctypes.c_int),
+        ]
+        self.x11.XGetInputFocus.restype = ctypes.c_int
+        self.x11.XInternAtom.argtypes = [ctypes.c_void_p, ctypes.c_char_p, ctypes.c_int]
+        self.x11.XInternAtom.restype = ctypes.c_ulong
+        self.x11.XChangeProperty.argtypes = [
+            ctypes.c_void_p, ctypes.c_ulong, ctypes.c_ulong, ctypes.c_ulong,
+            ctypes.c_int, ctypes.c_int, ctypes.c_void_p, ctypes.c_int,
+        ]
         self.x11.XCloseDisplay.argtypes = [ctypes.c_void_p]
         self.display = self.x11.XOpenDisplay(display_name.encode())
         if not self.display:
@@ -410,6 +425,61 @@ class XlibWindow:
         # client and preserves its current inside size when another client
         # tries to resize the window.
         self.x11.XSelectInput(self.display, self.xid, 1 << 18)
+        self.x11.XSync(self.display, 0)
+
+    def select_key_events(self):
+        self.x11.XSelectInput(self.display, self.xid, (1 << 0) | (1 << 1))
+        self.x11.XSync(self.display, 0)
+
+    def key_event_counts(self, keycode):
+        class XKeyEvent(ctypes.Structure):
+            _fields_ = [
+                ("type", ctypes.c_int), ("serial", ctypes.c_ulong),
+                ("send_event", ctypes.c_int), ("display", ctypes.c_void_p),
+                ("window", ctypes.c_ulong), ("root", ctypes.c_ulong),
+                ("subwindow", ctypes.c_ulong), ("time", ctypes.c_ulong),
+                ("x", ctypes.c_int), ("y", ctypes.c_int),
+                ("x_root", ctypes.c_int), ("y_root", ctypes.c_int),
+                ("state", ctypes.c_uint), ("keycode", ctypes.c_uint),
+                ("same_screen", ctypes.c_int),
+            ]
+
+        self.x11.XSync(self.display, 0)
+        presses = releases = 0
+        while self.x11.XPending(self.display):
+            event = ctypes.create_string_buffer(192)
+            self.x11.XNextEvent(self.display, ctypes.byref(event))
+            key = ctypes.cast(event, ctypes.POINTER(XKeyEvent)).contents
+            if key.window == self.xid and key.keycode == keycode:
+                if key.type == 2:
+                    presses += 1
+                elif key.type == 3:
+                    releases += 1
+        return presses, releases
+
+    def input_focus(self):
+        window = ctypes.c_ulong()
+        revert = ctypes.c_int()
+        if not self.x11.XGetInputFocus(self.display, ctypes.byref(window), ctypes.byref(revert)):
+            raise RuntimeError("XGetInputFocus failed on isolated Xvfb")
+        return int(window.value)
+
+    def grab_server(self):
+        self.x11.XGrabServer(self.display)
+        self.x11.XSync(self.display, 0)
+
+    def ungrab_server(self):
+        self.x11.XUngrabServer(self.display)
+        self.x11.XSync(self.display, 0)
+
+    def replace_incarnation_marker(self, low, high):
+        atom = self.x11.XInternAtom(self.display, b"_MAVERICK_WINDOW_INCARNATION", 0)
+        cardinal = self.x11.XInternAtom(self.display, b"CARDINAL", 0)
+        values = (ctypes.c_ulong * 2)(low, high)
+        self.x11.XChangeProperty(
+            self.display, self.xid, atom, cardinal, 32, 0,
+            ctypes.cast(values, ctypes.c_void_p), 2,
+        )
         self.x11.XSync(self.display, 0)
 
     def destroy(self):
@@ -476,10 +546,13 @@ def main():
         # A zero delta must remain a semantic no-op, with no fabricated server
         # observation when Maverick issued no ConfigureWindow request.
         start(["xterm", "-geometry", "80x24+20+20"])
-        time.sleep(0.5)
-        first_id = subprocess.check_output(
-            ["xdotool", "search", "--class", "XTerm"], env=env, text=True
-        ).split()[0]
+        first_id = wait_for(
+            lambda: (value if (value := subprocess.run(
+                ["xdotool", "search", "--class", "XTerm"],
+                env=env, text=True, capture_output=True,
+            )).returncode == 0 else None),
+            "first XTerm window did not start",
+        ).stdout.strip().split()[0]
         lease = 48101
         unchanged = json.loads(send(sock_path, f"operate2 {generation} {lease} 1 grow_col 0", v2=True))
         assert unchanged["execution"] == "completed_unchanged", unchanged
@@ -1131,6 +1204,130 @@ def main():
                     assert restored_focus["observation"] == "matched", restored_focus
                     assert json.loads(send(sock_path, "query focused"))["window"] == focus_before
 
+        if MAVERICKCTL.is_file():
+            key_target = XlibWindow(display)
+            xlib_clients.append(key_target)
+            key_target.select_key_events()
+            wait_for(
+                lambda: any(
+                    window["id"] == key_target.xid
+                    for monitor in json.loads(send(sock_path, "query tree"))["monitors"]
+                    for workspace in monitor["workspaces"]
+                    for column in workspace["columns"]
+                    for window in column["windows"]
+                ),
+                "key input target was not managed",
+            )
+            tree_for_focus = json.loads(send(sock_path, "query tree"))
+            active_workspace = next(
+                workspace
+                for monitor in tree_for_focus["monitors"]
+                for workspace in monitor["workspaces"]
+                if workspace["index"] == monitor["active_ws"]
+            )
+            prior_focus = next(
+                window["id"]
+                for column in active_workspace["columns"]
+                for window in column["windows"]
+                if window["id"] != key_target.xid
+            )
+            subprocess.run(
+                [str(MAVERICKCTL), "focus-window-observed", session_id,
+                 hex(prior_focus), "48118", "1"],
+                env=env, text=True, capture_output=True, check=True,
+            )
+            wait_for(
+                lambda: key_target.input_focus() == prior_focus,
+                "could not establish the pre-input server focus",
+            )
+            old_focus = key_target.input_focus()
+            assert old_focus == prior_focus, (old_focus, prior_focus)
+            keycode = 38
+            key_target.grab_server()
+            try:
+                key_input = subprocess.Popen(
+                    [str(MAVERICKCTL), "input-keycode-observed", session_id,
+                     hex(key_target.xid), str(keycode), "48116", "1"],
+                    env=env, text=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                )
+                wait_for(
+                    lambda: json.loads(send(
+                        sock_path, "result " + generation + " 48116 1", v2=True
+                    )).get("execution") == "queued",
+                    "XTEST worker did not remain queued behind the server grab",
+                )
+                busy_result = subprocess.run(
+                    [str(MAVERICKCTL), "input-keycode-observed", session_id,
+                     hex(key_target.xid), str(keycode), "48116", "2"],
+                    env=env, text=True, capture_output=True, check=True,
+                )
+                busy_evidence = json.loads(busy_result.stdout)
+                assert busy_evidence["execution"] == "rejected", busy_evidence
+                assert busy_evidence["reason"] == "input_worker_busy", busy_evidence
+                started = time.monotonic()
+                json.loads(send(sock_path, "query tree"))
+                assert time.monotonic() - started < 0.5, "WM blocked behind the XTEST worker"
+                stdout, stderr = key_input.communicate(timeout=6)
+                assert key_input.returncode == 0, (stdout, stderr)
+                timed_out_input = json.loads(stdout)
+                assert timed_out_input["execution"] == "queued", timed_out_input
+                assert timed_out_input["input"]["server_processed"] is False, timed_out_input
+            finally:
+                key_target.ungrab_server()
+            input_evidence = wait_for(
+                lambda: (value if (value := json.loads(send(
+                    sock_path, f"result {generation} 48116 1", v2=True
+                )))["execution"] != "queued" else None),
+                "timed-out key input did not complete after recovery",
+            )
+            assert input_evidence["execution"] == "completed_changed", input_evidence
+            assert input_evidence["observation"] == "unavailable", input_evidence
+            assert input_evidence["reason"] == \
+                "server_input_processed_application_handling_unverified", input_evidence
+            assert input_evidence["input"] == {
+                "window": input_evidence["input"]["window"],
+                "keycode": keycode,
+                "server_processed": True,
+            }, input_evidence
+            assert input_evidence["input"]["window"]["xid"] == key_target.xid, input_evidence
+            assert input_evidence["input"]["window"]["generation"] == generation, input_evidence
+            assert key_target.key_event_counts(keycode) == (1, 1), input_evidence
+            assert key_target.input_focus() == old_focus, input_evidence
+            with MCPClient(MAVERICKCTL, env) as mcp:
+                mcp_input = mcp.call(
+                    "input_keycode",
+                    {"session": session_id, "generation": generation,
+                     "xid": key_target.xid, "keycode": keycode,
+                     "lease": 48117, "sequence": 1},
+                )
+                assert mcp_input["execution"] == "completed_changed", mcp_input
+                assert mcp_input["input"]["server_processed"] is True, mcp_input
+            assert key_target.key_event_counts(keycode) == (1, 1)
+            assert key_target.input_focus() == old_focus
+            key_target.grab_server()
+            try:
+                stale_input = subprocess.Popen(
+                    [str(MAVERICKCTL), "input-keycode-observed", session_id,
+                     hex(key_target.xid), str(keycode), "48116", "3"],
+                    env=env, text=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                )
+                wait_for(
+                    lambda: json.loads(send(
+                        sock_path, f"result {generation} 48116 3", v2=True
+                    )).get("execution") == "queued",
+                    "stale-incarnation input was not queued",
+                )
+                key_target.replace_incarnation_marker(0xDEADBEEF, 0xDEADBEEF)
+            finally:
+                key_target.ungrab_server()
+            stale_stdout, stale_stderr = stale_input.communicate(timeout=5)
+            assert stale_input.returncode == 0, (stale_stdout, stale_stderr)
+            stale_evidence = json.loads(stale_stdout)
+            assert stale_evidence["execution"] == "failed", stale_evidence
+            assert stale_evidence["reason"] == "target_incarnation_mismatch", stale_evidence
+            assert key_target.key_event_counts(keycode) == (0, 0), stale_evidence
+            assert key_target.input_focus() == old_focus, stale_evidence
+
         # Send a named, non-focused window to a different View on its own
         # monitor. The legacy CLI reply is only a queue receipt, so verify the
         # resulting WM tree and unchanged focus separately.
@@ -1293,6 +1490,11 @@ def main():
             assert mcp_float_geometry["windows"][0]["observed"] == query_x11_geometry(env, geometry_target), mcp_float_geometry
 
         fullscreen_id = ids[-1]
+        subprocess.run(
+            [str(MAVERICKCTL), "focus-window-observed", session_id,
+             hex(int(fullscreen_id)), "48119", "1"],
+            env=env, text=True, capture_output=True, check=True,
+        )
         subprocess.run(
             ["wmctrl", "-i", "-r", hex(int(fullscreen_id)), "-b", "add,fullscreen"],
             env=env, check=True,

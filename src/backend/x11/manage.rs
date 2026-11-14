@@ -1437,6 +1437,15 @@ impl WindowManager {
             .ok_or_else(|| std::io::Error::other("window incarnation counter exhausted"))?;
         self.next_window_incarnation = incarnation;
         self.window_incarnations.insert(win, incarnation);
+        self.conn
+            .change_property32(
+                PropMode::REPLACE,
+                win,
+                self.atoms.maverick_incarnation,
+                AtomEnum::CARDINAL,
+                &[incarnation as u32, (incarnation >> 32) as u32],
+            )?
+            .check()?;
         if let Some((geometry, sequence)) = initial_geometry {
             self.server_geometry
                 .insert(win, (incarnation, sequence, geometry));

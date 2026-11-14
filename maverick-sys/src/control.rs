@@ -108,6 +108,7 @@ const RESIZE_WINDOW_V2_CMD: &str = "resize_window2";
 const FOCUS_WINDOW_V2_CMD: &str = "focus_window2";
 const MOVE_WINDOW_VIEW_V2_CMD: &str = "move_window_view2";
 const SET_WINDOW_GEOMETRY_V2_CMD: &str = "set_window_geometry2";
+const INPUT_KEYCODE_V2_CMD: &str = "input_keycode2";
 /// Maximum concurrent `subscribe` streams, enforced atomically at registration
 /// by [`crate::hub::ControlHub::try_subscribe`].
 ///
@@ -401,6 +402,7 @@ fn handle_conn(
     let mut focus_operation_v1 = false;
     let mut move_view_operation_v1 = false;
     let mut geometry_operation_v1 = false;
+    let mut input_keycode_v1 = false;
     loop {
         let line = match crate::protocol::read_frame(&mut reader) {
             Ok(Some(line)) => line,
@@ -419,6 +421,10 @@ fn handle_conn(
         if cmd.contains(['\n', '\r']) {
             let _ = writer.write_all(b"error invalid command\n");
             continue;
+        }
+
+        if cmd.starts_with("protocol") {
+            input_keycode_v1 = false;
         }
 
         if cmd == "protocol 2 operations 2" {
@@ -610,6 +616,23 @@ fn handle_conn(
             }
             continue;
         }
+        if cmd == "protocol 2 operations 2 input-keycode 1" {
+            operations_v2 = true;
+            operation_cancel_v1 = false;
+            fullscreen_operation_v1 = false;
+            resize_operation_v1 = false;
+            focus_operation_v1 = false;
+            move_view_operation_v1 = false;
+            geometry_operation_v1 = false;
+            input_keycode_v1 = true;
+            if writer
+                .write_all(b"protocol 2 operations 2 input-keycode 1\n")
+                .is_err()
+            {
+                break;
+            }
+            continue;
+        }
         if cmd == "protocol" || cmd == "protocol 2" {
             operations_v2 = false;
             operation_cancel_v1 = false;
@@ -676,6 +699,15 @@ fn handle_conn(
         if cmd.starts_with(SET_WINDOW_GEOMETRY_V2_CMD) && !geometry_operation_v1 {
             if writer
                 .write_all(b"error protocol: negotiate operations 2 window-geometry 1 first\n")
+                .is_err()
+            {
+                break;
+            }
+            continue;
+        }
+        if cmd.starts_with(INPUT_KEYCODE_V2_CMD) && !input_keycode_v1 {
+            if writer
+                .write_all(b"error protocol: negotiate operations 2 input-keycode 1 first\n")
                 .is_err()
             {
                 break;
@@ -960,6 +992,55 @@ fn dispatch_line(cmd: &str, name: &str, identity_json: &str, hub: &ControlHub) -
                         return "error focus_window2: invalid generation or extra fields\n".into();
                     }
                     let action = format!("focus_window {xid}");
+                    let key = crate::operations::OperationKey {
+                        generation: generation.to_string(),
+                        lease,
+                        sequence,
+                    };
+                    let (tx, rx) = std::sync::mpsc::sync_channel(1);
+                    if let Err(error) = hub.queue_targeted_operation_v2(key.clone(), action, tx) {
+                        let reason = match error {
+                            crate::hub::QueueOperationError::QueueFull => "busy",
+                            crate::hub::QueueOperationError::Capacity => "operation_capacity",
+                        };
+                        return operation_status_json(&key, "rejected", reason);
+                    }
+                    return match rx.recv_timeout(crate::hub::OPERATION_EXECUTION_TIMEOUT) {
+                        Ok(result) => format!("{}\n", single_line(&result)),
+                        Err(_) => operation_status_json(&key, "timeout", "execution_timeout"),
+                    };
+                }
+            }
+            if let Some(rest) = tmp.strip_prefix(INPUT_KEYCODE_V2_CMD) {
+                if rest.is_empty() || rest.starts_with(char::is_whitespace) {
+                    if restarting {
+                        return "error restarting\n".into();
+                    }
+                    let mut fields = rest.trim_start();
+                    let Some(generation) = take_word(&mut fields) else {
+                        return "error input_keycode2: expected generation, lease, sequence, xid and keycode\n".into();
+                    };
+                    let Some(lease) = take_word(&mut fields).and_then(|v| v.parse::<u64>().ok())
+                    else {
+                        return "error input_keycode2: invalid lease\n".into();
+                    };
+                    let Some(sequence) = take_word(&mut fields).and_then(|v| v.parse::<u64>().ok())
+                    else {
+                        return "error input_keycode2: invalid sequence\n".into();
+                    };
+                    let Some(xid) = take_word(&mut fields) else {
+                        return "error input_keycode2: missing xid\n".into();
+                    };
+                    let Some(keycode) = take_word(&mut fields)
+                        .and_then(|v| v.parse::<u8>().ok())
+                        .filter(|keycode| *keycode >= 8)
+                    else {
+                        return "error input_keycode2: keycode must be from 8 through 255\n".into();
+                    };
+                    if !identity::is_valid_sid(generation) || !fields.trim().is_empty() {
+                        return "error input_keycode2: invalid generation or extra fields\n".into();
+                    }
+                    let action = format!("input_keycode {xid} {keycode}");
                     let key = crate::operations::OperationKey {
                         generation: generation.to_string(),
                         lease,

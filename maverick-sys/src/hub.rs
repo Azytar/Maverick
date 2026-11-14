@@ -258,6 +258,11 @@ pub enum ControlCommand {
         key: OperationKey,
         reply: SyncSender<Option<OperationEvidence>>,
     },
+    /// Completion from Maverick's single bounded XTEST worker.
+    InputResult {
+        key: OperationKey,
+        evidence: Box<OperationEvidence>,
+    },
     /// A structured read-only query ("workspaces", "tree", "focused", …).
     /// The WM answers by sending the result JSON through `reply`; the server
     /// thread blocks on the channel until it arrives (2 s timeout).

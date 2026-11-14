@@ -60,11 +60,17 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::PathBuf;
 use std::rc::Rc;
+#[cfg(feature = "control-ipc")]
+use std::sync::atomic::{AtomicBool, Ordering};
+#[cfg(feature = "control-ipc")]
+use std::sync::Arc;
 use std::time::Instant;
 use x11rb::connection::Connection;
 use x11rb::errors::{ConnectionError, ReplyError};
 use x11rb::protocol::randr::ConnectionExt as _;
 use x11rb::protocol::xkb::{self, KeySymMap, KeyType, MapPart};
+#[cfg(feature = "control-ipc")]
+use x11rb::protocol::xtest::{self, ConnectionExt as XTestConnectionExt};
 use x11rb::protocol::{xproto::*, Event};
 use x11rb::wrapper::ConnectionExt as _;
 use x11rb::COPY_DEPTH_FROM_PARENT;
@@ -306,6 +312,8 @@ pub struct WindowManager {
     /// Operation history is owned by the event-loop thread; the control server
     /// can only request snapshots through the bounded command queue.
     operation_history: maverick_sys::OperationHistory,
+    #[cfg(feature = "control-ipc")]
+    input_worker_busy: Arc<AtomicBool>,
     #[cfg(feature = "control-ipc")]
     active_operation: Option<ActiveOperationCapture>,
     /// External dock windows we currently reserve space for, mapped to the
@@ -1226,6 +1234,8 @@ impl WindowManager {
             server_geometry: std::collections::HashMap::new(),
             #[cfg(feature = "control-ipc")]
             operation_history: maverick_sys::OperationHistory::default(),
+            #[cfg(feature = "control-ipc")]
+            input_worker_busy: Arc::new(AtomicBool::new(false)),
             #[cfg(feature = "control-ipc")]
             active_operation: None,
             docks: std::collections::HashMap::new(),
