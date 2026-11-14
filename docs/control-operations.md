@@ -81,6 +81,20 @@ property write; it does not imply that the View is visible or that the client
 rendered anything. It is observed on the WM event stream without a blocking
 round trip.
 
+Setting a floating window's geometry is negotiated independently with
+`protocol 2 operations 2 window-geometry 1` (or its `cancel 1` form):
+
+```text
+set_window_geometry2 <generation> <lease> <sequence> <xid> <x> <y> <width> <height>
+```
+
+Coordinates use the root coordinate space and X11 interior dimensions. The
+target must be a managed floating window on its active View. Maverick applies
+the existing ICCCM size hints and workarea limits, then reports the exact
+ConfigureWindow request and server geometry in `windows`. Tiled, hidden-View,
+and unmanaged targets are rejected. This reports server geometry; it does not
+claim that the client rendered it.
+
 Targeted column resize is negotiated independently with
 `protocol 2 operations 2 resize 1` (or its `cancel 1` form), then sent as:
 

@@ -1669,6 +1669,8 @@ pub enum Action {
     SetFullscreenWindow(WindowId, bool),
     /// Grow or shrink the tiled column containing one specific window.
     GrowColumnWindow(WindowId, i32),
+    /// Set the geometry of one floating window in root coordinates.
+    SetWindowGeometry(WindowId, Rect),
     /// Grow or shrink the focused column by a fraction of the selected
     /// monitor's workarea width, e.g. `+10%`.
     ///

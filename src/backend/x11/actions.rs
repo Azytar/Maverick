@@ -532,6 +532,10 @@ impl WindowManager {
             crate::types::Action::FocusWindow(win) if targeted => Some(*win),
             _ => None,
         };
+        let geometry_target = match &action {
+            crate::types::Action::SetWindowGeometry(win, _) if targeted => Some(*win),
+            _ => None,
+        };
         let view_move_target = match &action {
             crate::types::Action::MoveWindowToView(win, view) if targeted => Some((*win, *view)),
             _ => None,
@@ -540,6 +544,7 @@ impl WindowManager {
             && fullscreen_target.is_none()
             && resize_target.is_none()
             && focus_target.is_none()
+            && geometry_target.is_none()
             && view_move_target.is_none()
         {
             let record = rejected("action_not_observable");
@@ -550,139 +555,190 @@ impl WindowManager {
             && fullscreen_target.is_none()
             && resize_target.is_none()
             && focus_target.is_none()
+            && geometry_target.is_none()
             && view_move_target.is_none()
         {
             let record = rejected("targeted_action_not_supported");
             self.operation_history.insert(key, record.clone());
             return record.to_json();
         }
-        let (capture, old_weight, old_fullscreen, weight_target, old_focus, old_view_move) =
-            if let Some((win, view_index)) = view_move_target {
-                let Some(client) = self.engine.state.clients.get(&win) else {
-                    let record = rejected("target_not_managed");
-                    self.operation_history.insert(key, record.clone());
-                    return record.to_json();
-                };
-                let monitor = client.monitor;
-                let before_view = client.workspace.get();
-                let Some(expected_view) = self
-                    .engine
-                    .state
-                    .monitors
-                    .get(monitor)
-                    .and_then(|monitor| monitor.view_id(view_index))
-                else {
-                    let record = rejected("target_view_missing");
-                    self.operation_history.insert(key, record.clone());
-                    return record.to_json();
-                };
-                if self.engine.state.monitors[monitor]
-                    .view_index(client.workspace)
-                    .is_none()
-                {
-                    let record = rejected("source_view_missing");
-                    self.operation_history.insert(key, record.clone());
-                    return record.to_json();
-                }
-                let Some(instance) = self.window_instance(win) else {
-                    let record = rejected("target_not_managed");
-                    self.operation_history.insert(key, record.clone());
-                    return record.to_json();
-                };
-                (
-                    super::ActiveOperationCapture {
-                        before: std::collections::BTreeMap::new(),
-                        requests: std::collections::HashMap::new(),
-                        focus: None,
-                        view_move: Some(super::ActiveViewMoveCapture {
-                            window: instance,
-                            monitor,
-                            before_view,
-                            expected_view: expected_view.get(),
-                            expected_desktop: view_index as u32,
-                            request_sequence: None,
-                        }),
-                        overflow: false,
-                    },
-                    None,
-                    None,
-                    None,
-                    None,
-                    Some((win, before_view, expected_view.get())),
-                )
-            } else if let Some(win) = focus_target {
-                let Some(expected) = self.window_instance(win) else {
-                    let record = rejected("target_not_managed");
-                    self.operation_history.insert(key, record.clone());
-                    return record.to_json();
-                };
-                let before = self
-                    .engine
-                    .state
-                    .x11_input_focus
-                    .and_then(|focused| self.window_instance(focused));
-                let old_focus = self
-                    .engine
-                    .state
-                    .monitors
-                    .get(self.engine.state.sel_mon)
-                    .and_then(|monitor| monitor.focused);
-                (
-                    super::ActiveOperationCapture {
-                        before: std::collections::BTreeMap::new(),
-                        requests: std::collections::HashMap::new(),
-                        focus: Some(super::ActiveFocusCapture {
-                            before,
-                            expected,
-                            request_sequence: None,
-                        }),
-                        view_move: None,
-                        overflow: false,
-                    },
-                    None,
-                    None,
-                    None,
-                    Some(old_focus),
-                    None,
-                )
-            } else if let Some((win, _)) = fullscreen_target {
-                let Some(client) = self.engine.state.clients.get(&win) else {
-                    let record = rejected("target_not_managed");
-                    self.operation_history.insert(key, record.clone());
-                    return record.to_json();
-                };
-                let old_fullscreen = client.is_fullscreen();
-                let Some(capture) = self.managed_geometry_capture() else {
-                    let record = rejected("target_capture_unavailable");
-                    self.operation_history.insert(key, record.clone());
-                    return record.to_json();
-                };
-                (capture, None, Some((win, old_fullscreen)), None, None, None)
-            } else if let Some((win, _)) = resize_target {
-                let Some((capture, weight, blocked)) = self.grow_target_column_capture(win) else {
-                    let record = rejected("target_not_resizable");
-                    self.operation_history.insert(key, record.clone());
-                    return record.to_json();
-                };
-                if blocked {
-                    let record = rejected("fullscreen_policy");
-                    self.operation_history.insert(key, record.clone());
-                    return record.to_json();
-                }
-                (capture, Some(weight), None, Some(win), None, None)
-            } else {
-                let Some((capture, weight, blocked)) = self.grow_column_capture() else {
-                    let record = rejected("no_target_column");
-                    self.operation_history.insert(key, record.clone());
-                    return record.to_json();
-                };
-                if blocked {
-                    let record = rejected("fullscreen_policy");
-                    self.operation_history.insert(key, record.clone());
-                    return record.to_json();
-                }
-                (capture, Some(weight), None, None, None, None)
+        let (
+            capture,
+            old_weight,
+            old_fullscreen,
+            weight_target,
+            old_focus,
+            old_view_move,
+            old_geometry,
+        ) = if let Some(win) = geometry_target {
+            let Some(client) = self.engine.state.clients.get(&win) else {
+                let record = rejected("target_not_managed");
+                self.operation_history.insert(key, record.clone());
+                return record.to_json();
             };
+            let Some(monitor) = self.engine.state.monitors.get(client.monitor) else {
+                let record = rejected("target_monitor_missing");
+                self.operation_history.insert(key, record.clone());
+                return record.to_json();
+            };
+            if !client.is_float() {
+                let record = rejected("target_not_floating");
+                self.operation_history.insert(key, record.clone());
+                return record.to_json();
+            }
+            if client.is_fullscreen() || client.is_maximized() {
+                let record = rejected("target_presentation_locked");
+                self.operation_history.insert(key, record.clone());
+                return record.to_json();
+            }
+            if monitor.ws().id != client.workspace {
+                let record = rejected("target_view_hidden");
+                self.operation_history.insert(key, record.clone());
+                return record.to_json();
+            }
+            let Some(capture) = self.targeted_geometry_capture(win) else {
+                let record = rejected("target_not_managed");
+                self.operation_history.insert(key, record.clone());
+                return record.to_json();
+            };
+            let before = client.geom;
+            (capture, None, None, None, None, None, Some((win, before)))
+        } else if let Some((win, view_index)) = view_move_target {
+            let Some(client) = self.engine.state.clients.get(&win) else {
+                let record = rejected("target_not_managed");
+                self.operation_history.insert(key, record.clone());
+                return record.to_json();
+            };
+            let monitor = client.monitor;
+            let before_view = client.workspace.get();
+            let Some(expected_view) = self
+                .engine
+                .state
+                .monitors
+                .get(monitor)
+                .and_then(|monitor| monitor.view_id(view_index))
+            else {
+                let record = rejected("target_view_missing");
+                self.operation_history.insert(key, record.clone());
+                return record.to_json();
+            };
+            if self.engine.state.monitors[monitor]
+                .view_index(client.workspace)
+                .is_none()
+            {
+                let record = rejected("source_view_missing");
+                self.operation_history.insert(key, record.clone());
+                return record.to_json();
+            }
+            let Some(instance) = self.window_instance(win) else {
+                let record = rejected("target_not_managed");
+                self.operation_history.insert(key, record.clone());
+                return record.to_json();
+            };
+            (
+                super::ActiveOperationCapture {
+                    before: std::collections::BTreeMap::new(),
+                    requests: std::collections::HashMap::new(),
+                    focus: None,
+                    view_move: Some(super::ActiveViewMoveCapture {
+                        window: instance,
+                        monitor,
+                        before_view,
+                        expected_view: expected_view.get(),
+                        expected_desktop: view_index as u32,
+                        request_sequence: None,
+                    }),
+                    overflow: false,
+                },
+                None,
+                None,
+                None,
+                None,
+                Some((win, before_view, expected_view.get())),
+                None,
+            )
+        } else if let Some(win) = focus_target {
+            let Some(expected) = self.window_instance(win) else {
+                let record = rejected("target_not_managed");
+                self.operation_history.insert(key, record.clone());
+                return record.to_json();
+            };
+            let before = self
+                .engine
+                .state
+                .x11_input_focus
+                .and_then(|focused| self.window_instance(focused));
+            let old_focus = self
+                .engine
+                .state
+                .monitors
+                .get(self.engine.state.sel_mon)
+                .and_then(|monitor| monitor.focused);
+            (
+                super::ActiveOperationCapture {
+                    before: std::collections::BTreeMap::new(),
+                    requests: std::collections::HashMap::new(),
+                    focus: Some(super::ActiveFocusCapture {
+                        before,
+                        expected,
+                        request_sequence: None,
+                    }),
+                    view_move: None,
+                    overflow: false,
+                },
+                None,
+                None,
+                None,
+                Some(old_focus),
+                None,
+                None,
+            )
+        } else if let Some((win, _)) = fullscreen_target {
+            let Some(client) = self.engine.state.clients.get(&win) else {
+                let record = rejected("target_not_managed");
+                self.operation_history.insert(key, record.clone());
+                return record.to_json();
+            };
+            let old_fullscreen = client.is_fullscreen();
+            let Some(capture) = self.managed_geometry_capture() else {
+                let record = rejected("target_capture_unavailable");
+                self.operation_history.insert(key, record.clone());
+                return record.to_json();
+            };
+            (
+                capture,
+                None,
+                Some((win, old_fullscreen)),
+                None,
+                None,
+                None,
+                None,
+            )
+        } else if let Some((win, _)) = resize_target {
+            let Some((capture, weight, blocked)) = self.grow_target_column_capture(win) else {
+                let record = rejected("target_not_resizable");
+                self.operation_history.insert(key, record.clone());
+                return record.to_json();
+            };
+            if blocked {
+                let record = rejected("fullscreen_policy");
+                self.operation_history.insert(key, record.clone());
+                return record.to_json();
+            }
+            (capture, Some(weight), None, Some(win), None, None, None)
+        } else {
+            let Some((capture, weight, blocked)) = self.grow_column_capture() else {
+                let record = rejected("no_target_column");
+                self.operation_history.insert(key, record.clone());
+                return record.to_json();
+            };
+            if blocked {
+                let record = rejected("fullscreen_policy");
+                self.operation_history.insert(key, record.clone());
+                return record.to_json();
+            }
+            (capture, Some(weight), None, None, None, None, None)
+        };
 
         self.active_operation = Some(capture);
         if let Err(error) = self.do_action(action) {
@@ -738,6 +794,12 @@ impl WindowManager {
                 .clients
                 .get(&win)
                 .is_some_and(|client| client.workspace.get() == expected && before != expected)
+        } else if let Some((win, before)) = old_geometry {
+            self.engine
+                .state
+                .clients
+                .get(&win)
+                .is_some_and(|client| client.geom != before)
         } else if let Some(old_focus) = old_focus {
             self.engine
                 .state
@@ -878,6 +940,26 @@ impl WindowManager {
         };
         self.operation_history.insert(key, record.clone());
         record.to_json()
+    }
+
+    #[cfg(feature = "control-ipc")]
+    fn targeted_geometry_capture(&self, win: u32) -> Option<super::ActiveOperationCapture> {
+        let instance = self.window_instance(win)?;
+        let before = self
+            .server_geometry
+            .get(&win)
+            .and_then(|(incarnation, _, geometry)| {
+                (*incarnation == instance.incarnation).then_some(*geometry)
+            });
+        let mut windows = std::collections::BTreeMap::new();
+        windows.insert(win, (instance, before));
+        Some(super::ActiveOperationCapture {
+            before: windows,
+            requests: std::collections::HashMap::new(),
+            focus: None,
+            view_move: None,
+            overflow: false,
+        })
     }
 
     #[cfg(feature = "control-ipc")]

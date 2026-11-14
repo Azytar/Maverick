@@ -21,7 +21,7 @@
 //! vocabulary). Unknown or malformed input yields `None` — the caller logs and
 //! ignores it rather than guessing.
 
-use crate::types::{Action, Dir, LayoutKind, WindowId};
+use crate::types::{Action, Dir, LayoutKind, Rect, WindowId};
 
 /// What argument shape an action verb accepts. Used by the `ACTIONS` table as
 /// a machine-checkable contract of the vocabulary (see `tests` for the round
@@ -99,6 +99,7 @@ pub fn name(a: &Action) -> &'static str {
         Action::ToggleFullscreenWindow(..) => "fullscreen_window",
         Action::SetFullscreenWindow(..) => "set_fullscreen_window",
         Action::GrowColumnWindow(..) => "grow_col_window",
+        Action::SetWindowGeometry(..) => "set_window_geometry",
         Action::SetLayout(_) => "set_layout",
         Action::GrowCol(_) => "grow_col",
         Action::GrowColPct(_) => "grow_col_pct",
@@ -178,6 +179,27 @@ fn window_and_i32(arg: &str) -> Option<(WindowId, i32)> {
     let window = parse_window_id(fields.next()?)?;
     let delta = fields.next()?.parse().ok()?;
     fields.next().is_none().then_some((window, delta))
+}
+
+fn window_and_geometry(arg: &str) -> Option<(WindowId, Rect)> {
+    let mut fields = arg.split_whitespace();
+    let window = parse_window_id(fields.next()?)?;
+    let x = fields.next()?.parse::<i32>().ok()?;
+    let y = fields.next()?.parse::<i32>().ok()?;
+    let width = fields
+        .next()?
+        .parse::<u32>()
+        .ok()
+        .filter(|value| *value > 0)?;
+    let height = fields
+        .next()?
+        .parse::<u32>()
+        .ok()
+        .filter(|value| *value > 0)?;
+    fields
+        .next()
+        .is_none()
+        .then_some((window, Rect::new(x, y, width, height)))
 }
 
 fn window_and_ws(arg: &str) -> Option<(WindowId, usize)> {
@@ -326,6 +348,10 @@ pub fn parse(input: &str) -> Option<Action> {
             .then(|| window_and_i32(arg))
             .flatten()
             .map(|(win, delta)| Action::GrowColumnWindow(win, delta)),
+        "set_window_geometry" => has_arg
+            .then(|| window_and_geometry(arg))
+            .flatten()
+            .map(|(win, geometry)| Action::SetWindowGeometry(win, geometry)),
         "move_window" => has_arg
             .then(|| dir_and_window(arg))
             .flatten()
@@ -518,6 +544,10 @@ mod tests {
                 "grow_col_window:0x42003 -120",
             ),
             (
+                Action::SetWindowGeometry(0x42003, Rect::new(20, -5, 640, 480)),
+                "set_window_geometry:0x42003 20 -5 640 480",
+            ),
+            (
                 Action::MoveWindow(Dir::Left, 0x42003),
                 "move_window:left 0x42003",
             ),
@@ -529,6 +559,19 @@ mod tests {
         for (action, text) in cases {
             assert_eq!(parse(text), Some(action.clone()), "{text}");
             assert_eq!(name(action), text.split([':', ' ']).next().expect("verb"));
+        }
+    }
+
+    #[test]
+    fn set_window_geometry_rejects_invalid_or_ambiguous_fields() {
+        for input in [
+            "set_window_geometry 0 0 0 1 1",
+            "set_window_geometry 0x2 0 0 0 1",
+            "set_window_geometry 0x2 0 0 1 0",
+            "set_window_geometry 0x2 0 0 1 1 extra",
+            "set_window_geometry 0x2 x 0 1 1",
+        ] {
+            assert!(parse(input).is_none(), "{input}");
         }
     }
 

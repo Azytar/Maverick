@@ -19,7 +19,7 @@
 use crate::config::Cfg;
 use crate::core::commands::{
     CollapseColumn, Command, CreateView, FocusDirection, FocusMonitor, FocusWindow, GrowColumn,
-    GrowColumnForWindow, KillWindow, MoveToWorkspace, MoveWindow, MoveWindowToMonitor,
+    GrowColumnForWindow, KillWindow, MoveResize, MoveToWorkspace, MoveWindow, MoveWindowToMonitor,
     MoveWindowToWorkspace, NewColumn, NextView, OverviewEnter, OverviewNav, PageSnap, PreviousView,
     Quit, Reload, RemoveView, Restart, RestoreLayout, ReturnToOriginView, SetFullscreen, SetLayout,
     Spawn, ToggleFloat, ToggleFullscreen, ToggleMaximize, ToggleOverview, ViewWorkspace,
@@ -275,6 +275,18 @@ impl Engine {
             Action::ToggleFullscreenWindow(win) => self.execute(ToggleFullscreen(Some(win))),
             Action::SetFullscreenWindow(win, on) => self.execute(SetFullscreen(win, on)),
             Action::GrowColumnWindow(win, delta) => self.execute(GrowColumnForWindow(win, delta)),
+            Action::SetWindowGeometry(win, geometry) => {
+                if self
+                    .state
+                    .clients
+                    .get(&win)
+                    .is_some_and(|client| client.is_float())
+                {
+                    self.execute(MoveResize(win, geometry))
+                } else {
+                    vec![]
+                }
+            }
             Action::Spawn(cmd) => self.execute(Spawn(cmd)),
             Action::Quit => self.execute(Quit),
             Action::Restart => self.execute(Restart),

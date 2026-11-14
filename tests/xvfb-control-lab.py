@@ -1231,6 +1231,67 @@ def main():
             assert mcp_view_move["view_move"]["window"]["incarnation"] == view_evidence["window"]["incarnation"], mcp_view_move
             assert mcp_view_move["view_move"]["observed_sequence"] == mcp_view_move["view_move"]["request_sequence"], mcp_view_move
 
+        geometry_target = constrained_clients["increments"].xid
+        tree_before_float_geometry = json.loads(send(sock_path, "query tree"))
+        geometry_target_location = next(
+            (monitor, workspace)
+            for monitor in tree_before_float_geometry["monitors"]
+            for workspace in monitor["workspaces"]
+            if any(window["id"] == geometry_target for window in workspace["floats"])
+        )
+        assert geometry_target_location[1]["index"] == geometry_target_location[0]["active_ws"]
+        tiled_target = next(
+            window["id"] for column in geometry_target_location[1]["columns"]
+            for window in column["windows"]
+            if window["id"] != move_target
+        )
+        tiled_geometry = json.loads(subprocess.run(
+            [str(MAVERICKCTL), "window", "geometry-observed", session_id,
+             hex(tiled_target), "80", "100", "440", "280", "48134", "1"],
+            env=env, text=True, capture_output=True, check=True,
+        ).stdout)
+        assert tiled_geometry["execution"] == "rejected", tiled_geometry
+        assert tiled_geometry["reason"] == "target_not_floating", tiled_geometry
+        assert tiled_geometry["observation"] == "unavailable" and not tiled_geometry["windows"], tiled_geometry
+        cli_float_geometry = json.loads(subprocess.run(
+            [str(MAVERICKCTL), "window", "geometry-observed", session_id,
+             hex(geometry_target), "80", "100", "440", "280", "48132", "1"],
+            env=env, text=True, capture_output=True, check=True,
+        ).stdout)
+        assert cli_float_geometry["execution"] == "completed_changed", cli_float_geometry
+        cli_float_geometry = wait_for(
+            lambda: (value if (value := json.loads(send(
+                sock_path, f"result {generation} 48132 1", v2=True
+            )))['observation'] != "pending" else None),
+            "CLI floating geometry observation did not settle",
+        )
+        assert cli_float_geometry["observation"] == "matched", cli_float_geometry
+        cli_float_window = cli_float_geometry["windows"][0]
+        assert cli_float_window["expected"] == cli_float_window["observed"], cli_float_geometry
+        assert cli_float_window["observed"] == query_x11_geometry(env, geometry_target), cli_float_geometry
+        assert (cli_float_window["observed"]["width"] - 100) % 20 == 0, cli_float_geometry
+        assert (cli_float_window["observed"]["height"] - 80) % 10 == 0, cli_float_geometry
+
+        with MCPClient(MAVERICKCTL, env) as mcp:
+            mcp_float_geometry = mcp.call(
+                "set_window_geometry",
+                {"session": session_id, "generation": generation,
+                 "xid": geometry_target, "x": 160, "y": 140,
+                 "width": 400, "height": 300, "lease": 48133, "sequence": 1},
+            )
+            assert mcp_float_geometry["execution"] == "completed_changed", mcp_float_geometry
+            mcp_float_geometry = wait_for(
+                lambda: (value if (value := mcp.call(
+                    "operation_result",
+                    {"session": session_id, "generation": generation,
+                     "lease": 48133, "sequence": 1},
+                ))["observation"] != "pending" else None),
+                "MCP floating geometry observation did not settle",
+            )
+            assert mcp_float_geometry["observation"] == "matched", mcp_float_geometry
+            assert mcp_float_geometry["windows"][0]["expected"] == mcp_float_geometry["windows"][0]["observed"], mcp_float_geometry
+            assert mcp_float_geometry["windows"][0]["observed"] == query_x11_geometry(env, geometry_target), mcp_float_geometry
+
         fullscreen_id = ids[-1]
         subprocess.run(
             ["wmctrl", "-i", "-r", hex(int(fullscreen_id)), "-b", "add,fullscreen"],
@@ -1296,6 +1357,10 @@ def main():
                                         "focus": focus_before_view_move,
                                         "observed": observed_view_move,
                                         "mcp": mcp_view_move},
+                          "floating_geometry": {"window": geometry_target,
+                                                "tiled_rejection": tiled_geometry,
+                                                "cli": cli_float_geometry,
+                                                "mcp": mcp_float_geometry},
                           "restart": {"new_generation": new_identity["wm_generation"],
                                       "session_id": new_identity["session_id"],
                                       "old_result": after_restart}}, sort_keys=True))

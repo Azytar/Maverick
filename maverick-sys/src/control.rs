@@ -107,6 +107,7 @@ const SET_FULLSCREEN_V2_CMD: &str = "set_fullscreen2";
 const RESIZE_WINDOW_V2_CMD: &str = "resize_window2";
 const FOCUS_WINDOW_V2_CMD: &str = "focus_window2";
 const MOVE_WINDOW_VIEW_V2_CMD: &str = "move_window_view2";
+const SET_WINDOW_GEOMETRY_V2_CMD: &str = "set_window_geometry2";
 /// Maximum concurrent `subscribe` streams, enforced atomically at registration
 /// by [`crate::hub::ControlHub::try_subscribe`].
 ///
@@ -399,6 +400,7 @@ fn handle_conn(
     let mut resize_operation_v1 = false;
     let mut focus_operation_v1 = false;
     let mut move_view_operation_v1 = false;
+    let mut geometry_operation_v1 = false;
     loop {
         let line = match crate::protocol::read_frame(&mut reader) {
             Ok(Some(line)) => line,
@@ -426,6 +428,7 @@ fn handle_conn(
             resize_operation_v1 = false;
             focus_operation_v1 = false;
             move_view_operation_v1 = false;
+            geometry_operation_v1 = false;
             if writer.write_all(b"protocol 2 operations 2\n").is_err() {
                 break;
             }
@@ -438,6 +441,7 @@ fn handle_conn(
             resize_operation_v1 = false;
             focus_operation_v1 = false;
             move_view_operation_v1 = false;
+            geometry_operation_v1 = false;
             if writer
                 .write_all(b"protocol 2 operations 2 cancel 1\n")
                 .is_err()
@@ -453,6 +457,7 @@ fn handle_conn(
             resize_operation_v1 = false;
             focus_operation_v1 = false;
             move_view_operation_v1 = false;
+            geometry_operation_v1 = false;
             if writer
                 .write_all(b"protocol 2 operations 2 fullscreen 1\n")
                 .is_err()
@@ -468,6 +473,7 @@ fn handle_conn(
             resize_operation_v1 = false;
             focus_operation_v1 = false;
             move_view_operation_v1 = false;
+            geometry_operation_v1 = false;
             if writer
                 .write_all(b"protocol 2 operations 2 fullscreen 1 cancel 1\n")
                 .is_err()
@@ -483,6 +489,7 @@ fn handle_conn(
             resize_operation_v1 = true;
             focus_operation_v1 = false;
             move_view_operation_v1 = false;
+            geometry_operation_v1 = false;
             if writer
                 .write_all(b"protocol 2 operations 2 resize 1\n")
                 .is_err()
@@ -498,6 +505,7 @@ fn handle_conn(
             resize_operation_v1 = true;
             focus_operation_v1 = false;
             move_view_operation_v1 = false;
+            geometry_operation_v1 = false;
             if writer
                 .write_all(b"protocol 2 operations 2 resize 1 cancel 1\n")
                 .is_err()
@@ -513,6 +521,7 @@ fn handle_conn(
             resize_operation_v1 = false;
             focus_operation_v1 = true;
             move_view_operation_v1 = false;
+            geometry_operation_v1 = false;
             if writer
                 .write_all(b"protocol 2 operations 2 focus 1\n")
                 .is_err()
@@ -528,6 +537,7 @@ fn handle_conn(
             resize_operation_v1 = false;
             focus_operation_v1 = true;
             move_view_operation_v1 = false;
+            geometry_operation_v1 = false;
             if writer
                 .write_all(b"protocol 2 operations 2 focus 1 cancel 1\n")
                 .is_err()
@@ -543,6 +553,7 @@ fn handle_conn(
             resize_operation_v1 = false;
             focus_operation_v1 = false;
             move_view_operation_v1 = true;
+            geometry_operation_v1 = false;
             if writer
                 .write_all(b"protocol 2 operations 2 move-view 1\n")
                 .is_err()
@@ -558,8 +569,41 @@ fn handle_conn(
             resize_operation_v1 = false;
             focus_operation_v1 = false;
             move_view_operation_v1 = true;
+            geometry_operation_v1 = false;
             if writer
                 .write_all(b"protocol 2 operations 2 move-view 1 cancel 1\n")
+                .is_err()
+            {
+                break;
+            }
+            continue;
+        }
+        if cmd == "protocol 2 operations 2 window-geometry 1" {
+            operations_v2 = true;
+            operation_cancel_v1 = false;
+            fullscreen_operation_v1 = false;
+            resize_operation_v1 = false;
+            focus_operation_v1 = false;
+            move_view_operation_v1 = false;
+            geometry_operation_v1 = true;
+            if writer
+                .write_all(b"protocol 2 operations 2 window-geometry 1\n")
+                .is_err()
+            {
+                break;
+            }
+            continue;
+        }
+        if cmd == "protocol 2 operations 2 window-geometry 1 cancel 1" {
+            operations_v2 = true;
+            operation_cancel_v1 = true;
+            fullscreen_operation_v1 = false;
+            resize_operation_v1 = false;
+            focus_operation_v1 = false;
+            move_view_operation_v1 = false;
+            geometry_operation_v1 = true;
+            if writer
+                .write_all(b"protocol 2 operations 2 window-geometry 1 cancel 1\n")
                 .is_err()
             {
                 break;
@@ -573,6 +617,7 @@ fn handle_conn(
             resize_operation_v1 = false;
             focus_operation_v1 = false;
             move_view_operation_v1 = false;
+            geometry_operation_v1 = false;
         }
         if (cmd.starts_with(OPERATE_V2_CMD) || cmd.starts_with(RESULT_CMD)) && !operations_v2 {
             if writer
@@ -622,6 +667,15 @@ fn handle_conn(
         if cmd.starts_with(MOVE_WINDOW_VIEW_V2_CMD) && !move_view_operation_v1 {
             if writer
                 .write_all(b"error protocol: negotiate operations 2 move-view 1 first\n")
+                .is_err()
+            {
+                break;
+            }
+            continue;
+        }
+        if cmd.starts_with(SET_WINDOW_GEOMETRY_V2_CMD) && !geometry_operation_v1 {
+            if writer
+                .write_all(b"error protocol: negotiate operations 2 window-geometry 1 first\n")
                 .is_err()
             {
                 break;
@@ -954,6 +1008,68 @@ fn dispatch_line(cmd: &str, name: &str, identity_json: &str, hub: &ControlHub) -
                         return "error move_window_view2: invalid generation, view or extra fields\n".into();
                     }
                     let action = format!("move_window_to_view {xid} {view}");
+                    let key = crate::operations::OperationKey {
+                        generation: generation.to_string(),
+                        lease,
+                        sequence,
+                    };
+                    let (tx, rx) = std::sync::mpsc::sync_channel(1);
+                    if let Err(error) = hub.queue_targeted_operation_v2(key.clone(), action, tx) {
+                        let reason = match error {
+                            crate::hub::QueueOperationError::QueueFull => "busy",
+                            crate::hub::QueueOperationError::Capacity => "operation_capacity",
+                        };
+                        return operation_status_json(&key, "rejected", reason);
+                    }
+                    return match rx.recv_timeout(crate::hub::OPERATION_EXECUTION_TIMEOUT) {
+                        Ok(result) => format!("{}\n", single_line(&result)),
+                        Err(_) => operation_status_json(&key, "timeout", "execution_timeout"),
+                    };
+                }
+            }
+            if let Some(rest) = tmp.strip_prefix(SET_WINDOW_GEOMETRY_V2_CMD) {
+                if rest.is_empty() || rest.starts_with(char::is_whitespace) {
+                    if restarting {
+                        return "error restarting\n".into();
+                    }
+                    let mut fields = rest.trim_start();
+                    let Some(generation) = take_word(&mut fields) else {
+                        return "error set_window_geometry2: expected generation, lease, sequence, xid, x, y, width and height\n".into();
+                    };
+                    let Some(lease) = take_word(&mut fields).and_then(|v| v.parse::<u64>().ok())
+                    else {
+                        return "error set_window_geometry2: invalid lease\n".into();
+                    };
+                    let Some(sequence) = take_word(&mut fields).and_then(|v| v.parse::<u64>().ok())
+                    else {
+                        return "error set_window_geometry2: invalid sequence\n".into();
+                    };
+                    let Some(xid) = take_word(&mut fields) else {
+                        return "error set_window_geometry2: missing xid\n".into();
+                    };
+                    let Some(x) = take_word(&mut fields).and_then(|v| v.parse::<i32>().ok()) else {
+                        return "error set_window_geometry2: invalid x coordinate\n".into();
+                    };
+                    let Some(y) = take_word(&mut fields).and_then(|v| v.parse::<i32>().ok()) else {
+                        return "error set_window_geometry2: invalid y coordinate\n".into();
+                    };
+                    let Some(width) = take_word(&mut fields)
+                        .and_then(|v| v.parse::<u32>().ok())
+                        .filter(|width| *width > 0)
+                    else {
+                        return "error set_window_geometry2: width must be positive\n".into();
+                    };
+                    let Some(height) = take_word(&mut fields)
+                        .and_then(|v| v.parse::<u32>().ok())
+                        .filter(|height| *height > 0)
+                    else {
+                        return "error set_window_geometry2: height must be positive\n".into();
+                    };
+                    if !identity::is_valid_sid(generation) || !fields.trim().is_empty() {
+                        return "error set_window_geometry2: invalid generation or extra fields\n"
+                            .into();
+                    }
+                    let action = format!("set_window_geometry {xid} {x} {y} {width} {height}");
                     let key = crate::operations::OperationKey {
                         generation: generation.to_string(),
                         lease,
@@ -1573,6 +1689,87 @@ mod tests {
         };
         assert!(targeted);
         assert_eq!(action, "move_window_to_view 0x123 4");
+        assert_eq!(permit.claim(), crate::hub::OperationClaim::Claimed);
+        permit.finish();
+        reply
+            .send("{\"execution\":\"rejected\",\"observation\":\"unavailable\"}".into())
+            .unwrap();
+        assert!(operation.join().unwrap().contains("rejected"));
+        server.shutdown();
+    }
+
+    #[test]
+    fn floating_geometry_requires_its_negotiated_extension_and_queues_exact_rect() {
+        use super::*;
+        use std::io::{BufRead, BufReader, Write};
+        use std::os::unix::net::UnixStream;
+
+        crate::prop_support::runtime_root();
+        let name = format!("geometryop{}", std::process::id());
+        let hub = ControlHub::new();
+        let server = ControlServer::spawn(&name, "{}".into(), hub.clone()).expect("server");
+        let path = identity::sock_path(&name);
+
+        let mut legacy = UnixStream::connect(&path).expect("legacy socket");
+        legacy
+            .set_read_timeout(Some(Duration::from_secs(2)))
+            .unwrap();
+        let mut reader = BufReader::new(legacy.try_clone().unwrap());
+        legacy.write_all(b"protocol 2 operations 2\n").unwrap();
+        let mut line = String::new();
+        reader.read_line(&mut line).unwrap();
+        legacy
+            .write_all(b"set_window_geometry2 generation-1 80 1 0x123 -20 40 640 480\n")
+            .unwrap();
+        line.clear();
+        reader.read_line(&mut line).unwrap();
+        assert!(
+            line.contains("negotiate operations 2 window-geometry 1"),
+            "{line}"
+        );
+        assert!(!crate::wait_readable_fds(
+            &[hub.wake_fd()],
+            Some(Duration::from_millis(20))
+        ));
+
+        let operation_name = name.clone();
+        let operation = std::thread::spawn(move || {
+            let mut stream = UnixStream::connect(identity::sock_path(&operation_name))
+                .expect("targeted floating-geometry socket");
+            stream
+                .set_read_timeout(Some(Duration::from_secs(4)))
+                .unwrap();
+            let mut reader = BufReader::new(stream.try_clone().unwrap());
+            stream
+                .write_all(b"protocol 2 operations 2 window-geometry 1\n")
+                .unwrap();
+            let mut line = String::new();
+            reader.read_line(&mut line).unwrap();
+            assert_eq!(line.trim(), "protocol 2 operations 2 window-geometry 1");
+            stream
+                .write_all(b"set_window_geometry2 generation-1 80 1 0x123 -20 40 640 480\n")
+                .unwrap();
+            line.clear();
+            reader.read_line(&mut line).unwrap();
+            line
+        });
+        assert!(crate::wait_readable_fds(
+            &[hub.wake_fd()],
+            Some(Duration::from_secs(2))
+        ));
+        let mut commands = hub.drain_commands();
+        let ControlCommand::OperationV2 {
+            action,
+            targeted,
+            permit,
+            reply,
+            ..
+        } = commands.pop().expect("targeted geometry operation")
+        else {
+            panic!("targeted geometry operation expected");
+        };
+        assert!(targeted);
+        assert_eq!(action, "set_window_geometry 0x123 -20 40 640 480");
         assert_eq!(permit.claim(), crate::hub::OperationClaim::Claimed);
         permit.finish();
         reply
