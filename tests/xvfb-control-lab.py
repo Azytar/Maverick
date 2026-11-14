@@ -178,6 +178,20 @@ def main():
         assert unchanged["execution"] == "completed_unchanged", unchanged
         recovered = json.loads(send(sock_path, f"result {generation} {lease} 1", v2=True))
         assert recovered == unchanged, (unchanged, recovered)
+        single_submit = json.loads(
+            send(sock_path, f"operate2 {generation} 48108 1 grow_col -40", v2=True)
+        )
+        single = wait_for(
+            lambda: (value if (value := json.loads(
+                send(sock_path, f"result {generation} 48108 1", v2=True)
+            ))["observation"] != "pending" else None),
+            "single-window resize observation did not settle",
+        )
+        assert single_submit["execution"] == "completed_changed", single_submit
+        assert single["execution"] == "completed_changed", single
+        assert single["observation"] == "matched", single
+        assert len(single["windows"]) == 1, single
+        assert single["windows"][0]["expected"] == single["windows"][0]["observed"], single
         subprocess.run(["xdotool", "windowclose", first_id], env=env, check=True)
         wait_for(
             lambda: not any(
@@ -398,6 +412,7 @@ def main():
         )
         assert after_restart["observation"] == "unavailable", after_restart
         print(json.dumps({"generation": generation, "unchanged": unchanged,
+                          "single_window": single,
                           "destroyed_before_execute": gone, "multi_window": result,
                           "maverickctl": cli_result,
                           "successive": [successive, successive_latest],
