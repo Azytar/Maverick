@@ -1780,146 +1780,166 @@ pub struct MoveToWorkspace(pub usize);
 
 impl Command for MoveToWorkspace {
     fn execute(&mut self, state: &mut State, cfg: &mut Cfg) -> CommandReport {
-        let mut cmds = Vec::new();
-        let mi = state.sel_mon;
-        let win = match state.monitors.get(mi).and_then(|m| m.focused) {
-            Some(w) => w,
-            None => return CommandReport::new(cmds),
-        };
-        // A placement is addressed by the client's OWN `(monitor, workspace)`
-        // pair — the same pair `State::remove_client` uses, and the only
-        // authority on where the window actually lives. Taking the workspace
-        // from the client record while taking the monitor from `sel_mon` mixes
-        // two coordinate systems, and the two can disagree: the focus slot is
-        // written by the X sink on the monitor the user is looking at, so it can
-        // name a window that is placed on another monitor. The removal then
-        // addresses a workspace that never held the window, is a silent no-op,
-        // and the re-insert below leaves the client referenced from two
-        // placements at once.
-        let src_mi = match state.clients.get(&win) {
-            Some(c) => c.monitor,
-            None => return CommandReport::new(cmds),
-        };
-        let src_ws = match state.clients.get(&win) {
-            Some(c) => c.workspace,
-            None => return CommandReport::new(cmds),
-        };
-        // A View belongs to exactly one monitor, so this command can only
-        // relocate a window that is already on the selected monitor. A window
-        // belonging to another monitor is `MoveWindowToMonitor`'s business — that
-        // command re-derives the focus and re-arranges *both* monitors, which a
-        // workspace move must not emulate halfway. Absorb instead of half-moving
-        // the window, which is the only way the destination insert can be
-        // guaranteed to land next to an exact source removal.
-        if src_mi != mi {
-            return CommandReport::new(cmds);
-        }
-        let mon = match state.monitors.get(mi) {
-            Some(m) => m,
-            None => return CommandReport::new(cmds),
-        };
-        // Destination is a carousel *position* (what the wire carries), resolved to
-        // its `ViewId` here; the source is already an identity.
-        let ws_idx = self.0;
-        let Some(dst_view) = mon.view_id(ws_idx) else {
-            return CommandReport::new(cmds);
-        };
-        // The source comes from the client record, which can name a View that no
-        // longer exists (a `n_tags` shrink / session restore). Resolving it
-        // through the monitor's own list is what makes that detectable.
-        let Some(src_ws_i) = mon.view_index(src_ws) else {
-            return CommandReport::new(cmds);
-        };
-        if src_ws == dst_view {
-            return CommandReport::new(cmds);
-        }
-        // `remove_window` is a no-op when the tree does not actually contain
-        // `win` (a stale client record), so bail out rather than duplicating the
-        // window into the destination. Same guard `MoveWindowToMonitor` uses.
-        let contained = mon.workspaces[src_ws_i]
-            .columns
-            .iter()
-            .any(|c| c.windows.contains(&win))
-            || mon.workspaces[src_ws_i].floats.contains(&win);
-        if !contained {
-            return CommandReport::new(cmds);
-        }
-        let source_column_weight = mon.workspaces[src_ws_i]
-            .columns
-            .iter()
-            .find(|column| column.windows.contains(&win))
-            .map(|column| column.weight);
-        let is_float = state
-            .clients
-            .get(&win)
-            .is_some_and(crate::types::Client::is_float);
-        state.monitors[mi].workspaces[src_ws_i].remove_window(win);
-        state.monitors[mi].focus_stack.retain(|&w| w != win);
-        if state.monitors[mi].focused == Some(win) {
-            state.monitors[mi].focused = state.monitors[mi].focus_stack.last().copied();
-        }
-        if is_float {
-            // A float's `Client::geom` is WM-authoritative and is *not* touched by a
-            // membership change: the window keeps the exact rect the user gave it,
-            // and `settle_float_in_workarea` only clears the client-authority seal
-            // (the move was the WM's doing, not the client's).
-            state.monitors[mi].workspaces[ws_idx].floats.push(win);
-            crate::core::layout::settle_float_in_workarea(state, mi, win);
-        } else {
-            // The source removal above already took the window out of its only
-            // placement (the `contained` guard proved where that was), so the
-            // destination insert needs no second removal: the two Views are
-            // distinct, and re-removing from the destination is what used to
-            // address the wrong workspace when the source coordinate was wrong.
-            let Some(weight) = source_column_weight else {
-                return CommandReport::new(cmds);
-            };
-            let destination = &mut state.monitors[mi].workspaces[ws_idx];
-            destination.add_tiled(win, weight);
-            if let Some(column) = destination
-                .columns
-                .iter_mut()
-                .find(|column| column.windows.contains(&win))
-            {
-                // `add_tiled` normally gives a sole column the full workarea.
-                // Moving between Views preserves the tile's explicit width,
-                // including into an empty View.
-                column.weight = weight;
-            }
-            destination.rebalance_weights();
-        }
-        if let Some(c) = state.clients.get_mut(&win) {
-            // Only membership changes. Floating, geometry, metadata and identity
-            // are all deliberately untouched by a View move.
-            c.workspace = dst_view;
-        }
-        // The source View just lost a column: recenter its camera so it
-        // doesn't stay scrolled past the new (shorter) ribbon.
-        scroll_to_focused(state, cfg, mi, src_ws_i);
-        // The moved window may have owned the source View's maximize
-        // overlay; clear the now-dangling `presented_maximize` (it must name a
-        // maximized client on the active View).
-        if state.monitors[mi].workspaces[src_ws_i].presented_maximize == Some(win) {
-            state.monitors[mi].workspaces[src_ws_i].presented_maximize = None;
-        }
-        // Resolve the post-move focus the same way the `FocusWindow` effect will.
-        // `sync_presented_maximize` reads `mon.focused`, so it must be pointed at
-        // the *final* focus BEFORE syncing — otherwise the maximize-overlay owner
-        // is computed against the stale post-`retain` focus and desyncs from
-        // `presented_overlay_owner`.
-        let new_focus = state.best_focus(mi);
-        state.monitors[mi].focused = new_focus;
-        state.sync_presented_maximize(mi);
-        // The window's workspace just changed, so *every* monitor that can be
-        // showing it has to re-derive: another monitor's focus slot may already
-        // name it as the presented overlay owner on a workspace it no longer
-        // lives on. See `sync_presented_maximize_everywhere`.
-        sync_presented_maximize_everywhere(state, win);
-        cmds.push(Effect::SetWindowDesktop { win, ws: ws_idx });
-        cmds.push(Effect::ArrangeMonitor(mi));
-        cmds.push(Effect::FocusWindow(new_focus));
-        CommandReport::with_event(cmds, Event::WindowMoved(win))
+        move_window_to_workspace(state, cfg, self.0, None)
     }
+}
+
+#[derive(Debug, Clone, Copy)]
+pub struct MoveWindowToWorkspace(pub WindowId, pub usize);
+
+impl Command for MoveWindowToWorkspace {
+    fn execute(&mut self, state: &mut State, cfg: &mut Cfg) -> CommandReport {
+        move_window_to_workspace(state, cfg, self.1, Some(self.0))
+    }
+}
+
+fn move_window_to_workspace(
+    state: &mut State,
+    cfg: &mut Cfg,
+    ws_idx: usize,
+    target: Option<WindowId>,
+) -> CommandReport {
+    let mut cmds = Vec::new();
+    let mi = target
+        .and_then(|win| state.clients.get(&win).map(|client| client.monitor))
+        .unwrap_or(state.sel_mon);
+    let win = match target.or_else(|| state.monitors.get(mi).and_then(|m| m.focused)) {
+        Some(w) => w,
+        None => return CommandReport::new(cmds),
+    };
+    // A placement is addressed by the client's OWN `(monitor, workspace)`
+    // pair — the same pair `State::remove_client` uses, and the only authority
+    // on where the window actually lives. For a focused move `mi` is the
+    // selected monitor; for a targeted move it came from this client record.
+    // Mixing `sel_mon` with the client workspace can address a workspace that
+    // never held the window and leave it referenced from two placements.
+    let src_mi = match state.clients.get(&win) {
+        Some(c) => c.monitor,
+        None => return CommandReport::new(cmds),
+    };
+    let src_ws = match state.clients.get(&win) {
+        Some(c) => c.workspace,
+        None => return CommandReport::new(cmds),
+    };
+    // A View belongs to exactly one monitor. `mi` identifies the window's
+    // owning monitor for a targeted request; moving between monitors remains
+    // `MoveWindowToMonitor`'s responsibility because it re-arranges both.
+    if src_mi != mi {
+        return CommandReport::new(cmds);
+    }
+    let mon = match state.monitors.get(mi) {
+        Some(m) => m,
+        None => return CommandReport::new(cmds),
+    };
+    // Destination is a carousel *position* (what the wire carries), resolved to
+    // its `ViewId` here; the source is already an identity.
+    let Some(dst_view) = mon.view_id(ws_idx) else {
+        return CommandReport::new(cmds);
+    };
+    // The source comes from the client record, which can name a View that no
+    // longer exists (a `n_tags` shrink / session restore). Resolving it
+    // through the monitor's own list is what makes that detectable.
+    let Some(src_ws_i) = mon.view_index(src_ws) else {
+        return CommandReport::new(cmds);
+    };
+    if src_ws == dst_view {
+        return CommandReport::new(cmds);
+    }
+    // `remove_window` is a no-op when the tree does not actually contain
+    // `win` (a stale client record), so bail out rather than duplicating the
+    // window into the destination. Same guard `MoveWindowToMonitor` uses.
+    let contained = mon.workspaces[src_ws_i]
+        .columns
+        .iter()
+        .any(|c| c.windows.contains(&win))
+        || mon.workspaces[src_ws_i].floats.contains(&win);
+    if !contained {
+        return CommandReport::new(cmds);
+    }
+    let was_focused = state.monitors[mi].focused == Some(win);
+    let source_column_weight = mon.workspaces[src_ws_i]
+        .columns
+        .iter()
+        .find(|column| column.windows.contains(&win))
+        .map(|column| column.weight);
+    let is_float = state
+        .clients
+        .get(&win)
+        .is_some_and(crate::types::Client::is_float);
+    state.monitors[mi].workspaces[src_ws_i].remove_window(win);
+    state.monitors[mi].focus_stack.retain(|&w| w != win);
+    if state.monitors[mi].focused == Some(win) {
+        state.monitors[mi].focused = state.monitors[mi].focus_stack.last().copied();
+    }
+    if is_float {
+        // A float's `Client::geom` is WM-authoritative and is *not* touched by a
+        // membership change: the window keeps the exact rect the user gave it,
+        // and `settle_float_in_workarea` only clears the client-authority seal
+        // (the move was the WM's doing, not the client's).
+        state.monitors[mi].workspaces[ws_idx].floats.push(win);
+        crate::core::layout::settle_float_in_workarea(state, mi, win);
+    } else {
+        // The source removal above already took the window out of its only
+        // placement (the `contained` guard proved where that was), so the
+        // destination insert needs no second removal: the two Views are
+        // distinct, and re-removing from the destination is what used to
+        // address the wrong workspace when the source coordinate was wrong.
+        let Some(weight) = source_column_weight else {
+            return CommandReport::new(cmds);
+        };
+        let destination = &mut state.monitors[mi].workspaces[ws_idx];
+        destination.add_tiled(win, weight);
+        if let Some(column) = destination
+            .columns
+            .iter_mut()
+            .find(|column| column.windows.contains(&win))
+        {
+            // `add_tiled` normally gives a sole column the full workarea.
+            // Moving between Views preserves the tile's explicit width,
+            // including into an empty View.
+            column.weight = weight;
+        }
+        destination.rebalance_weights();
+    }
+    if let Some(c) = state.clients.get_mut(&win) {
+        // Only membership changes. Floating, geometry, metadata and identity
+        // are all deliberately untouched by a View move.
+        c.workspace = dst_view;
+    }
+    // The source View just lost a column: recenter its camera so it
+    // doesn't stay scrolled past the new (shorter) ribbon.
+    scroll_to_focused(state, cfg, mi, src_ws_i);
+    // The moved window may have owned the source View's maximize
+    // overlay; clear the now-dangling `presented_maximize` (it must name a
+    // maximized client on the active View).
+    if state.monitors[mi].workspaces[src_ws_i].presented_maximize == Some(win) {
+        state.monitors[mi].workspaces[src_ws_i].presented_maximize = None;
+    }
+    // Resolve the post-move focus the same way the `FocusWindow` effect will.
+    // `sync_presented_maximize` reads `mon.focused`, so it must be pointed at
+    // the *final* focus BEFORE syncing — otherwise the maximize-overlay owner
+    // is computed against the stale post-`retain` focus and desyncs from
+    // `presented_overlay_owner`.
+    let new_focus = if was_focused {
+        state.best_focus(mi)
+    } else {
+        state.monitors[mi].focused
+    };
+    if was_focused {
+        state.monitors[mi].focused = new_focus;
+    }
+    state.sync_presented_maximize(mi);
+    // The window's workspace just changed, so *every* monitor that can be
+    // showing it has to re-derive: another monitor's focus slot may already
+    // name it as the presented overlay owner on a workspace it no longer
+    // lives on. See `sync_presented_maximize_everywhere`.
+    sync_presented_maximize_everywhere(state, win);
+    cmds.push(Effect::SetWindowDesktop { win, ws: ws_idx });
+    cmds.push(Effect::ArrangeMonitor(mi));
+    if was_focused {
+        cmds.push(Effect::FocusWindow(new_focus));
+    }
+    CommandReport::with_event(cmds, Event::WindowMoved(win))
 }
 #[derive(Debug, Clone, Copy)]
 pub struct GrowColumn(pub i32);

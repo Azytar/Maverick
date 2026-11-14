@@ -93,6 +93,7 @@ pub fn name(a: &Action) -> &'static str {
         Action::RestoreLayout => "restore_layout",
         Action::FocusWindow(..) => "focus_window",
         Action::MoveWindow(..) => "move_window",
+        Action::MoveWindowToView(..) => "move_window_to_view",
         Action::CloseWindow(..) => "close_window",
         Action::ToggleFloatWindow(..) => "float_window",
         Action::ToggleFullscreenWindow(..) => "fullscreen_window",
@@ -177,6 +178,13 @@ fn window_and_i32(arg: &str) -> Option<(WindowId, i32)> {
     let window = parse_window_id(fields.next()?)?;
     let delta = fields.next()?.parse().ok()?;
     fields.next().is_none().then_some((window, delta))
+}
+
+fn window_and_ws(arg: &str) -> Option<(WindowId, usize)> {
+    let mut fields = arg.split_whitespace();
+    let window = parse_window_id(fields.next()?)?;
+    let view = ws_from(fields.next()?)?;
+    fields.next().is_none().then_some((window, view))
 }
 
 /// Parse a finite float, rejecting the values `f32::from_str` admits but a
@@ -322,6 +330,10 @@ pub fn parse(input: &str) -> Option<Action> {
             .then(|| dir_and_window(arg))
             .flatten()
             .map(|(dir, win)| Action::MoveWindow(dir, win)),
+        "move_window_to_view" => has_arg
+            .then(|| window_and_ws(arg))
+            .flatten()
+            .map(|(win, view)| Action::MoveWindowToView(win, view)),
         "grow_col_pct" => has_arg
             .then(|| parse_percent(arg))
             .flatten()
@@ -508,6 +520,10 @@ mod tests {
             (
                 Action::MoveWindow(Dir::Left, 0x42003),
                 "move_window:left 0x42003",
+            ),
+            (
+                Action::MoveWindowToView(0x42003, 2),
+                "move_window_to_view:0x42003 3",
             ),
         ];
         for (action, text) in cases {

@@ -19,10 +19,11 @@
 use crate::config::Cfg;
 use crate::core::commands::{
     CollapseColumn, Command, CreateView, FocusDirection, FocusMonitor, FocusWindow, GrowColumn,
-    GrowColumnForWindow, KillWindow, MoveToWorkspace, MoveWindow, MoveWindowToMonitor, NewColumn,
-    NextView, OverviewEnter, OverviewNav, PageSnap, PreviousView, Quit, Reload, RemoveView,
-    Restart, RestoreLayout, ReturnToOriginView, SetFullscreen, SetLayout, Spawn, ToggleFloat,
-    ToggleFullscreen, ToggleMaximize, ToggleOverview, ViewWorkspace, ViewportZoom,
+    GrowColumnForWindow, KillWindow, MoveToWorkspace, MoveWindow, MoveWindowToMonitor,
+    MoveWindowToWorkspace, NewColumn, NextView, OverviewEnter, OverviewNav, PageSnap, PreviousView,
+    Quit, Reload, RemoveView, Restart, RestoreLayout, ReturnToOriginView, SetFullscreen, SetLayout,
+    Spawn, ToggleFloat, ToggleFullscreen, ToggleMaximize, ToggleOverview, ViewWorkspace,
+    ViewportZoom,
 };
 use crate::core::effect::Effect;
 use crate::core::event::{Event, EventBus, EventHandler};
@@ -223,6 +224,9 @@ impl Engine {
             Action::ViewCreate => self.execute(CreateView),
             Action::ViewRemove(pos) => self.execute(RemoveView(pos)),
             Action::MoveToWs(ws_idx) => self.execute(MoveToWorkspace(ws_idx)),
+            Action::MoveWindowToView(win, ws_idx) => {
+                self.execute(MoveWindowToWorkspace(win, ws_idx))
+            }
             Action::GrowCol(px) => self.execute(GrowColumn(px)),
             Action::GrowColPct(pct) => {
                 // Resolved here, against the live workarea, rather than by the

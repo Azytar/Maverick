@@ -3725,7 +3725,8 @@ mod unit_tests {
     /// membership — same floating state, same geometry, same identity.
     #[test]
     fn moving_a_client_changes_membership_and_nothing_else() {
-        use crate::core::commands::{Command as _, MoveToWorkspace};
+        use crate::core::commands::{Command as _, MoveToWorkspace, MoveWindowToWorkspace};
+        use crate::core::effect::Effect;
         let mut engine = setup_engine();
         let mi = engine.state.sel_mon;
         let src = engine.state.monitors[mi].workspaces[0].id;
@@ -3754,9 +3755,21 @@ mod unit_tests {
             .map(|&w| engine.state.clients[&w].clone())
             .collect();
 
-        engine.state.monitors[mi].focused = Some(1);
-        let report = MoveToWorkspace(1).execute(&mut engine.state, &mut engine.cfg);
+        engine.state.monitors[mi].focused = Some(2);
+        let report = MoveWindowToWorkspace(1, 1).execute(&mut engine.state, &mut engine.cfg);
         assert!(!report.effects.is_empty(), "the move must do something");
+        assert!(
+            !report
+                .effects
+                .iter()
+                .any(|effect| matches!(effect, Effect::FocusWindow(_))),
+            "moving a background window must not send a focus request"
+        );
+        assert_eq!(
+            engine.state.monitors[mi].focused,
+            Some(2),
+            "moving an explicitly named background window must preserve focus"
+        );
 
         // Gone from the old View, present in the new one — exactly once each.
         let old: Vec<u32> = engine.state.monitors[mi].workspaces[0]

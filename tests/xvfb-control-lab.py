@@ -1130,6 +1130,58 @@ def main():
                     assert restored_focus["observation"] == "matched", restored_focus
                     assert json.loads(send(sock_path, "query focused"))["window"] == focus_before
 
+        # Send a named, non-focused window to a different View on its own
+        # monitor. The legacy CLI reply is only a queue receipt, so verify the
+        # resulting WM tree and unchanged focus separately.
+        tree_before_move = json.loads(send(sock_path, "query tree"))
+        monitor = next(item for item in tree_before_move["monitors"] if item["index"] == 0)
+        active_index = monitor["active_ws"]
+        active_workspace = next(item for item in monitor["workspaces"] if item["index"] == active_index)
+        focus_before_view_move = json.loads(send(sock_path, "query focused"))["window"]
+        move_target = next(
+            window["id"] for column in active_workspace["columns"]
+            for window in column["windows"]
+            if window["id"] != focus_before_view_move
+        )
+        source_column_width = next(
+            column["width"] for column in active_workspace["columns"]
+            if any(window["id"] == move_target for window in column["windows"])
+        )
+        destination_index = (active_index + 1) % len(monitor["workspaces"])
+        destination_view = destination_index + 1
+        subprocess.run(
+            [str(MAVERICKCTL), "window", "send-view", session_id,
+             hex(move_target), str(destination_view)],
+            env=env, text=True, capture_output=True, check=True,
+        )
+        def moved_target_to_destination():
+            tree = json.loads(send(sock_path, "query tree"))
+            locations = [
+                (workspace["index"], column)
+                for monitor in tree["monitors"]
+                for workspace in monitor["workspaces"]
+                for column in workspace["columns"]
+                for window in column["windows"]
+                if window["id"] == move_target
+            ]
+            return tree if len(locations) == 1 and locations[0][0] == destination_index else None
+
+        moved_tree = wait_for(
+            moved_target_to_destination,
+            "targeted View move did not reach its destination",
+        )
+        destination_column = next(
+            column for monitor in moved_tree["monitors"]
+            for workspace in monitor["workspaces"]
+            if workspace["index"] == destination_index
+            for column in workspace["columns"]
+            if any(window["id"] == move_target for window in column["windows"])
+        )
+        assert abs(destination_column["width"] - source_column_width) < 1.0, (
+            source_column_width, destination_column["width"]
+        )
+        assert json.loads(send(sock_path, "query focused"))["window"] == focus_before_view_move
+
         fullscreen_id = ids[-1]
         subprocess.run(
             ["wmctrl", "-i", "-r", hex(int(fullscreen_id)), "-b", "add,fullscreen"],
@@ -1189,6 +1241,10 @@ def main():
                                         "old_status": old_lifecycle_status,
                                         "duplicate_recovery": duplicate_after_lost_reply},
                           "fullscreen": fullscreen,
+                          "view_move": {"window": move_target,
+                                        "destination_view": destination_view,
+                                        "preserved_column_width": destination_column["width"],
+                                        "focus": focus_before_view_move},
                           "restart": {"new_generation": new_identity["wm_generation"],
                                       "session_id": new_identity["session_id"],
                                       "old_result": after_restart}}, sort_keys=True))

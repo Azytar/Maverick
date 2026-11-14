@@ -180,6 +180,7 @@ maverickctl window inspect <session> [<window>]
 maverickctl window focus <session> <window>
 maverickctl window close <session> <window>
 maverickctl window move <session> <window> <left|right|up|down>
+maverickctl window send-view <session> <window> <1-based-view-position>
 maverickctl window float <session> <window>
 maverickctl window fullscreen <session> <window>
 ```
@@ -191,6 +192,12 @@ first of three windows called `xterm` is a coin flip between the user's own
 windows, and the ids are printed precisely so a caller can pick one.
 
 Omit the window to act on the focused one.
+
+`window send-view` addresses one exact window and a View position on that
+window's monitor. It preserves the tile width when moving into an empty View
+and does not change focus when the moved window was in the background. Its
+legacy reply is a queue receipt; use `query tree` to inspect the WM's resulting
+membership.
 
 `window list --json` carries each window's `_NET_WM_PID`, which is the link from
 a window to a process in the session's process list.

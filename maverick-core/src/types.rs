@@ -1657,6 +1657,8 @@ pub enum Action {
     FocusWindow(WindowId),
     /// Move one specific window in a direction, rather than the focused one.
     MoveWindow(Dir, WindowId),
+    /// Move one specific window to a zero-based View index on its monitor.
+    MoveWindowToView(WindowId, usize),
     /// Close one specific window.
     CloseWindow(WindowId),
     /// Toggle floating for one specific window, rather than the focused one.
