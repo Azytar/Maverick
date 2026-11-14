@@ -66,6 +66,32 @@ def wait_for(predicate, message, seconds=5):
     raise AssertionError(message)
 
 
+def query_x11_geometry(display_env, xid):
+    """Read current server geometry over a separate X11 client connection."""
+    output = subprocess.check_output(
+        ["xwininfo", "-id", hex(xid)], env=display_env, text=True
+    )
+    fields = {}
+    required = {
+        "Absolute upper-left X",
+        "Absolute upper-left Y",
+        "Width",
+        "Height",
+        "Border width",
+    }
+    for line in output.splitlines():
+        name, separator, value = line.strip().partition(":")
+        if separator and name in required:
+            fields[name] = int(value.strip())
+    return {
+        "x": fields["Absolute upper-left X"],
+        "y": fields["Absolute upper-left Y"],
+        "width": fields["Width"],
+        "height": fields["Height"],
+        "border_width": fields["Border width"],
+    }
+
+
 class XAspect(ctypes.Structure):
     _fields_ = [("x", ctypes.c_int), ("y", ctypes.c_int)]
 
@@ -87,7 +113,7 @@ class XSizeHints(ctypes.Structure):
 class XlibWindow:
     """A real X11 client used to force resource-id reuse across connections."""
 
-    def __init__(self, display_name, fixed_hints=False):
+    def __init__(self, display_name, fixed_hints=False, resize_redirect=False):
         self.x11 = ctypes.CDLL(ctypes.util.find_library("X11"))
         self.x11.XOpenDisplay.argtypes = [ctypes.c_char_p]
         self.x11.XOpenDisplay.restype = ctypes.c_void_p
@@ -99,6 +125,7 @@ class XlibWindow:
         ]
         self.x11.XCreateSimpleWindow.restype = ctypes.c_ulong
         self.x11.XMapWindow.argtypes = [ctypes.c_void_p, ctypes.c_ulong]
+        self.x11.XSelectInput.argtypes = [ctypes.c_void_p, ctypes.c_ulong, ctypes.c_long]
         self.x11.XSetWMNormalHints.argtypes = [
             ctypes.c_void_p, ctypes.c_ulong, ctypes.POINTER(XSizeHints),
         ]
@@ -118,6 +145,11 @@ class XlibWindow:
             hints.min_aspect = XAspect(5, 3)
             hints.max_aspect = XAspect(5, 3)
             self.x11.XSetWMNormalHints(self.display, self.xid, ctypes.byref(hints))
+        if resize_redirect:
+            # XResizeRedirectMask: the server reports a ResizeRequest to this
+            # client and preserves its current inside size when another client
+            # tries to resize the window.
+            self.x11.XSelectInput(self.display, self.xid, 1 << 18)
         self.x11.XMapWindow(self.display, self.xid)
         self.x11.XSync(self.display, 0)
 
@@ -197,6 +229,7 @@ def main():
         assert len(single["windows"]) == 1, single
         assert single["windows"][0]["expected"] == single["windows"][0]["observed"], single
         assert single["windows"][0]["observed"]["border_width"] == 4, single
+        assert query_x11_geometry(env, single["windows"][0]["window"]["xid"]) == single["windows"][0]["observed"], single
         subprocess.run(["xdotool", "windowclose", first_id], env=env, check=True)
         wait_for(
             lambda: not any(
@@ -210,6 +243,52 @@ def main():
         gone = json.loads(send(sock_path, f"operate2 {generation} 48103 1 grow_col 5", v2=True))
         assert gone["execution"] == "rejected" and gone["reason"] == "no_target_column", gone
         assert gone["windows"] == [], gone
+
+        # A real XResizeRedirect client refuses the requested interior size.
+        # The server still applies the requested position and reports the
+        # resulting geometry, which must be a mismatch rather than a match.
+        redirect_client = XlibWindow(display, resize_redirect=True)
+        xlib_clients.append(redirect_client)
+
+        def redirected_window_tree():
+            tree = json.loads(send(sock_path, "query tree"))
+            found = any(
+                window["id"] == redirect_client.xid
+                for monitor in tree["monitors"]
+                for workspace in monitor["workspaces"]
+                for column in workspace["columns"]
+                for window in column["windows"]
+            )
+            return tree if found else None
+
+        wait_for(redirected_window_tree, "ResizeRedirect client was not managed")
+        mismatch_submit = json.loads(
+            send(sock_path, f"operate2 {generation} 48109 1 grow_col -40", v2=True)
+        )
+        mismatch = wait_for(
+            lambda: (value if (value := json.loads(
+                send(sock_path, f"result {generation} 48109 1", v2=True)
+            ))["observation"] != "pending" else None),
+            "ResizeRedirect geometry did not produce an observation",
+        )
+        assert mismatch_submit["execution"] == "completed_changed", mismatch_submit
+        assert mismatch["execution"] == "completed_changed", mismatch
+        assert mismatch["observation"] == "mismatch", mismatch
+        assert len(mismatch["windows"]) == 1, mismatch
+        mismatch_window = mismatch["windows"][0]
+        assert mismatch_window["expected"] != mismatch_window["observed"], mismatch
+        assert mismatch_window["expected"]["width"] != mismatch_window["observed"]["width"], mismatch
+        assert query_x11_geometry(env, redirect_client.xid) == mismatch_window["observed"], mismatch
+        redirect_client.close()
+        wait_for(
+            lambda: not any(
+                column["windows"]
+                for monitor in json.loads(send(sock_path, "query tree"))["monitors"]
+                for workspace in monitor["workspaces"]
+                for column in workspace["columns"]
+            ),
+            "destroyed ResizeRedirect target stayed managed",
+        )
 
         # Two independently managed windows are in the fixed operation target
         # set. Drop the submitter before reading, then recover by the same key.
@@ -265,6 +344,10 @@ def main():
         assert all(item["status"] == "matched" for item in result["windows"]), result
         assert all(item["expected"] == item["observed"] for item in result["windows"]), result
         assert all(item["observed"]["border_width"] == 4 for item in result["windows"]), result
+        assert all(
+            query_x11_geometry(env, item["window"]["xid"]) == item["observed"]
+            for item in result["windows"]
+        ), result
         assert all(item["window"]["xid"] != hinted_client.xid for item in result["windows"]), result
         # The WM settled every X11 event while this client held its socket open
         # and did not read the operation reply.
@@ -419,6 +502,7 @@ def main():
         assert after_restart["observation"] == "unavailable", after_restart
         print(json.dumps({"generation": generation, "unchanged": unchanged,
                           "single_window": single,
+                          "geometry_mismatch": mismatch,
                           "destroyed_before_execute": gone, "multi_window": result,
                           "maverickctl": cli_result,
                           "successive": [successive, successive_latest],
