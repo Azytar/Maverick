@@ -9,6 +9,7 @@ import shutil
 import socket
 import subprocess
 import tempfile
+import threading
 import time
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
@@ -71,6 +72,111 @@ def begin_v2(sock_path, line):
         raise AssertionError("operations-v2 negotiation failed")
     client.sendall((line + "\n").encode())
     return client, reader
+
+
+class DelayedOperationReply:
+    """Transparent Unix-socket relay that delays one real WM response."""
+
+    def __init__(self, public_path, lease, sequence, delay=5.0):
+        self.public_path = pathlib.Path(public_path)
+        self.upstream_path = self.public_path.with_name("u")
+        self.lease = str(lease)
+        self.sequence = str(sequence)
+        self.delay = delay
+        self.stop = threading.Event()
+        self.listener = None
+        self.acceptor = None
+        self.workers = []
+        self.errors = []
+        self.delayed_disconnects = 0
+
+    def __enter__(self):
+        if self.upstream_path.exists():
+            self.upstream_path.unlink()
+        os.replace(self.public_path, self.upstream_path)
+        self.listener = socket.socket(socket.AF_UNIX)
+        self.listener.bind(str(self.public_path))
+        self.listener.listen()
+        self.listener.settimeout(0.1)
+        self.acceptor = threading.Thread(target=self._accept, daemon=True)
+        self.acceptor.start()
+        return self
+
+    def __exit__(self, exc_type, exc, traceback):
+        self.stop.set()
+        self.listener.close()
+        self.acceptor.join(timeout=1)
+        for worker in self.workers:
+            worker.join(timeout=self.delay + 1)
+        if self.public_path.exists():
+            self.public_path.unlink()
+        os.replace(self.upstream_path, self.public_path)
+        if self.errors and exc is None:
+            raise AssertionError(f"control socket relay failed: {self.errors}")
+        if self.delayed_disconnects == 0 and exc is None:
+            raise AssertionError("maverickctl did not time out before the delayed operation reply")
+        return False
+
+    def _accept(self):
+        while not self.stop.is_set():
+            try:
+                client, _ = self.listener.accept()
+            except socket.timeout:
+                continue
+            except OSError:
+                return
+            worker = threading.Thread(target=self._relay, args=(client,), daemon=True)
+            self.workers.append(worker)
+            worker.start()
+
+    def _relay(self, client):
+        upstream = socket.socket(socket.AF_UNIX)
+        client_reader = None
+        upstream_reader = None
+        delayed_response = False
+        try:
+            client.settimeout(8)
+            upstream.settimeout(8)
+            upstream.connect(str(self.upstream_path))
+            client_reader = client.makefile("rb")
+            upstream_reader = upstream.makefile("rb")
+            while True:
+                request = client_reader.readline()
+                if not request:
+                    return
+                upstream.sendall(request)
+                response = upstream_reader.readline()
+                if not response:
+                    return
+                fields = request.decode(errors="replace").strip().split()
+                if (
+                    len(fields) >= 5
+                    and fields[0] == "operate2"
+                    and fields[2] == self.lease
+                    and fields[3] == self.sequence
+                ):
+                    delayed_response = True
+                    time.sleep(self.delay)
+                client.sendall(response)
+        except (OSError, TimeoutError) as error:
+            if delayed_response:
+                self.delayed_disconnects += 1
+            else:
+                self.errors.append((repr(error), self.lease, self.sequence))
+        finally:
+            if client_reader is not None:
+                client_reader.close()
+            if upstream_reader is not None:
+                upstream_reader.close()
+            upstream.close()
+            client.close()
+
+
+def proc_start_time(pid):
+    """Read Linux /proc starttime (field 22) for a fixture-owned process."""
+    stat = pathlib.Path(f"/proc/{pid}/stat").read_text()
+    fields = stat[stat.rfind(")") + 2 :].split()
+    return int(fields[19])
 
 
 def wait_for(predicate, message, seconds=5):
@@ -216,7 +322,7 @@ def main():
         wait_for(lambda: subprocess.run(["xdpyinfo"], env=env, stdout=subprocess.DEVNULL,
                                         stderr=subprocess.DEVNULL).returncode == 0,
                  "isolated Xvfb did not start")
-        start([str(MAVERICK), "--name", "stage1-observed"])
+        wm_process = start([str(MAVERICK), "--name", "stage1-observed"])
         control_dir = runtime / "maverick"
         sock_path = wait_for(
             lambda: next(control_dir.glob("*/control.sock"), None) if control_dir.exists() else None,
@@ -225,6 +331,18 @@ def main():
         initial_identity = json.loads(send(sock_path, "identify"))
         generation = initial_identity["wm_generation"]
         session_id = initial_identity["session_id"]
+        # Route maverickctl through the ordinary managed-session resolver even
+        # while the socket path is temporarily fronted by the test relay.
+        session_dir = runtime / "maverick" / session_id
+        session_dir.mkdir(parents=True, exist_ok=True)
+        (session_dir / "session.json").write_text(json.dumps({
+            "name": session_id,
+            "owner_uid": os.getuid(),
+            "wm_pid": wm_process.pid,
+            "wm_start_time": proc_start_time(wm_process.pid),
+            "state": "running",
+            "display": display,
+        }))
         unnegotiated = send(sock_path, f"operate2 {generation} 48000 1 grow_col 1")
         assert unnegotiated.startswith("error protocol:"), unnegotiated
 
@@ -506,21 +624,43 @@ def main():
         delayed_socket.close()
         assert delayed_reply["execution"] == "completed_changed", delayed_reply
         cli_result = None
+        timeout_result = None
         if MAVERICKCTL.is_file():
             submit = subprocess.run(
-                [str(MAVERICKCTL), "resize-observed", "stage1-observed", "20", str(lease), "2"],
+                [str(MAVERICKCTL), "resize-observed", session_id, "20", str(lease), "2"],
                 env=env, text=True, capture_output=True, check=True,
             )
             assert json.loads(submit.stdout)["sequence"] == 2, submit.stdout
             cli_result = wait_for(
                 lambda: (value if (value := json.loads(subprocess.run(
-                    [str(MAVERICKCTL), "operation-result", "stage1-observed", str(lease), "2"],
+                    [str(MAVERICKCTL), "operation-result", session_id, str(lease), "2"],
                     env=env, text=True, capture_output=True, check=True,
                 ).stdout))["observation"] != "pending" else None),
                 "maverickctl could not recover its observed resize",
             )
             assert cli_result["observation"] == "matched", cli_result
             assert all(item["expected"] == item["observed"] for item in cli_result["windows"]), cli_result
+            with DelayedOperationReply(sock_path, lease, 3):
+                timed_out_submit = subprocess.run(
+                    [str(MAVERICKCTL), "resize-observed", session_id, "20", str(lease), "3"],
+                    env=env, text=True, capture_output=True, check=False,
+                )
+            assert timed_out_submit.returncode == 0, (
+                timed_out_submit.stdout,
+                timed_out_submit.stderr,
+            )
+            timeout_result = json.loads(timed_out_submit.stdout)
+            assert timeout_result["sequence"] == 3, timeout_result
+            assert timeout_result["execution"] == "completed_changed", timeout_result
+            assert timeout_result["observation"] == "matched", timeout_result
+            assert all(
+                item["expected"] == item["observed"] for item in timeout_result["windows"]
+            ), timeout_result
+            assert json.loads(send(sock_path, f"result {generation} {lease} 3", v2=True)) == timeout_result
+            retry_after_timeout = json.loads(
+                send(sock_path, f"operate2 {generation} {lease} 3 grow_col 999", v2=True)
+            )
+            assert retry_after_timeout == timeout_result, (retry_after_timeout, timeout_result)
         send(sock_path, f"operate2 {generation} 48106 1 grow_col 20", v2=True)
         send(sock_path, f"operate2 {generation} 48106 2 grow_col 20", v2=True)
         successive = wait_for(
@@ -682,6 +822,7 @@ def main():
                           "destroyed_during_observation": closed_during_observation,
                           "destroyed_before_execute": gone, "multi_window": result,
                           "maverickctl": cli_result,
+                          "client_timeout_recovery": timeout_result,
                           "successive": [successive, successive_latest],
                           "xid_reuse": {"xid": reused_xid, "old_incarnation": old_incarnation,
                                         "new_incarnation": new_window["window"]["incarnation"],
