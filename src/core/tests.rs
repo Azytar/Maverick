@@ -3745,6 +3745,10 @@ mod unit_tests {
             }
             engine.state.add_client(c);
         }
+        // The move must carry the source tile's width even when the destination
+        // has no columns; a sole moved tile does not silently expand to 1.0.
+        engine.state.monitors[mi].workspaces[0].columns[0].weight = 0.37;
+        engine.cfg.column_width = 0.63;
         let before: Vec<Client> = [1u32, 2]
             .iter()
             .map(|&w| engine.state.clients[&w].clone())
@@ -3772,6 +3776,10 @@ mod unit_tests {
             "the moved window appears exactly once in the destination"
         );
         assert_eq!(engine.state.clients[&1].workspace, dst);
+        assert_eq!(
+            engine.state.monitors[mi].workspaces[1].columns[0].weight, 0.37,
+            "moving into an empty View preserves the source column width"
+        );
 
         // Floating survives a View move, geometry included.
         engine.state.monitors[mi].focused = Some(2);

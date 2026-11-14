@@ -1844,6 +1844,11 @@ impl Command for MoveToWorkspace {
         if !contained {
             return CommandReport::new(cmds);
         }
+        let source_column_weight = mon.workspaces[src_ws_i]
+            .columns
+            .iter()
+            .find(|column| column.windows.contains(&win))
+            .map(|column| column.weight);
         let is_float = state
             .clients
             .get(&win)
@@ -1866,7 +1871,22 @@ impl Command for MoveToWorkspace {
             // destination insert needs no second removal: the two Views are
             // distinct, and re-removing from the destination is what used to
             // address the wrong workspace when the source coordinate was wrong.
-            state.monitors[mi].workspaces[ws_idx].add_tiled(win, cfg.column_width);
+            let Some(weight) = source_column_weight else {
+                return CommandReport::new(cmds);
+            };
+            let destination = &mut state.monitors[mi].workspaces[ws_idx];
+            destination.add_tiled(win, weight);
+            if let Some(column) = destination
+                .columns
+                .iter_mut()
+                .find(|column| column.windows.contains(&win))
+            {
+                // `add_tiled` normally gives a sole column the full workarea.
+                // Moving between Views preserves the tile's explicit width,
+                // including into an empty View.
+                column.weight = weight;
+            }
+            destination.rebalance_weights();
         }
         if let Some(c) = state.clients.get_mut(&win) {
             // Only membership changes. Floating, geometry, metadata and identity
