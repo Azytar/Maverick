@@ -1958,6 +1958,67 @@ impl Command for GrowColumn {
     }
 }
 
+/// Resize the column containing `win` without resolving a column from focus.
+#[derive(Debug, Clone, Copy)]
+pub struct GrowColumnForWindow(pub WindowId, pub i32);
+
+impl Command for GrowColumnForWindow {
+    fn execute(&mut self, state: &mut State, cfg: &mut Cfg) -> CommandReport {
+        let (win, delta) = (self.0, self.1);
+        let Some(client) = state.clients.get(&win) else {
+            return CommandReport::new(Vec::new());
+        };
+        if client.is_float() || client.is_fullscreen() {
+            return CommandReport::new(Vec::new());
+        }
+        let mi = client.monitor;
+        let Some(monitor) = state.monitors.get(mi) else {
+            return CommandReport::new(Vec::new());
+        };
+        let Some(ws_i) = monitor.view_index(client.workspace) else {
+            return CommandReport::new(Vec::new());
+        };
+        // Only a currently materialized View can produce immediate server
+        // geometry evidence. Hidden Views are rejected by the IPC admission path.
+        if monitor.active_index() != ws_i {
+            return CommandReport::new(Vec::new());
+        }
+        let Some(ci) = monitor.workspaces[ws_i]
+            .columns
+            .iter()
+            .position(|column| column.windows.contains(&win))
+        else {
+            return CommandReport::new(Vec::new());
+        };
+        let column = &monitor.workspaces[ws_i].columns[ci];
+        if column.windows.iter().any(|member| {
+            state
+                .clients
+                .get(member)
+                .is_some_and(crate::types::Client::is_fullscreen)
+        }) {
+            return CommandReport::new(Vec::new());
+        }
+        let wa = monitor.workarea;
+        let (_, gap_outer) = effective_gaps(&monitor.workspaces[ws_i], cfg);
+        let usable_w = inset_workarea(wa, gap_outer).w;
+        if usable_w == 0 {
+            return CommandReport::new(Vec::new());
+        }
+        let old_weight = column.weight;
+        let new_weight = (old_weight + delta as f32 / usable_w as f32).clamp(0.05, 1.0);
+        if new_weight == old_weight {
+            return CommandReport::new(Vec::new());
+        }
+        state.monitors[mi].workspaces[ws_i].columns[ci].weight = new_weight;
+        let fs = fs_of(state, mi, ws_i);
+        let workspace = &mut state.monitors[mi].workspaces[ws_i];
+        let scroll = follow_scroll(workspace, cfg, wa, fs);
+        workspace.camera.retarget(scroll);
+        CommandReport::new(vec![Effect::ArrangeMonitor(mi)])
+    }
+}
+
 #[derive(Debug, Clone, Copy)]
 pub struct NewColumn;
 

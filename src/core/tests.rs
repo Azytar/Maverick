@@ -4229,6 +4229,21 @@ mod unit_tests {
     }
 
     #[test]
+    fn targeted_column_resize_uses_the_window_column_without_changing_focus() {
+        let mut engine = column_resize_engine(3, 0, 0);
+        engine.state.monitors[0].ws_mut().focus.column_idx = 2;
+        engine.state.monitors[0].focused = Some(3);
+        let focused_before = engine.state.monitors[0].focused;
+        let last_weight = engine.state.monitors[0].ws().columns[2].weight;
+        let effects = engine.dispatch(Action::GrowColumnWindow(1, 100));
+        assert!(!effects.is_empty());
+        assert!((engine.state.monitors[0].ws().columns[0].weight - 0.4).abs() < 1e-6);
+        assert_eq!(engine.state.monitors[0].ws().columns[2].weight, last_weight);
+        assert_eq!(engine.state.monitors[0].focused, focused_before);
+        assert_eq!(engine.state.monitors[0].ws().focus.column_idx, 2);
+    }
+
+    #[test]
     fn column_resize_pixels_respect_smart_gaps() {
         let mut engine = column_resize_engine(1, 100, 100);
         engine.cfg.smart_gaps = true;

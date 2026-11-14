@@ -507,42 +507,59 @@ impl WindowManager {
             crate::types::Action::SetFullscreenWindow(win, on) if targeted => Some((*win, *on)),
             _ => None,
         };
-        if !is_grow && fullscreen_target.is_none() {
+        let resize_target = match &action {
+            crate::types::Action::GrowColumnWindow(win, delta) if targeted => Some((*win, *delta)),
+            _ => None,
+        };
+        if !is_grow && fullscreen_target.is_none() && resize_target.is_none() {
             let record = rejected("action_not_observable");
             self.operation_history.insert(key, record.clone());
             return record.to_json();
         }
-        if targeted && fullscreen_target.is_none() {
+        if targeted && fullscreen_target.is_none() && resize_target.is_none() {
             let record = rejected("targeted_action_not_supported");
             self.operation_history.insert(key, record.clone());
             return record.to_json();
         }
-        let (capture, old_weight, old_fullscreen) = if let Some((win, _)) = fullscreen_target {
-            let Some(client) = self.engine.state.clients.get(&win) else {
-                let record = rejected("target_not_managed");
-                self.operation_history.insert(key, record.clone());
-                return record.to_json();
+        let (capture, old_weight, old_fullscreen, weight_target) =
+            if let Some((win, _)) = fullscreen_target {
+                let Some(client) = self.engine.state.clients.get(&win) else {
+                    let record = rejected("target_not_managed");
+                    self.operation_history.insert(key, record.clone());
+                    return record.to_json();
+                };
+                let old_fullscreen = client.is_fullscreen();
+                let Some(capture) = self.managed_geometry_capture() else {
+                    let record = rejected("target_capture_unavailable");
+                    self.operation_history.insert(key, record.clone());
+                    return record.to_json();
+                };
+                (capture, None, Some((win, old_fullscreen)), None)
+            } else if let Some((win, _)) = resize_target {
+                let Some((capture, weight, blocked)) = self.grow_target_column_capture(win) else {
+                    let record = rejected("target_not_resizable");
+                    self.operation_history.insert(key, record.clone());
+                    return record.to_json();
+                };
+                if blocked {
+                    let record = rejected("fullscreen_policy");
+                    self.operation_history.insert(key, record.clone());
+                    return record.to_json();
+                }
+                (capture, Some(weight), None, Some(win))
+            } else {
+                let Some((capture, weight, blocked)) = self.grow_column_capture() else {
+                    let record = rejected("no_target_column");
+                    self.operation_history.insert(key, record.clone());
+                    return record.to_json();
+                };
+                if blocked {
+                    let record = rejected("fullscreen_policy");
+                    self.operation_history.insert(key, record.clone());
+                    return record.to_json();
+                }
+                (capture, Some(weight), None, None)
             };
-            let old_fullscreen = client.is_fullscreen();
-            let Some(capture) = self.managed_geometry_capture() else {
-                let record = rejected("target_capture_unavailable");
-                self.operation_history.insert(key, record.clone());
-                return record.to_json();
-            };
-            (capture, None, Some((win, old_fullscreen)))
-        } else {
-            let Some((capture, weight, blocked)) = self.grow_column_capture() else {
-                let record = rejected("no_target_column");
-                self.operation_history.insert(key, record.clone());
-                return record.to_json();
-            };
-            if blocked {
-                let record = rejected("fullscreen_policy");
-                self.operation_history.insert(key, record.clone());
-                return record.to_json();
-            }
-            (capture, Some(weight), None)
-        };
 
         self.active_operation = Some(capture);
         if let Err(error) = self.do_action(action) {
@@ -591,7 +608,11 @@ impl WindowManager {
                 .is_some_and(|client| client.is_fullscreen() != before)
         } else {
             old_weight
-                .zip(self.focused_column_weight())
+                .zip(if let Some(win) = weight_target {
+                    self.column_weight_for_window(win)
+                } else {
+                    self.focused_column_weight()
+                })
                 .is_some_and(|(before, after)| before != after)
         };
         let execution = if changed {
@@ -770,6 +791,83 @@ impl WindowManager {
             .column_idx
             .min(workspace.columns.len().saturating_sub(1));
         workspace.columns.get(index).map(|column| column.weight)
+    }
+
+    #[cfg(feature = "control-ipc")]
+    fn column_weight_for_window(&self, win: crate::types::WindowId) -> Option<f32> {
+        let client = self.engine.state.clients.get(&win)?;
+        let monitor = self.engine.state.monitors.get(client.monitor)?;
+        let ws_i = monitor.view_index(client.workspace)?;
+        let workspace = monitor.workspaces.get(ws_i)?;
+        let ci = workspace
+            .columns
+            .iter()
+            .position(|column| column.windows.contains(&win))?;
+        workspace.columns.get(ci).map(|column| column.weight)
+    }
+
+    #[cfg(feature = "control-ipc")]
+    fn grow_target_column_capture(
+        &self,
+        win: crate::types::WindowId,
+    ) -> Option<(super::ActiveOperationCapture, f32, bool)> {
+        let client = self.engine.state.clients.get(&win)?;
+        if client.is_float() {
+            return None;
+        }
+        let monitor = self.engine.state.monitors.get(client.monitor)?;
+        let ws_i = monitor.view_index(client.workspace)?;
+        if monitor.active_index() != ws_i {
+            return None;
+        }
+        let workspace = monitor.workspaces.get(ws_i)?;
+        let column_index = workspace
+            .columns
+            .iter()
+            .position(|column| column.windows.contains(&win))?;
+        let column = &workspace.columns[column_index];
+        let blocked = column.windows.iter().any(|member| {
+            self.engine
+                .state
+                .clients
+                .get(member)
+                .is_some_and(crate::types::Client::is_fullscreen)
+        });
+        let mut before = std::collections::BTreeMap::new();
+        let mut overflow = false;
+        for member in workspace
+            .columns
+            .iter()
+            .flat_map(|column| column.windows.iter().copied())
+        {
+            if before.len() >= maverick_sys::operations::OPERATION_WINDOW_CAP {
+                overflow = true;
+                break;
+            }
+            let Some(instance) = self.window_instance(member) else {
+                overflow = true;
+                continue;
+            };
+            let observed = self
+                .server_geometry
+                .get(&member)
+                .and_then(|(incarnation, _, geom)| {
+                    (*incarnation == instance.incarnation).then_some(*geom)
+                });
+            before.insert(member, (instance, observed));
+        }
+        if overflow {
+            before.clear();
+        }
+        Some((
+            super::ActiveOperationCapture {
+                before,
+                requests: std::collections::HashMap::new(),
+                overflow,
+            },
+            column.weight,
+            blocked,
+        ))
     }
 
     /// Re-read the user TOML (the same fail-safe loader used at startup) and

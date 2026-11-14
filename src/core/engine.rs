@@ -19,9 +19,9 @@
 use crate::config::Cfg;
 use crate::core::commands::{
     CollapseColumn, Command, CreateView, FocusDirection, FocusMonitor, FocusWindow, GrowColumn,
-    KillWindow, MoveToWorkspace, MoveWindow, MoveWindowToMonitor, NewColumn, NextView,
-    OverviewEnter, OverviewNav, PageSnap, PreviousView, Quit, Reload, RemoveView, Restart,
-    RestoreLayout, ReturnToOriginView, SetFullscreen, SetLayout, Spawn, ToggleFloat,
+    GrowColumnForWindow, KillWindow, MoveToWorkspace, MoveWindow, MoveWindowToMonitor, NewColumn,
+    NextView, OverviewEnter, OverviewNav, PageSnap, PreviousView, Quit, Reload, RemoveView,
+    Restart, RestoreLayout, ReturnToOriginView, SetFullscreen, SetLayout, Spawn, ToggleFloat,
     ToggleFullscreen, ToggleMaximize, ToggleOverview, ViewWorkspace, ViewportZoom,
 };
 use crate::core::effect::Effect;
@@ -270,6 +270,7 @@ impl Engine {
             Action::ToggleFloatWindow(win) => self.execute(ToggleFloat(Some(win))),
             Action::ToggleFullscreenWindow(win) => self.execute(ToggleFullscreen(Some(win))),
             Action::SetFullscreenWindow(win, on) => self.execute(SetFullscreen(win, on)),
+            Action::GrowColumnWindow(win, delta) => self.execute(GrowColumnForWindow(win, delta)),
             Action::Spawn(cmd) => self.execute(Spawn(cmd)),
             Action::Quit => self.execute(Quit),
             Action::Restart => self.execute(Restart),

@@ -46,6 +46,22 @@ other operations. `result` remains usable with the plain operations-v2
 negotiation. Cancellation can be combined explicitly with
 `protocol 2 operations 2 fullscreen 1 cancel 1`.
 
+Targeted column resize is negotiated independently with
+`protocol 2 operations 2 resize 1` (or its `cancel 1` form), then sent as:
+
+```text
+resize_window2 <generation> <lease> <sequence> <xid> <delta-pixels>
+```
+
+The XID identifies a managed tiled window; Maverick resolves its containing
+column without changing focus. The target must belong to a currently visible
+View so the operation can produce immediate geometry evidence. Floating,
+fullscreen-blocked, hidden-View, and unmanaged targets are rejected. The
+evidence set is every window in that visible View whose geometry is configured
+by the resize reconciliation, including columns shifted by the width change.
+Execution is `completed_unchanged` when the target column is already at its
+limit or the requested delta is zero.
+
 ## Operation keys and recovery
 
 An operation key is `(generation, lease, sequence)`. `generation` is
@@ -60,9 +76,11 @@ result <generation> <lease> <sequence>
 
 Under plain operations-v2 negotiation, only `grow_col` and `grow_col_pct` are
 accepted. The targeted-fullscreen capability adds idempotent set-to-true and
-set-to-false for one XID. Its evidence set is every managed window that receives a
+set-to-false for one XID. The targeted-resize capability adds a pixel resize for
+the column containing one XID. Fullscreen evidence includes every managed window that receives a
 ConfigureWindow request during that fullscreen reconciliation, including
-layout siblings. Repeating an existing key returns its retained record. A
+layout siblings. Resize evidence includes every configured window in the visible
+View. Repeating an existing key returns its retained record. A
 sequence at or below the lease high-water mark is rejected after its record is
 evicted, so retrying never means execute again. A client timeout is not an
 operation deadline: clients recover with `result` using the same key.

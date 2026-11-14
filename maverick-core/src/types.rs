@@ -1665,6 +1665,8 @@ pub enum Action {
     ToggleFullscreenWindow(WindowId),
     /// Set fullscreen for one specific window to an explicit state.
     SetFullscreenWindow(WindowId, bool),
+    /// Grow or shrink the tiled column containing one specific window.
+    GrowColumnWindow(WindowId, i32),
     /// Grow or shrink the focused column by a fraction of the selected
     /// monitor's workarea width, e.g. `+10%`.
     ///

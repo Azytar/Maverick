@@ -80,6 +80,25 @@ def set_fullscreen_observed(sock_path, generation, lease, sequence, xid, on):
     return json.loads(result)
 
 
+def resize_window_observed(sock_path, generation, lease, sequence, xid, delta):
+    """Use the separately negotiated targeted-column-resize extension."""
+    client = socket.socket(socket.AF_UNIX)
+    client.settimeout(4)
+    client.connect(str(sock_path))
+    reader = client.makefile("rb")
+    client.sendall(b"protocol 2 operations 2 resize 1\n")
+    if reader.readline().strip() != b"protocol 2 operations 2 resize 1":
+        raise AssertionError("targeted-resize negotiation failed")
+    client.sendall(
+        f"resize_window2 {generation} {lease} {sequence} {xid} {delta}\n".encode()
+    )
+    result = reader.readline().decode().strip()
+    client.close()
+    if not result:
+        raise AssertionError("missing targeted-resize response")
+    return json.loads(result)
+
+
 def begin_v2(sock_path, line):
     """Send a negotiated request but leave its response unread and connected."""
     client = socket.socket(socket.AF_UNIX)
@@ -905,6 +924,49 @@ def main():
         assert json.loads(send(sock_path, f"result {generation} 48105 1", v2=True)) == old_result
         new_client.close()
 
+        focused_before_resize = json.loads(send(sock_path, "query focused"))["window"]
+        resize_xid = next(int(value) for value in ids if int(value) != focused_before_resize)
+        resize_before = query_x11_geometry(env, resize_xid)
+        resize_delta = -45 if resize_before["width"] > 500 else 45
+        targeted_resize = resize_window_observed(
+            sock_path, generation, 48113, 1, resize_xid, resize_delta
+        )
+        targeted_resize = wait_for(
+            lambda: (value if (value := json.loads(
+                send(sock_path, f"result {generation} 48113 1", v2=True)
+            ))["observation"] != "pending" else None),
+            "targeted resize did not settle",
+        )
+        assert targeted_resize["execution"] == "completed_changed", targeted_resize
+        assert targeted_resize["observation"] == "matched", targeted_resize
+        resize_window = next(
+            item for item in targeted_resize["windows"]
+            if item["window"]["xid"] == resize_xid
+        )
+        assert resize_window["status"] == "matched", targeted_resize
+        assert resize_window["before"] != resize_window["expected"], targeted_resize
+        assert resize_window["expected"] == resize_window["observed"], targeted_resize
+        assert json.loads(send(sock_path, "query focused"))["window"] == focused_before_resize
+
+        resize_cli_submit = subprocess.run(
+            [str(MAVERICKCTL), "resize-window-observed", session_id,
+             hex(resize_xid), "-20", "48113", "2"],
+            env=env, text=True, capture_output=True, check=True,
+        )
+        assert json.loads(resize_cli_submit.stdout)["sequence"] == 2, resize_cli_submit.stdout
+        targeted_resize_cli = wait_for(
+            lambda: (value if (value := json.loads(subprocess.run(
+                [str(MAVERICKCTL), "operation-result", session_id, "48113", "2"],
+                env=env, text=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+            ).stdout))["observation"] != "pending" else None),
+            "maverickctl targeted resize did not settle",
+        )
+        assert targeted_resize_cli["execution"] == "completed_changed", targeted_resize_cli
+        assert targeted_resize_cli["observation"] == "matched", targeted_resize_cli
+        assert any(item["window"]["xid"] == resize_xid
+                   and item["expected"] == item["observed"]
+                   for item in targeted_resize_cli["windows"]), targeted_resize_cli
+
         targeted_xid = int(ids[0])
         targeted_enter = set_fullscreen_observed(
             sock_path, generation, 48112, 1, targeted_xid, True
@@ -985,6 +1047,11 @@ def main():
                           "maverickctl": cli_result,
                           "client_timeout_recovery": timeout_result,
                           "successive": [successive, successive_latest],
+                          "targeted_resize": {"protocol": targeted_resize,
+                                               "maverickctl": targeted_resize_cli,
+                                               "focus_before": focused_before_resize,
+                                               "target_xid": resize_xid,
+                                               "before": resize_before},
                           "targeted_fullscreen": {"enter": targeted_enter,
                                                   "repeat": targeted_repeat,
                                                   "leave": targeted_leave},
