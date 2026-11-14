@@ -262,7 +262,8 @@ impl OperationHistory {
                 continue;
             }
             for window in &mut record.windows {
-                if window.instance != instance
+                if window.status != ObservationState::Pending
+                    || window.instance != instance
                     || window
                         .request_sequence
                         .is_none_or(|sequence| event_sequence < sequence)
@@ -613,6 +614,32 @@ mod tests {
         let result = history.get(key).unwrap();
         assert_eq!(result.observation, ObservationState::Mismatch);
         assert_eq!(result.windows[0].observed, Some(geometry(12)));
+    }
+
+    #[test]
+    fn a_later_configure_event_cannot_rewrite_terminal_window_evidence() {
+        let mut history = OperationHistory::default();
+        let (key, mut value) = record(1);
+        value.windows = vec![window_evidence(10, 20), window_evidence(11, 30)];
+        history.insert(key.clone(), value);
+
+        let first = window_evidence(10, 20).instance;
+        let mismatched = geometry(12);
+        history.observe(first.clone(), 20, mismatched);
+        let result = history.get(key.clone()).unwrap();
+        assert_eq!(result.windows[0].status, ObservationState::Mismatch);
+        assert_eq!(result.windows[0].observed, Some(mismatched));
+        assert_eq!(result.observation, ObservationState::Mismatch);
+        assert_eq!(result.windows[1].status, ObservationState::Pending);
+
+        // A later repair event is real server state, but not evidence for this
+        // operation. It must not rewrite the first terminal observation.
+        history.observe(first, 21, geometry(11));
+        let result = history.get(key).unwrap();
+        assert_eq!(result.windows[0].status, ObservationState::Mismatch);
+        assert_eq!(result.windows[0].observed, Some(mismatched));
+        assert_eq!(result.windows[0].observed_sequence, Some(20));
+        assert_eq!(result.observation, ObservationState::Mismatch);
     }
 
     #[test]
