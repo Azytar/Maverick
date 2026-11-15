@@ -955,6 +955,32 @@ def main():
             )
             assert cli_result["observation"] == "matched", cli_result
             assert all(item["expected"] == item["observed"] for item in cli_result["windows"]), cli_result
+            sequence_plan = runtime / "sequence.json"
+            sequence_plan.write_text(json.dumps({
+                "version": 1,
+                "steps": [
+                    {"run": {"kind": "resize_column", "xid": first_xid, "delta": 20}},
+                    {"require": {"observation": "matched"}},
+                ],
+            }))
+            sequence_run = subprocess.run(
+                [str(MAVERICKCTL), "sequence", "run", session_id, str(sequence_plan)],
+                env=env, text=True, capture_output=True, check=True,
+            )
+            sequence_records = [json.loads(line) for line in sequence_run.stdout.splitlines()]
+            assert sequence_records[0]["status"] == "started", sequence_records
+            assert sequence_records[0]["generation"] == generation, sequence_records
+            assert sequence_records[1]["sequence"] == 1, sequence_records
+            sequence_evidence = sequence_records[1]["result"]
+            assert sequence_evidence["execution"] == "completed_changed", sequence_evidence
+            assert sequence_evidence["observation"] == "matched", sequence_evidence
+            assert sequence_evidence["windows"], sequence_evidence
+            assert all(
+                item["status"] == "matched" and item["expected"] == item["observed"]
+                for item in sequence_evidence["windows"]
+            ), sequence_evidence
+            assert sequence_records[-1]["status"] == "completed", sequence_records
+            assert sequence_records[-1]["operations"] == 1, sequence_records
             with DelayedOperationReply(sock_path, lease, 3) as relay:
                 timed_out_process = subprocess.Popen(
                     [str(MAVERICKCTL), "resize-observed", session_id, "20", str(lease), "3"],
