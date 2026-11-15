@@ -234,7 +234,7 @@ class MCPClient:
 
     def __init__(self, binary, env):
         mcp_env = env.copy()
-        mcp_env["MAVERICKCTL_MCP_PERMISSION"] = "control"
+        mcp_env["MAVERICKCTL_MCP_PERMISSION"] = "admin"
         self.process = subprocess.Popen(
             [str(binary), "mcp", "serve"], env=mcp_env, text=True,
             stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
@@ -333,7 +333,7 @@ class XlibWindow:
     """A real X11 client used to force resource-id reuse across connections."""
 
     def __init__(self, display_name, fixed_hints=False, resize_redirect=False, hint_mode=None,
-                 transient_for=None):
+                 transient_for=None, background=0):
         self.x11 = ctypes.CDLL(ctypes.util.find_library("X11"))
         self.x11.XOpenDisplay.argtypes = [ctypes.c_char_p]
         self.x11.XOpenDisplay.restype = ctypes.c_void_p
@@ -345,6 +345,8 @@ class XlibWindow:
         ]
         self.x11.XCreateSimpleWindow.restype = ctypes.c_ulong
         self.x11.XMapWindow.argtypes = [ctypes.c_void_p, ctypes.c_ulong]
+        self.x11.XSetWindowBackground.argtypes = [ctypes.c_void_p, ctypes.c_ulong, ctypes.c_ulong]
+        self.x11.XClearWindow.argtypes = [ctypes.c_void_p, ctypes.c_ulong]
         self.x11.XSetTransientForHint.argtypes = [
             ctypes.c_void_p, ctypes.c_ulong, ctypes.c_ulong,
         ]
@@ -382,6 +384,8 @@ class XlibWindow:
         self.xid = int(self.x11.XCreateSimpleWindow(
             self.display, root, 30, 30, *initial_size, 0, 0, 0
         ))
+        if background:
+            self.x11.XSetWindowBackground(self.display, self.xid, background)
         if transient_for is not None:
             self.x11.XSetTransientForHint(self.display, self.xid, transient_for)
         if fixed_hints:
@@ -413,6 +417,8 @@ class XlibWindow:
         if resize_redirect:
             self.set_resize_redirect()
         self.x11.XMapWindow(self.display, self.xid)
+        if background:
+            self.x11.XClearWindow(self.display, self.xid)
         self.x11.XSync(self.display, 0)
 
     def close(self):
@@ -553,6 +559,17 @@ def main():
             )).returncode == 0 else None),
             "first XTerm window did not start",
         ).stdout.strip().split()[0]
+        first_xid = int(first_id)
+        wait_for(
+            lambda: any(
+                window["id"] == first_xid
+                for monitor in json.loads(send(sock_path, "query tree"))["monitors"]
+                for workspace in monitor["workspaces"]
+                for column in workspace["columns"]
+                for window in column["windows"]
+            ),
+            "first XTerm was not managed before the initial resize",
+        )
         lease = 48101
         unchanged = json.loads(send(sock_path, f"operate2 {generation} {lease} 1 grow_col 0", v2=True))
         assert unchanged["execution"] == "completed_unchanged", unchanged
@@ -1052,6 +1069,20 @@ def main():
         assert new_window is not None, reused_operation
         assert new_window["window"]["incarnation"] != old_incarnation, (old_result, reused_operation)
         assert json.loads(send(sock_path, f"result {generation} 48105 1", v2=True)) == old_result
+        old_capture_target = next(
+            item for item in old_result["windows"]
+            if item["window"]["xid"] == reused_xid
+        )
+        if old_capture_target["status"] == "matched":
+            stale_capture_path = runtime / "stale-incarnation.ppm"
+            stale_capture = subprocess.run(
+                [str(MAVERICKCTL), "window", "capture-observed", session_id,
+                 hex(reused_xid), "48105", "1", str(stale_capture_path)],
+                env=env, text=True, capture_output=True,
+            )
+            assert stale_capture.returncode != 0, stale_capture.stdout
+            assert "incarnation changed" in stale_capture.stderr, stale_capture.stderr
+            assert not stale_capture_path.exists()
         new_client.close()
 
         focused_before_resize = json.loads(send(sock_path, "query focused"))["window"]
@@ -1096,6 +1127,94 @@ def main():
         assert any(item["window"]["xid"] == resize_xid
                    and item["expected"] == item["observed"]
                    for item in targeted_resize_cli["windows"]), targeted_resize_cli
+        capture_path = runtime / "matched-window.ppm"
+        capture_cli = subprocess.run(
+            [str(MAVERICKCTL), "window", "capture-observed", session_id,
+             hex(resize_xid), "48113", "2", str(capture_path)],
+            env=env, text=True, capture_output=True, check=True,
+        )
+        capture_result = json.loads(capture_cli.stdout)
+        assert capture_result["captured"] is True, capture_result
+        assert capture_result["synchronized_after_observation"] is True, capture_result
+        assert capture_result["xid"] == resize_xid, capture_result
+        ppm = capture_path.read_bytes()
+        ppm_header = ppm.split(b"\n", 3)
+        header, pixels = ppm_header[0], ppm_header[3]
+        assert header == b"P6", ppm[:32]
+        dimensions = ppm_header[1].split()
+        assert tuple(map(int, dimensions)) == (
+            capture_result["width"], capture_result["height"]
+        ), capture_result
+        assert len(pixels) == capture_result["width"] * capture_result["height"] * 3
+        assert capture_path.stat().st_mode & 0o777 == 0o600
+        overwrite = subprocess.run(
+            [str(MAVERICKCTL), "window", "capture-observed", session_id,
+             hex(resize_xid), "48113", "2", str(capture_path)],
+            env=env, text=True, capture_output=True,
+        )
+        assert overwrite.returncode != 0, "capture unexpectedly overwrote an existing file"
+
+        wide_key = str(2**64 - 1)
+        wide_submit = subprocess.run(
+            [str(MAVERICKCTL), "resize-window-observed", session_id,
+             hex(resize_xid), "-10", wide_key, wide_key],
+            env=env, text=True, capture_output=True,
+        )
+        assert wide_submit.returncode == 0, wide_submit.stderr
+        assert json.loads(wide_submit.stdout)["sequence"] == 2**64 - 1
+        wide_evidence = wait_for(
+            lambda: (value if (value := json.loads(subprocess.run(
+                [str(MAVERICKCTL), "operation-result", session_id, wide_key, wide_key],
+                env=env, text=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+            ).stdout))["observation"] != "pending" else None),
+            "full-width operation key did not settle",
+        )
+        assert wide_evidence["execution"] == "completed_changed", wide_evidence
+        assert wide_evidence["observation"] == "matched", wide_evidence
+        wide_capture_path = runtime / "wide-key.ppm"
+        wide_capture = subprocess.run(
+            [str(MAVERICKCTL), "window", "capture-observed", session_id,
+             hex(resize_xid), wide_key, wide_key, str(wide_capture_path)],
+            env=env, text=True, capture_output=True, check=True,
+        )
+        assert json.loads(wide_capture.stdout)["captured"] is True
+
+        capture_client = XlibWindow(display, background=0x0000FF00)
+        xlib_clients.append(capture_client)
+        wait_for(
+            lambda: any(
+                window["id"] == capture_client.xid
+                for monitor in json.loads(send(sock_path, "query tree"))["monitors"]
+                for workspace in monitor["workspaces"]
+                for column in workspace["columns"]
+                for window in column["windows"]
+            ),
+            "green capture target was not managed",
+        )
+        green_resize = resize_window_observed(
+            sock_path, generation, 48114, 1, capture_client.xid, 15
+        )
+        green_resize = wait_for(
+            lambda: (value if (value := json.loads(
+                send(sock_path, f"result {generation} 48114 1", v2=True)
+            ))["observation"] != "pending" else None),
+            "green target resize did not settle",
+        )
+        assert green_resize["observation"] == "matched", green_resize
+        green_capture_path = runtime / "green-window.ppm"
+        green_capture = subprocess.run(
+            [str(MAVERICKCTL), "window", "capture-observed", session_id,
+             hex(capture_client.xid), "48114", "1", str(green_capture_path)],
+            env=env, text=True, capture_output=True, check=True,
+        )
+        green_result = json.loads(green_capture.stdout)
+        green_payload = green_capture_path.read_bytes().split(b"\n", 3)[3]
+        assert any(
+            green_payload[offset] < 8
+            and green_payload[offset + 1] > 247
+            and green_payload[offset + 2] < 8
+            for offset in range(0, len(green_payload), 3)
+        ), (green_result, green_resize, "root capture omitted the target's green pixels")
 
         targeted_xid = int(ids[0])
         targeted_enter = set_fullscreen_observed(
@@ -1143,14 +1262,14 @@ def main():
                     "resize_window_column",
                     {"session": session_id, "generation": generation,
                      "xid": mcp_resize_xid, "delta_pixels": mcp_resize_delta,
-                     "lease": 48114, "sequence": 1},
+                     "lease": 48120, "sequence": 1},
                 )
                 assert mcp_submit["execution"] == "completed_changed", mcp_submit
                 mcp_evidence = wait_for(
                     lambda: (value if (value := mcp.call(
                         "operation_result",
                         {"session": session_id, "generation": generation,
-                         "lease": 48114, "sequence": 1},
+                         "lease": 48120, "sequence": 1},
                     ))["observation"] != "pending" else None),
                     "MCP operation evidence did not settle",
                 )
@@ -1159,8 +1278,18 @@ def main():
                 assert all(item["status"] == "matched" for item in mcp_evidence["windows"]), mcp_evidence
                 assert all(item["expected"] == item["observed"] for item in mcp_evidence["windows"]), mcp_evidence
                 assert json.loads(send(
-                    sock_path, f"result {generation} 48114 1", v2=True
+                    sock_path, f"result {generation} 48120 1", v2=True
                 )) == mcp_evidence
+                mcp_capture_path = runtime / "mcp-window.ppm"
+                mcp_capture = mcp.call(
+                    "capture_observed_window",
+                    {"session": session_id, "generation": generation,
+                     "xid": mcp_resize_xid, "lease": 48120, "sequence": 1,
+                     "output": str(mcp_capture_path)},
+                )
+                assert mcp_capture["captured"] is True, mcp_capture
+                assert mcp_capture["synchronized_after_observation"] is True, mcp_capture
+                assert mcp_capture_path.is_file(), mcp_capture
                 focus_before = json.loads(send(sock_path, "query focused"))["window"]
                 mcp_focus_xid = int(ids[0])
                 if mcp_focus_xid == focus_before:
