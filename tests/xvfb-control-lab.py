@@ -1340,6 +1340,57 @@ def main():
                 mcp_resize_delta = (
                     -100 if query_x11_geometry(env, mcp_resize_xid)["width"] > 600 else 100
                 )
+                cancelled_automation = mcp.call(
+                    "automation_start",
+                    {"session": session_id, "plan": json.dumps({
+                        "version": 1,
+                        "steps": [
+                            {"sleep_ms": 5000},
+                            {"run": {"kind": "resize_column", "xid": mcp_resize_xid,
+                                     "delta": mcp_resize_delta}},
+                        ],
+                    })},
+                )
+                assert cancelled_automation["state"] == "running", cancelled_automation
+                # The MCP stdio loop remains available while the worker waits.
+                assert mcp.call("identify_instance", {"session": session_id})[
+                    "wm_generation"
+                ] == generation
+                stop_request = mcp.call(
+                    "automation_stop", {"id": cancelled_automation["id"]}
+                )
+                assert stop_request["stop_requested"] is True, stop_request
+                cancelled_status = wait_for(
+                    lambda: (value if (value := mcp.call(
+                        "automation_status", {"id": cancelled_automation["id"]}
+                    ))["state"] == "cancelled" else None),
+                    "MCP automation did not observe cancellation during its delay",
+                )
+                assert len(cancelled_status["events"]) == 1, cancelled_status
+                assert cancelled_status["events"][0]["status"] == "started", cancelled_status
+                automation_plan = json.dumps({
+                    "version": 1,
+                    "steps": [
+                        {"run": {"kind": "resize_column", "xid": mcp_resize_xid,
+                                 "delta": mcp_resize_delta}},
+                        {"require": {"observation": "matched"}},
+                    ],
+                })
+                completed_automation = mcp.call(
+                    "automation_start", {"session": session_id, "plan": automation_plan}
+                )
+                automation_result = wait_for(
+                    lambda: (value if (value := mcp.call(
+                        "automation_status", {"id": completed_automation["id"]}
+                    ))["state"] == "completed" else None),
+                    "MCP automation failed to complete its observed operation",
+                )
+                assert automation_result["result"]["operations"] == 1, automation_result
+                assert automation_result["events"][1]["result"]["observation"] == "matched", automation_result
+                retained_automations = mcp.call("automation_list", {})
+                assert {item["id"] for item in retained_automations} >= {
+                    cancelled_automation["id"], completed_automation["id"]
+                }, retained_automations
                 mcp_submit = mcp.call(
                     "resize_window_column",
                     {"session": session_id, "generation": generation,
