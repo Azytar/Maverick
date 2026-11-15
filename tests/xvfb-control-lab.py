@@ -956,11 +956,32 @@ def main():
             )
             assert cli_result["observation"] == "matched", cli_result
             assert all(item["expected"] == item["observed"] for item in cli_result["windows"]), cli_result
+            sequence_tree = json.loads(send(sock_path, "query tree"))
+            sequence_managed = {
+                window["id"]
+                for monitor in sequence_tree["monitors"]
+                for workspace in monitor["workspaces"]
+                for column in workspace["columns"]
+                for window in column["windows"]
+            }
+            sequence_focused = json.loads(send(sock_path, "query focused"))["window"]
+            sequence_xid = next(
+                (
+                    int(candidate)
+                    for candidate in ids
+                    if int(candidate) in sequence_managed
+                    and int(candidate) != sequence_focused
+                ),
+                None,
+            )
+            assert sequence_xid is not None, sequence_tree
+            sequence_width = query_x11_geometry(env, sequence_xid)["width"]
+            sequence_delta = -45 if sequence_width > 500 else 45
             sequence_plan = runtime / "sequence.json"
             sequence_plan.write_text(json.dumps({
                 "version": 1,
                 "steps": [
-                    {"run": {"kind": "resize_column", "xid": first_xid, "delta": 20}},
+                    {"run": {"kind": "resize_column", "xid": sequence_xid, "delta": sequence_delta}},
                     {"require": {"observation": "matched"}},
                 ],
             }))
