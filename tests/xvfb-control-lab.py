@@ -1709,6 +1709,50 @@ def main():
                 code: (1, 1) for code in chord_codes
             }, mcp_chord
             assert key_target.input_focus() == old_focus, mcp_chord
+            chord_plan_path = runtime / "key-chord-sequence.json"
+            chord_plan_path.write_text(json.dumps({
+                "version": 1,
+                "steps": [{"run": {"kind": "keycodes", "xid": key_target.xid,
+                                     "keycodes": chord_codes}}],
+            }))
+            chord_sequence = subprocess.run(
+                [str(MAVERICKCTL), "sequence", "run", session_id,
+                 str(chord_plan_path), "--allow-input"],
+                env=env, text=True, capture_output=True, check=True,
+            )
+            chord_sequence_records = [json.loads(line) for line in chord_sequence.stdout.splitlines()]
+            assert any(
+                item.get("result", item).get("execution") == "completed_changed"
+                and item.get("result", item).get("input", {}).get("keycodes") == chord_codes
+                for item in chord_sequence_records
+            ), chord_sequence.stdout
+            assert key_target.key_event_counts_many(chord_codes) == {
+                code: (1, 1) for code in chord_codes
+            }, chord_sequence.stdout
+            assert key_target.input_focus() == old_focus, chord_sequence.stdout
+            with MCPClient(MAVERICKCTL, env) as mcp:
+                chord_automation = mcp.call(
+                    "automation_start",
+                    {"session": session_id, "plan": {
+                        "version": 1,
+                        "steps": [{"run": {"kind": "keycodes", "xid": key_target.xid,
+                                             "keycodes": chord_codes}}],
+                    }},
+                )
+                chord_automation_result = wait_for(
+                    lambda: (value if (value := mcp.call(
+                        "automation_status", {"id": chord_automation["id"]}
+                    ))["state"] == "completed" else None),
+                    "persistent automation did not complete its key chord",
+                )
+                automation_evidence = chord_automation_result["events"][1]["result"]
+                assert automation_evidence["execution"] == "completed_changed", automation_evidence
+                assert automation_evidence["input"]["keycodes"] == chord_codes, automation_evidence
+                assert automation_evidence["input"]["server_processed"] is True, automation_evidence
+            assert key_target.key_event_counts_many(chord_codes) == {
+                code: (1, 1) for code in chord_codes
+            }, chord_automation_result
+            assert key_target.input_focus() == old_focus, chord_automation_result
             with MCPClient(MAVERICKCTL, env) as mcp:
                 mcp_input = mcp.call(
                     "input_keycode",
