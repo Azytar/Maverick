@@ -1409,7 +1409,7 @@ def main():
                     "steps": [
                         {"run": {"kind": "resize_column", "xid": mcp_resize_xid,
                                  "delta": mcp_resize_delta}},
-                        {"sleep_ms": 3000},
+                        {"sleep_ms": 5000},
                         {"require": {"observation": "matched"}},
                     ],
                 }
@@ -1432,24 +1432,45 @@ def main():
                     operation_checkpoint,
                     "automation did not persist the completed operation before its delay",
                 )
+                timer_checkpoint_path = automation_dir / (completed_automation["id"] + ".timer")
+
+                def active_timer_checkpoint():
+                    if not timer_checkpoint_path.is_file():
+                        return None
+                    value = json.loads(timer_checkpoint_path.read_text())
+                    return value["active"] if value.get("active") else None
+
+                original_timer = wait_for(
+                    active_timer_checkpoint,
+                    "automation did not persist its timer deadline",
+                )
+                time.sleep(2)
                 worker_pid = checkpoint["pid"]
                 assert worker_pid > 0, checkpoint
                 assert proc_start_time(worker_pid) == checkpoint["process_start"], checkpoint
                 os.kill(worker_pid, signal.SIGKILL)
                 mcp.close()
                 mcp = MCPClient(MAVERICKCTL, env)
+                recovery_started = time.monotonic()
                 resumed_status = wait_for(
                     lambda: (value if (value := mcp.call(
                         "automation_status", {"id": completed_automation["id"]}
                     ))["state"] == "running" else None),
                     "MCP automation worker was not restarted after its recovery backoff",
                 )
+                resumed_timer = wait_for(
+                    active_timer_checkpoint,
+                    "recovered automation lost its active timer checkpoint",
+                )
+                assert resumed_timer == original_timer, (original_timer, resumed_timer)
                 automation_result = wait_for(
                     lambda: (value if (value := mcp.call(
                         "automation_status", {"id": completed_automation["id"]}
                     ))["state"] == "completed" else None),
                     "MCP automation failed to complete its observed operation",
                 )
+                assert time.monotonic() - recovery_started < 4.5, automation_result
+                assert not timer_checkpoint_path.exists(), timer_checkpoint_path
                 assert automation_result["result"]["operations"] == 1, automation_result
                 assert automation_result["events"][1]["result"]["observation"] == "matched", automation_result
                 assert automation_result["events_total"] == 2, automation_result
