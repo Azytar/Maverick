@@ -95,6 +95,7 @@ pub struct ViewMoveEvidence {
 pub struct InputEvidence {
     pub window: WindowInstance,
     pub keycode: Option<u8>,
+    pub keycodes: Vec<u8>,
     pub server_processed: bool,
     pub pointer: Option<PointerEvidence>,
 }
@@ -256,12 +257,19 @@ impl OperationEvidence {
             )
             });
         let input = self.input.as_ref().map_or_else(String::new, |input| {
+            let keycodes = input
+                .keycodes
+                .iter()
+                .map(u8::to_string)
+                .collect::<Vec<_>>()
+                .join(",");
             format!(
-                ",\"input\":{{\"window\":{{\"generation\":{},\"incarnation\":{},\"xid\":{}}},\"keycode\":{},\"server_processed\":{},\"pointer\":{}}}",
+                ",\"input\":{{\"window\":{{\"generation\":{},\"incarnation\":{},\"xid\":{}}},\"keycode\":{},\"keycodes\":[{}],\"server_processed\":{},\"pointer\":{}}}",
                 json_quote(&input.window.generation),
                 input.window.incarnation,
                 input.window.xid,
                 input.keycode.map_or_else(|| "null".to_string(), |keycode| keycode.to_string()),
+                keycodes,
                 input.server_processed,
                 input.pointer.map_or_else(|| "null".to_string(), |pointer| format!(
                     "{{\"x\":{},\"y\":{},\"button\":{}}}",
@@ -754,12 +762,14 @@ mod tests {
                 xid: 0x42003,
             },
             keycode: Some(38),
+            keycodes: vec![38],
             server_processed: true,
             pointer: None,
         });
         let json = crate::json::parse(&evidence.to_json()).unwrap();
         let input = json.get("input").unwrap();
         assert_eq!(input.num_field("keycode"), 38);
+        assert_eq!(input.get("keycodes").unwrap().as_array().len(), 1);
         assert!(input.bool_field("server_processed"));
         assert_eq!(input.get("window").unwrap().num_field("incarnation"), 12);
         assert_eq!(json.str_field("observation"), "unavailable");
@@ -776,6 +786,7 @@ mod tests {
                 xid: 0x42004,
             },
             keycode: Some(38),
+            keycodes: vec![38],
             server_processed: false,
             pointer: None,
         });

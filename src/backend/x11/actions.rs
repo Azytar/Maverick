@@ -56,6 +56,25 @@ fn parse_input_keycode(line: &str) -> Option<(Window, u8)> {
 }
 
 #[cfg(feature = "control-ipc")]
+fn parse_input_keycodes(line: &str) -> Option<(Window, Vec<u8>)> {
+    let mut fields = line.strip_prefix("input_keycodes ")?.split_whitespace();
+    let xid = fields.next()?;
+    let xid = xid
+        .strip_prefix("0x")
+        .or_else(|| xid.strip_prefix("0X"))
+        .map_or_else(
+            || xid.parse::<u32>().ok(),
+            |hex| u32::from_str_radix(hex, 16).ok(),
+        )?;
+    let keycodes = fields
+        .map(str::parse::<u8>)
+        .collect::<Result<Vec<_>, _>>()
+        .ok()?;
+    (xid != 0 && (2..=32).contains(&keycodes.len()) && keycodes.iter().all(|code| *code >= 8))
+        .then_some((xid, keycodes))
+}
+
+#[cfg(feature = "control-ipc")]
 fn parse_input_pointer(line: &str) -> Option<(Window, i16, i16, u8)> {
     let mut fields = line.strip_prefix("input_pointer ")?.split_whitespace();
     let xid = fields.next()?;
@@ -74,9 +93,9 @@ fn parse_input_pointer(line: &str) -> Option<(Window, i16, i16, u8)> {
 }
 
 #[cfg(feature = "control-ipc")]
-fn run_x11_keycode_input(
+fn run_x11_keycodes_input(
     instance: &maverick_sys::WindowInstance,
-    keycode: u8,
+    keycodes: &[u8],
     incarnation_atom: Atom,
 ) -> Result<(), String> {
     let (conn, screen_number) = x11rb::connect(None).map_err(|error| error.to_string())?;
@@ -95,8 +114,16 @@ fn run_x11_keycode_input(
         return Err("xtest_version_unsupported".into());
     }
     let setup = conn.setup();
-    if keycode < setup.min_keycode || keycode > setup.max_keycode {
-        return Err("keycode_out_of_range".into());
+    if keycodes.len() > 32 || keycodes.is_empty() {
+        return Err("keycode_count_out_of_range".into());
+    }
+    for (index, keycode) in keycodes.iter().enumerate() {
+        if *keycode < setup.min_keycode || *keycode > setup.max_keycode {
+            return Err("keycode_out_of_range".into());
+        }
+        if keycodes[..index].contains(keycode) {
+            return Err("duplicate_keycode".into());
+        }
     }
     conn.grab_server()
         .map_err(|error| error.to_string())?
@@ -146,32 +173,47 @@ fn run_x11_keycode_input(
             .map_err(|error| error.to_string())?
             .check()
             .map_err(|error| error.to_string())?;
-        let press = xtest::fake_input(
-            &conn,
-            KEY_PRESS_EVENT,
-            keycode,
-            x11rb::CURRENT_TIME,
-            root,
-            0,
-            0,
-            0,
-        )
-        .map_err(|error| error.to_string())?;
-        let release = xtest::fake_input(
-            &conn,
-            KEY_RELEASE_EVENT,
-            keycode,
-            x11rb::CURRENT_TIME,
-            root,
-            0,
-            0,
-            0,
-        )
-        .map_err(|error| error.to_string())?;
-        let press_result = press.check().map_err(|error| error.to_string());
-        let release_result = release.check().map_err(|error| error.to_string());
-        press_result?;
-        release_result?;
+        let mut pressed = Vec::with_capacity(keycodes.len());
+        let mut input_error = None;
+        for keycode in keycodes {
+            pressed.push(*keycode);
+            let result = xtest::fake_input(
+                &conn,
+                KEY_PRESS_EVENT,
+                *keycode,
+                x11rb::CURRENT_TIME,
+                root,
+                0,
+                0,
+                0,
+            )
+            .map_err(|error| error.to_string())
+            .and_then(|cookie| cookie.check().map_err(|error| error.to_string()));
+            if let Err(error) = result {
+                input_error = Some(error);
+                break;
+            }
+        }
+        for keycode in pressed.into_iter().rev() {
+            let result = xtest::fake_input(
+                &conn,
+                KEY_RELEASE_EVENT,
+                keycode,
+                x11rb::CURRENT_TIME,
+                root,
+                0,
+                0,
+                0,
+            )
+            .map_err(|error| error.to_string())
+            .and_then(|cookie| cookie.check().map_err(|error| error.to_string()));
+            if let Err(error) = result {
+                input_error.get_or_insert(error);
+            }
+        }
+        if let Some(error) = input_error {
+            return Err(error);
+        }
         conn.get_input_focus()
             .map_err(|error| error.to_string())?
             .reply()
@@ -858,8 +900,11 @@ impl WindowManager {
             self.operation_history.insert(key, record.clone());
             return record.to_json();
         }
+        if let Some((win, keycodes)) = parse_input_keycodes(line) {
+            return self.run_input_keycodes_operation(key, win, keycodes);
+        }
         if let Some((win, keycode)) = parse_input_keycode(line) {
-            return self.run_input_keycode_operation(key, win, keycode);
+            return self.run_input_keycodes_operation(key, win, vec![keycode]);
         }
         if let Some((win, x, y, button)) = parse_input_pointer(line) {
             return self.run_input_pointer_operation(key, win, x, y, button);
@@ -1297,11 +1342,11 @@ impl WindowManager {
     }
 
     #[cfg(feature = "control-ipc")]
-    fn run_input_keycode_operation(
+    fn run_input_keycodes_operation(
         &mut self,
         key: maverick_sys::OperationKey,
         win: Window,
-        keycode: u8,
+        keycodes: Vec<u8>,
     ) -> String {
         use maverick_sys::{ExecutionState, InputEvidence, ObservationState, OperationEvidence};
 
@@ -1343,10 +1388,22 @@ impl WindowManager {
             return record.to_json();
         };
         let setup = self.conn.setup();
-        if keycode < setup.min_keycode || keycode > setup.max_keycode {
-            let record = rejected("keycode_out_of_range");
+        if !(1..=32).contains(&keycodes.len()) {
+            let record = rejected("keycode_count_out_of_range");
             self.operation_history.insert(key, record.clone());
             return record.to_json();
+        }
+        for (index, keycode) in keycodes.iter().enumerate() {
+            if *keycode < setup.min_keycode || *keycode > setup.max_keycode {
+                let record = rejected("keycode_out_of_range");
+                self.operation_history.insert(key, record.clone());
+                return record.to_json();
+            }
+            if keycodes[..index].contains(keycode) {
+                let record = rejected("duplicate_keycode");
+                self.operation_history.insert(key, record.clone());
+                return record.to_json();
+            }
         }
         let Some(hub) = self.hub.clone() else {
             let record = rejected("control_unavailable");
@@ -1375,7 +1432,8 @@ impl WindowManager {
             view_move: None,
             input: Some(InputEvidence {
                 window: instance.clone(),
-                keycode: Some(keycode),
+                keycode: (keycodes.len() == 1).then_some(keycodes[0]),
+                keycodes: keycodes.clone(),
                 server_processed: false,
                 pointer: None,
             }),
@@ -1384,12 +1442,13 @@ impl WindowManager {
         let worker_queued = queued.clone();
         let worker_key = key.clone();
         let worker_generation = key.generation.clone();
+        let worker_keycodes = keycodes.clone();
         let atom = self.atoms.maverick_incarnation;
         let spawn = std::thread::Builder::new()
             .name("maverick-xtest-input".into())
             .spawn(move || {
                 let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-                    run_x11_keycode_input(&instance, keycode, atom)
+                    run_x11_keycodes_input(&instance, &keycodes, atom)
                 }))
                 .unwrap_or_else(|_| Err("input_worker_panicked".to_string()));
                 let evidence = match result {
@@ -1407,7 +1466,8 @@ impl WindowManager {
                         view_move: None,
                         input: Some(InputEvidence {
                             window: instance,
-                            keycode: Some(keycode),
+                            keycode: (worker_keycodes.len() == 1).then_some(worker_keycodes[0]),
+                            keycodes: worker_keycodes,
                             server_processed: true,
                             pointer: None,
                         }),
@@ -1517,6 +1577,7 @@ impl WindowManager {
             input: Some(InputEvidence {
                 window: instance.clone(),
                 keycode: None,
+                keycodes: Vec::new(),
                 server_processed: false,
                 pointer: Some(pointer),
             }),
@@ -1549,6 +1610,7 @@ impl WindowManager {
                         input: Some(InputEvidence {
                             window: instance,
                             keycode: None,
+                            keycodes: Vec::new(),
                             server_processed: true,
                             pointer: Some(pointer),
                         }),

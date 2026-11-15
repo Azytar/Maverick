@@ -470,6 +470,29 @@ class XlibWindow:
                     releases += 1
         return presses, releases
 
+    def key_event_counts_many(self, keycodes):
+        class XKeyEvent(ctypes.Structure):
+            _fields_ = [
+                ("type", ctypes.c_int), ("serial", ctypes.c_ulong),
+                ("send_event", ctypes.c_int), ("display", ctypes.c_void_p),
+                ("window", ctypes.c_ulong), ("root", ctypes.c_ulong),
+                ("subwindow", ctypes.c_ulong), ("time", ctypes.c_ulong),
+                ("x", ctypes.c_int), ("y", ctypes.c_int),
+                ("x_root", ctypes.c_int), ("y_root", ctypes.c_int),
+                ("state", ctypes.c_uint), ("keycode", ctypes.c_uint),
+                ("same_screen", ctypes.c_int),
+            ]
+
+        self.x11.XSync(self.display, 0)
+        counts = {keycode: [0, 0] for keycode in keycodes}
+        while self.x11.XPending(self.display):
+            event = ctypes.create_string_buffer(192)
+            self.x11.XNextEvent(self.display, ctypes.byref(event))
+            key = ctypes.cast(event, ctypes.POINTER(XKeyEvent)).contents
+            if key.window == self.xid and key.keycode in counts and key.type in (2, 3):
+                counts[key.keycode][key.type - 2] += 1
+        return {keycode: tuple(value) for keycode, value in counts.items()}
+
     def button_event_counts(self, button):
         class XButtonEvent(ctypes.Structure):
             _fields_ = [
@@ -1650,6 +1673,7 @@ def main():
             assert input_evidence["input"] == {
                 "window": input_evidence["input"]["window"],
                 "keycode": keycode,
+                "keycodes": [keycode],
                 "server_processed": True,
                 "pointer": None,
             }, input_evidence
@@ -1657,6 +1681,34 @@ def main():
             assert input_evidence["input"]["window"]["generation"] == generation, input_evidence
             assert key_target.key_event_counts(keycode) == (1, 1), input_evidence
             assert key_target.input_focus() == old_focus, input_evidence
+            chord_codes = [37, 38]
+            chord = subprocess.run(
+                [str(MAVERICKCTL), "input-keycodes-observed", session_id,
+                 hex(key_target.xid), ",".join(map(str, chord_codes)), "48119", "1"],
+                env=env, text=True, capture_output=True, check=True,
+            )
+            chord_evidence = json.loads(chord.stdout)
+            assert chord_evidence["execution"] == "completed_changed", chord_evidence
+            assert chord_evidence["input"]["keycodes"] == chord_codes, chord_evidence
+            assert chord_evidence["input"]["server_processed"] is True, chord_evidence
+            assert key_target.key_event_counts_many(chord_codes) == {
+                code: (1, 1) for code in chord_codes
+            }, chord_evidence
+            assert key_target.input_focus() == old_focus, chord_evidence
+            with MCPClient(MAVERICKCTL, env) as mcp:
+                mcp_chord = mcp.call(
+                    "input_keycodes",
+                    {"session": session_id, "generation": generation,
+                     "xid": key_target.xid, "keycodes": chord_codes,
+                     "lease": 48122, "sequence": 1},
+                )
+                assert mcp_chord["execution"] == "completed_changed", mcp_chord
+                assert mcp_chord["input"]["keycodes"] == chord_codes, mcp_chord
+                assert mcp_chord["input"]["server_processed"] is True, mcp_chord
+            assert key_target.key_event_counts_many(chord_codes) == {
+                code: (1, 1) for code in chord_codes
+            }, mcp_chord
+            assert key_target.input_focus() == old_focus, mcp_chord
             with MCPClient(MAVERICKCTL, env) as mcp:
                 mcp_input = mcp.call(
                     "input_keycode",
@@ -1721,12 +1773,17 @@ def main():
                      hex(key_target.xid), str(keycode), "48116", "5"],
                     env=env, text=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
                 )
-                wait_for(
-                    lambda: json.loads(send(
+                def stale_input_status():
+                    reply = json.loads(send(
                         sock_path, f"result {generation} 48116 5", v2=True
-                    )).get("execution") == "queued",
-                    "stale-incarnation input was not queued",
+                    ))
+                    return reply if reply.get("execution") is not None else None
+
+                stale_queued = wait_for(
+                    stale_input_status,
+                    "stale-incarnation input did not enter operation history",
                 )
+                assert stale_queued.get("execution") == "queued", stale_queued
                 key_target.replace_incarnation_marker(0xDEADBEEF, 0xDEADBEEF)
             finally:
                 key_target.ungrab_server()
@@ -1899,7 +1956,7 @@ def main():
             assert mcp_float_geometry["windows"][0]["expected"] == mcp_float_geometry["windows"][0]["observed"], mcp_float_geometry
             assert mcp_float_geometry["windows"][0]["observed"] == query_x11_geometry(env, geometry_target), mcp_float_geometry
 
-        fullscreen_id = ids[-1]
+        fullscreen_id = json.loads(send(sock_path, "query focused"))["window"]
         subprocess.run(
             [str(MAVERICKCTL), "focus-window-observed", session_id,
              hex(int(fullscreen_id)), "48119", "1"],
@@ -1910,14 +1967,17 @@ def main():
             env=env, check=True,
         )
         wait_for(
-            lambda: any(
-                window["fullscreen"]
-                for monitor in json.loads(send(sock_path, "query tree"))["monitors"]
-                for workspace in monitor["workspaces"]
-                for column in workspace["columns"]
-                for window in column["windows"]
+            lambda: (
+                json.loads(send(sock_path, "query focused"))["window"] == int(fullscreen_id)
+                and any(
+                    window["id"] == int(fullscreen_id) and window["fullscreen"]
+                    for monitor in json.loads(send(sock_path, "query tree"))["monitors"]
+                    for workspace in monitor["workspaces"]
+                    for column in workspace["columns"]
+                    for window in column["windows"]
+                )
             ),
-            "fullscreen policy was not applied",
+            "fullscreen target was not focused with fullscreen policy applied",
         )
         fullscreen = json.loads(send(sock_path, f"operate2 {generation} 48104 1 grow_col 25", v2=True))
         assert fullscreen["execution"] == "rejected", fullscreen
