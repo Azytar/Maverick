@@ -5,6 +5,7 @@ import ctypes
 import ctypes.util
 import os
 import pathlib
+import signal
 import shutil
 import socket
 import subprocess
@@ -1342,14 +1343,14 @@ def main():
                 )
                 cancelled_automation = mcp.call(
                     "automation_start",
-                    {"session": session_id, "plan": json.dumps({
+                    {"session": session_id, "plan": {
                         "version": 1,
                         "steps": [
                             {"sleep_ms": 5000},
                             {"run": {"kind": "resize_column", "xid": mcp_resize_xid,
                                      "delta": mcp_resize_delta}},
                         ],
-                    })},
+                    }},
                 )
                 assert cancelled_automation["state"] == "running", cancelled_automation
                 automation_dir = runtime / "state/maverickctl/automations"
@@ -1382,16 +1383,45 @@ def main():
                 )
                 assert len(cancelled_status["events"]) == 1, cancelled_status
                 assert cancelled_status["events"][0]["status"] == "started", cancelled_status
-                automation_plan = json.dumps({
+                automation_plan = {
                     "version": 1,
                     "steps": [
                         {"run": {"kind": "resize_column", "xid": mcp_resize_xid,
                                  "delta": mcp_resize_delta}},
+                        {"sleep_ms": 3000},
                         {"require": {"observation": "matched"}},
                     ],
-                })
+                }
                 completed_automation = mcp.call(
                     "automation_start", {"session": session_id, "plan": automation_plan}
+                )
+                automation_record = automation_dir / (completed_automation["id"] + ".json")
+
+                def operation_checkpoint():
+                    if not automation_record.is_file():
+                        return None
+                    value = json.loads(automation_record.read_text())
+                    if value["state"] == "running" and any(
+                        "result" in event for event in value["events"]
+                    ):
+                        return value
+                    return None
+
+                checkpoint = wait_for(
+                    operation_checkpoint,
+                    "automation did not persist the completed operation before its delay",
+                )
+                worker_pid = checkpoint["pid"]
+                assert worker_pid > 0, checkpoint
+                assert proc_start_time(worker_pid) == checkpoint["process_start"], checkpoint
+                os.kill(worker_pid, signal.SIGKILL)
+                mcp.close()
+                mcp = MCPClient(MAVERICKCTL, env)
+                resumed_status = wait_for(
+                    lambda: (value if (value := mcp.call(
+                        "automation_status", {"id": completed_automation["id"]}
+                    ))["state"] == "running" else None),
+                    "MCP automation worker was not restarted after its recovery backoff",
                 )
                 automation_result = wait_for(
                     lambda: (value if (value := mcp.call(
@@ -1403,6 +1433,12 @@ def main():
                 assert automation_result["events"][1]["result"]["observation"] == "matched", automation_result
                 assert automation_result["events_total"] == 2, automation_result
                 assert automation_result["event_offset"] == 0, automation_result
+                operation_evidence = automation_result["events"][1]["result"]
+                assert operation_evidence["windows"], operation_evidence
+                assert all(
+                    query_x11_geometry(env, item["window"]["xid"]) == item["observed"]
+                    for item in operation_evidence["windows"]
+                ), operation_evidence
                 mcp.close()
                 mcp = MCPClient(MAVERICKCTL, env)
                 automation_result = mcp.call(
@@ -1411,7 +1447,7 @@ def main():
                 assert automation_result["state"] == "completed", automation_result
                 assert automation_result["events"][1]["result"]["observation"] == "matched", automation_result
                 retained_automations = mcp.call("automation_list", {})
-                assert {item["id"] for item in retained_automations} >= {
+                assert {item["id"] for item in retained_automations["automations"]} >= {
                     cancelled_automation["id"], completed_automation["id"]
                 }, retained_automations
                 mcp_submit = mcp.call(
