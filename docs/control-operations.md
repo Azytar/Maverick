@@ -146,6 +146,27 @@ fails, the operation reports failure without claiming successful delivery.
 This capability is independent of cancellation and must be negotiated
 explicitly.
 
+## Targeted XTEST pointer input
+
+Raw pointer buttons use the independent capability
+`protocol 2 operations 2 input-pointer 1` and the request
+`input_pointer2 <generation> <lease> <sequence> <xid> <x> <y> <button>`.
+Coordinates are nonnegative X11 interior coordinates relative to the managed
+window; buttons 1 through 5 are supported. Maverick accepts only a visible
+managed window that accepts direct input. A single bounded worker checks the
+window incarnation and viewability while holding a short server grab, rejects
+active pointer buttons or keyboard modifiers, confirms the requested point is
+topmost, directs focus and pointer to the target, sends one XTEST button
+press/release pair, then restores the prior pointer and focus before ungrabbing.
+The operation is admin-level input: it may cause the application to act.
+
+`input.server_processed` means the X server processed the checked XTEST
+requests. `input.pointer` reports the relative coordinates and button;
+`input.keycode` is null. The result does not prove that the application handled
+the event. If the point is obscured, the target has been replaced, or input
+state cannot be restored, the operation fails rather than claiming delivery.
+The key and pointer capabilities share the one-worker bound.
+
 ## Operation keys and recovery
 
 An operation key is `(generation, lease, sequence)`. `generation` is

@@ -56,6 +56,24 @@ fn parse_input_keycode(line: &str) -> Option<(Window, u8)> {
 }
 
 #[cfg(feature = "control-ipc")]
+fn parse_input_pointer(line: &str) -> Option<(Window, i16, i16, u8)> {
+    let mut fields = line.strip_prefix("input_pointer ")?.split_whitespace();
+    let xid = fields.next()?;
+    let xid = xid
+        .strip_prefix("0x")
+        .or_else(|| xid.strip_prefix("0X"))
+        .map_or_else(
+            || xid.parse::<u32>().ok(),
+            |hex| u32::from_str_radix(hex, 16).ok(),
+        )?;
+    let x = fields.next()?.parse::<i16>().ok()?;
+    let y = fields.next()?.parse::<i16>().ok()?;
+    let button = fields.next()?.parse::<u8>().ok()?;
+    (xid != 0 && x >= 0 && y >= 0 && (1..=5).contains(&button) && fields.next().is_none())
+        .then_some((xid, x, y, button))
+}
+
+#[cfg(feature = "control-ipc")]
 fn run_x11_keycode_input(
     instance: &maverick_sys::WindowInstance,
     keycode: u8,
@@ -178,6 +196,179 @@ fn run_x11_keycode_input(
             Err(format!("{primary}; focus_restore_failed: {restore}"))
         }
         (_, _, Err(ungrab)) => Err(format!("server_ungrab_failed: {ungrab}")),
+    }
+}
+
+#[cfg(feature = "control-ipc")]
+fn run_x11_pointer_input(
+    instance: &maverick_sys::WindowInstance,
+    x: i16,
+    y: i16,
+    button: u8,
+    incarnation_atom: Atom,
+) -> Result<(), String> {
+    let (conn, screen_number) = x11rb::connect(None).map_err(|error| error.to_string())?;
+    let root = conn
+        .setup()
+        .roots
+        .get(screen_number)
+        .ok_or_else(|| "x11_screen_missing".to_string())?
+        .root;
+    let version = conn
+        .xtest_get_version(2, 2)
+        .map_err(|error| error.to_string())?
+        .reply()
+        .map_err(|error| error.to_string())?;
+    if version.major_version < 2 {
+        return Err("xtest_version_unsupported".into());
+    }
+    conn.grab_server()
+        .map_err(|error| error.to_string())?
+        .check()
+        .map_err(|error| error.to_string())?;
+
+    let mut old_focus = None;
+    let mut old_pointer = None;
+    let injected = (|| -> Result<(), String> {
+        let target = instance.xid;
+        let attributes = conn
+            .get_window_attributes(target)
+            .map_err(|e| e.to_string())?
+            .reply()
+            .map_err(|e| e.to_string())?;
+        if attributes.map_state != MapState::VIEWABLE {
+            return Err("target_not_viewable".into());
+        }
+        let incarnation = conn
+            .get_property(false, target, incarnation_atom, AtomEnum::CARDINAL, 0, 2)
+            .map_err(|e| e.to_string())?
+            .reply()
+            .map_err(|e| e.to_string())?;
+        let values = incarnation
+            .value32()
+            .map(|values| values.collect::<Vec<_>>());
+        let expected = [
+            instance.incarnation as u32,
+            (instance.incarnation >> 32) as u32,
+        ];
+        if incarnation.format != 32
+            || incarnation.type_ != AtomEnum::CARDINAL.into()
+            || values.as_deref() != Some(expected.as_slice())
+        {
+            return Err("target_incarnation_mismatch".into());
+        }
+        let geometry = conn
+            .get_geometry(target)
+            .map_err(|e| e.to_string())?
+            .reply()
+            .map_err(|e| e.to_string())?;
+        if x as u16 >= geometry.width || y as u16 >= geometry.height {
+            return Err("pointer_position_outside_window".into());
+        }
+        let pointer = conn
+            .query_pointer(root)
+            .map_err(|e| e.to_string())?
+            .reply()
+            .map_err(|e| e.to_string())?;
+        if !pointer.same_screen {
+            return Err("pointer_not_on_target_screen".into());
+        }
+        if pointer.mask != KeyButMask::default() {
+            return Err("pointer_or_modifier_already_active".into());
+        }
+        old_pointer = Some((pointer.root_x, pointer.root_y));
+        let focus = conn
+            .get_input_focus()
+            .map_err(|e| e.to_string())?
+            .reply()
+            .map_err(|e| e.to_string())?
+            .focus;
+        if focus == 0 {
+            return Err("input_focus_none_cannot_be_restored".into());
+        }
+        old_focus = Some(focus);
+        conn.set_input_focus(InputFocus::PARENT, target, x11rb::CURRENT_TIME)
+            .map_err(|e| e.to_string())?
+            .check()
+            .map_err(|e| e.to_string())?;
+        conn.warp_pointer(x11rb::NONE, target, 0, 0, 0, 0, x, y)
+            .map_err(|e| e.to_string())?
+            .check()
+            .map_err(|e| e.to_string())?;
+        let under_pointer = conn
+            .query_pointer(root)
+            .map_err(|e| e.to_string())?
+            .reply()
+            .map_err(|e| e.to_string())?;
+        if under_pointer.child != target {
+            return Err("target_not_topmost_at_pointer_position".into());
+        }
+        let root_point = conn
+            .translate_coordinates(target, root, x, y)
+            .map_err(|e| e.to_string())?
+            .reply()
+            .map_err(|e| e.to_string())?;
+        let press = xtest::fake_input(
+            &conn,
+            BUTTON_PRESS_EVENT,
+            button,
+            x11rb::CURRENT_TIME,
+            root,
+            root_point.dst_x,
+            root_point.dst_y,
+            0,
+        )
+        .map_err(|e| e.to_string())?;
+        let release = xtest::fake_input(
+            &conn,
+            BUTTON_RELEASE_EVENT,
+            button,
+            x11rb::CURRENT_TIME,
+            root,
+            root_point.dst_x,
+            root_point.dst_y,
+            0,
+        )
+        .map_err(|e| e.to_string())?;
+        let press_result = press.check().map_err(|e| e.to_string());
+        let release_result = release.check().map_err(|e| e.to_string());
+        press_result?;
+        release_result?;
+        conn.query_pointer(root)
+            .map_err(|e| e.to_string())?
+            .reply()
+            .map_err(|e| e.to_string())?;
+        Ok(())
+    })();
+    let pointer_restored = old_pointer.map_or(Ok(()), |(x, y)| {
+        conn.warp_pointer(root, root, 0, 0, 0, 0, x, y)
+            .map_err(|e| e.to_string())
+            .and_then(|cookie| cookie.check().map_err(|e| e.to_string()))
+    });
+    let focus_restored = old_focus.map_or(Ok(()), |focus| {
+        conn.set_input_focus(InputFocus::PARENT, focus, x11rb::CURRENT_TIME)
+            .map_err(|e| e.to_string())
+            .and_then(|cookie| cookie.check().map_err(|e| e.to_string()))
+    });
+    let ungrabbed = conn
+        .ungrab_server()
+        .map_err(|e| e.to_string())
+        .and_then(|cookie| cookie.check().map_err(|e| e.to_string()));
+    match (injected, pointer_restored, focus_restored, ungrabbed) {
+        (Ok(()), Ok(()), Ok(()), Ok(())) => Ok(()),
+        (Err(error), Ok(()), Ok(()), Ok(())) => Err(error),
+        (Ok(()), Err(error), _, _) => Err(format!("pointer_restore_failed: {error}")),
+        (Ok(()), _, Err(error), _) => Err(format!("focus_restore_failed: {error}")),
+        (Ok(()), _, _, Err(error)) => Err(format!("server_ungrab_failed: {error}")),
+        (Err(primary), Err(restore), _, _) => {
+            Err(format!("{primary}; pointer_restore_failed: {restore}"))
+        }
+        (Err(primary), _, Err(restore), _) => {
+            Err(format!("{primary}; focus_restore_failed: {restore}"))
+        }
+        (Err(primary), _, _, Err(ungrab)) => {
+            Err(format!("{primary}; server_ungrab_failed: {ungrab}"))
+        }
     }
 }
 
@@ -669,6 +860,9 @@ impl WindowManager {
         }
         if let Some((win, keycode)) = parse_input_keycode(line) {
             return self.run_input_keycode_operation(key, win, keycode);
+        }
+        if let Some((win, x, y, button)) = parse_input_pointer(line) {
+            return self.run_input_pointer_operation(key, win, x, y, button);
         }
         let Some(action) = parse_action(line) else {
             let record = rejected("unknown_action");
@@ -1181,8 +1375,9 @@ impl WindowManager {
             view_move: None,
             input: Some(InputEvidence {
                 window: instance.clone(),
-                keycode,
+                keycode: Some(keycode),
                 server_processed: false,
+                pointer: None,
             }),
         };
         self.operation_history.insert(key.clone(), queued.clone());
@@ -1212,8 +1407,150 @@ impl WindowManager {
                         view_move: None,
                         input: Some(InputEvidence {
                             window: instance,
-                            keycode,
+                            keycode: Some(keycode),
                             server_processed: true,
+                            pointer: None,
+                        }),
+                    },
+                    Err(error) => {
+                        let mut failed = worker_queued;
+                        failed.execution = ExecutionState::Failed;
+                        failed.observation = ObservationState::Unavailable;
+                        failed.reason = Some(error);
+                        failed
+                    }
+                };
+                let command = maverick_sys::ControlCommand::InputResult {
+                    key: worker_key,
+                    evidence: Box::new(evidence),
+                };
+                while !hub.push_command(command.clone()) {
+                    std::thread::sleep(std::time::Duration::from_millis(10));
+                }
+            });
+        if let Err(error) = spawn {
+            self.input_worker_busy.store(false, Ordering::Release);
+            let mut failed = queued;
+            failed.execution = ExecutionState::Failed;
+            failed.observation = ObservationState::Unavailable;
+            failed.reason = Some(format!("input_worker_start_failed: {error}"));
+            self.operation_history.insert(key, failed.clone());
+            return failed.to_json();
+        }
+        queued.to_json()
+    }
+
+    #[cfg(feature = "control-ipc")]
+    fn run_input_pointer_operation(
+        &mut self,
+        key: maverick_sys::OperationKey,
+        win: Window,
+        x: i16,
+        y: i16,
+        button: u8,
+    ) -> String {
+        use maverick_sys::{
+            ExecutionState, InputEvidence, ObservationState, OperationEvidence, PointerEvidence,
+        };
+        let rejected = |reason: &str| OperationEvidence {
+            generation: key.generation.clone(),
+            lease: key.lease,
+            sequence: key.sequence,
+            execution: ExecutionState::Rejected,
+            observation: ObservationState::Unavailable,
+            reason: Some(reason.to_string()),
+            windows: Vec::new(),
+            focus: None,
+            view_move: None,
+            input: None,
+        };
+        let Some(client) = self.engine.state.clients.get(&win) else {
+            let record = rejected("target_not_managed");
+            self.operation_history.insert(key, record.clone());
+            return record.to_json();
+        };
+        let Some(monitor) = self.engine.state.monitors.get(client.monitor) else {
+            let record = rejected("target_monitor_missing");
+            self.operation_history.insert(key, record.clone());
+            return record.to_json();
+        };
+        if client.wm_hidden || monitor.ws().id != client.workspace {
+            let record = rejected("target_view_hidden");
+            self.operation_history.insert(key, record.clone());
+            return record.to_json();
+        }
+        if !client.wants_input {
+            let record = rejected("target_does_not_accept_direct_input");
+            self.operation_history.insert(key, record.clone());
+            return record.to_json();
+        }
+        let Some(instance) = self.window_instance(win) else {
+            let record = rejected("target_not_managed");
+            self.operation_history.insert(key, record.clone());
+            return record.to_json();
+        };
+        let Some(hub) = self.hub.clone() else {
+            let record = rejected("control_unavailable");
+            self.operation_history.insert(key, record.clone());
+            return record.to_json();
+        };
+        if self
+            .input_worker_busy
+            .compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire)
+            .is_err()
+        {
+            let record = rejected("input_worker_busy");
+            self.operation_history.insert(key, record.clone());
+            return record.to_json();
+        }
+        let pointer = PointerEvidence { x, y, button };
+        let queued = OperationEvidence {
+            generation: key.generation.clone(),
+            lease: key.lease,
+            sequence: key.sequence,
+            execution: ExecutionState::Queued,
+            observation: ObservationState::Pending,
+            reason: None,
+            windows: Vec::new(),
+            focus: None,
+            view_move: None,
+            input: Some(InputEvidence {
+                window: instance.clone(),
+                keycode: None,
+                server_processed: false,
+                pointer: Some(pointer),
+            }),
+        };
+        self.operation_history.insert(key.clone(), queued.clone());
+        let worker_queued = queued.clone();
+        let worker_key = key.clone();
+        let generation = key.generation.clone();
+        let atom = self.atoms.maverick_incarnation;
+        let spawn = std::thread::Builder::new()
+            .name("maverick-xtest-pointer".into())
+            .spawn(move || {
+                let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                    run_x11_pointer_input(&instance, x, y, button, atom)
+                }))
+                .unwrap_or_else(|_| Err("pointer_worker_panicked".to_string()));
+                let evidence = match result {
+                    Ok(()) => OperationEvidence {
+                        generation,
+                        lease: worker_key.lease,
+                        sequence: worker_key.sequence,
+                        execution: ExecutionState::CompletedChanged,
+                        observation: ObservationState::Unavailable,
+                        reason: Some(
+                            "server_input_processed_application_handling_unverified".into(),
+                        ),
+                        windows: Vec::new(),
+                        focus: None,
+                        view_move: None,
+                        input: Some(InputEvidence {
+                            window: instance,
+                            keycode: None,
+                            server_processed: true,
+                            pointer: Some(pointer),
                         }),
                     },
                     Err(error) => {

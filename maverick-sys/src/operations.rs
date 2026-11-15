@@ -94,8 +94,17 @@ pub struct ViewMoveEvidence {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct InputEvidence {
     pub window: WindowInstance,
-    pub keycode: u8,
+    pub keycode: Option<u8>,
     pub server_processed: bool,
+    pub pointer: Option<PointerEvidence>,
+}
+
+/// Pointer location and button accepted by the X server.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct PointerEvidence {
+    pub x: i16,
+    pub y: i16,
+    pub button: u8,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -248,12 +257,16 @@ impl OperationEvidence {
             });
         let input = self.input.as_ref().map_or_else(String::new, |input| {
             format!(
-                ",\"input\":{{\"window\":{{\"generation\":{},\"incarnation\":{},\"xid\":{}}},\"keycode\":{},\"server_processed\":{}}}",
+                ",\"input\":{{\"window\":{{\"generation\":{},\"incarnation\":{},\"xid\":{}}},\"keycode\":{},\"server_processed\":{},\"pointer\":{}}}",
                 json_quote(&input.window.generation),
                 input.window.incarnation,
                 input.window.xid,
-                input.keycode,
+                input.keycode.map_or_else(|| "null".to_string(), |keycode| keycode.to_string()),
                 input.server_processed,
+                input.pointer.map_or_else(|| "null".to_string(), |pointer| format!(
+                    "{{\"x\":{},\"y\":{},\"button\":{}}}",
+                    pointer.x, pointer.y, pointer.button
+                )),
             )
         });
         format!(
@@ -740,8 +753,9 @@ mod tests {
                 incarnation: 12,
                 xid: 0x42003,
             },
-            keycode: 38,
+            keycode: Some(38),
             server_processed: true,
+            pointer: None,
         });
         let json = crate::json::parse(&evidence.to_json()).unwrap();
         let input = json.get("input").unwrap();
@@ -761,8 +775,9 @@ mod tests {
                 incarnation: 13,
                 xid: 0x42004,
             },
-            keycode: 38,
+            keycode: Some(38),
             server_processed: false,
+            pointer: None,
         });
         let mut history = OperationHistory::default();
         history.insert(key.clone(), evidence);

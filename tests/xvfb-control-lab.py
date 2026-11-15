@@ -345,6 +345,7 @@ class XlibWindow:
         ]
         self.x11.XCreateSimpleWindow.restype = ctypes.c_ulong
         self.x11.XMapWindow.argtypes = [ctypes.c_void_p, ctypes.c_ulong]
+        self.x11.XRaiseWindow.argtypes = [ctypes.c_void_p, ctypes.c_ulong]
         self.x11.XSetWindowBackground.argtypes = [ctypes.c_void_p, ctypes.c_ulong, ctypes.c_ulong]
         self.x11.XClearWindow.argtypes = [ctypes.c_void_p, ctypes.c_ulong]
         self.x11.XSetTransientForHint.argtypes = [
@@ -434,7 +435,12 @@ class XlibWindow:
         self.x11.XSync(self.display, 0)
 
     def select_key_events(self):
-        self.x11.XSelectInput(self.display, self.xid, (1 << 0) | (1 << 1))
+        self.x11.XSelectInput(self.display, self.xid,
+                              (1 << 0) | (1 << 1) | (1 << 2) | (1 << 3))
+        self.x11.XSync(self.display, 0)
+
+    def raise_window(self):
+        self.x11.XRaiseWindow(self.display, self.xid)
         self.x11.XSync(self.display, 0)
 
     def key_event_counts(self, keycode):
@@ -462,6 +468,56 @@ class XlibWindow:
                 elif key.type == 3:
                     releases += 1
         return presses, releases
+
+    def button_event_counts(self, button):
+        class XButtonEvent(ctypes.Structure):
+            _fields_ = [
+                ("type", ctypes.c_int), ("serial", ctypes.c_ulong),
+                ("send_event", ctypes.c_int), ("display", ctypes.c_void_p),
+                ("window", ctypes.c_ulong), ("root", ctypes.c_ulong),
+                ("subwindow", ctypes.c_ulong), ("time", ctypes.c_ulong),
+                ("x", ctypes.c_int), ("y", ctypes.c_int),
+                ("x_root", ctypes.c_int), ("y_root", ctypes.c_int),
+                ("state", ctypes.c_uint), ("button", ctypes.c_uint),
+                ("same_screen", ctypes.c_int),
+            ]
+
+        self.x11.XSync(self.display, 0)
+        presses = releases = 0
+        while self.x11.XPending(self.display):
+            event = ctypes.create_string_buffer(192)
+            self.x11.XNextEvent(self.display, ctypes.byref(event))
+            button_event = ctypes.cast(event, ctypes.POINTER(XButtonEvent)).contents
+            if button_event.window == self.xid and button_event.button == button:
+                if button_event.type == 4:
+                    presses += 1
+                elif button_event.type == 5:
+                    releases += 1
+        return presses, releases
+
+    def pointer_position(self):
+        self.x11.XQueryPointer.argtypes = [
+            ctypes.c_void_p, ctypes.c_ulong,
+            ctypes.POINTER(ctypes.c_ulong), ctypes.POINTER(ctypes.c_ulong),
+            ctypes.POINTER(ctypes.c_int), ctypes.POINTER(ctypes.c_int),
+            ctypes.POINTER(ctypes.c_int), ctypes.POINTER(ctypes.c_int),
+            ctypes.POINTER(ctypes.c_uint),
+        ]
+        root_x = ctypes.c_int()
+        root_y = ctypes.c_int()
+        win_x = ctypes.c_int()
+        win_y = ctypes.c_int()
+        mask = ctypes.c_uint()
+        root_return = ctypes.c_ulong()
+        child_return = ctypes.c_ulong()
+        root = self.x11.XDefaultRootWindow(self.display)
+        if not self.x11.XQueryPointer(self.display, root,
+                                      ctypes.byref(root_return), ctypes.byref(child_return),
+                                      ctypes.byref(root_x), ctypes.byref(root_y),
+                                      ctypes.byref(win_x), ctypes.byref(win_y),
+                                      ctypes.byref(mask)):
+            raise RuntimeError("XQueryPointer failed on isolated Xvfb")
+        return root_x.value, root_y.value
 
     def input_focus(self):
         window = ctypes.c_ulong()
@@ -1417,6 +1473,7 @@ def main():
                 "window": input_evidence["input"]["window"],
                 "keycode": keycode,
                 "server_processed": True,
+                "pointer": None,
             }, input_evidence
             assert input_evidence["input"]["window"]["xid"] == key_target.xid, input_evidence
             assert input_evidence["input"]["window"]["generation"] == generation, input_evidence
@@ -1433,16 +1490,62 @@ def main():
                 assert mcp_input["input"]["server_processed"] is True, mcp_input
             assert key_target.key_event_counts(keycode) == (1, 1)
             assert key_target.input_focus() == old_focus
+            subprocess.run(
+                [str(MAVERICKCTL), "focus-window-observed", session_id,
+                 hex(key_target.xid), "48118", "2"],
+                env=env, text=True, capture_output=True, check=True,
+            )
+            wait_for(lambda: key_target.input_focus() == key_target.xid,
+                     "pointer target could not be made visible and focused")
+            pointer_prior_focus = key_target.input_focus()
+            key_target.raise_window()
+            old_pointer = key_target.pointer_position()
+            key_geometry = query_x11_geometry(env, key_target.xid)
+            click_x = key_geometry["width"] // 2
+            click_y = key_geometry["height"] // 2
+            pointer_result = subprocess.run(
+                [str(MAVERICKCTL), "input-pointer-observed", session_id,
+                 hex(key_target.xid), str(click_x), str(click_y), "1", "48116", "4"],
+                env=env, text=True, capture_output=True, check=True,
+            )
+            pointer_evidence = json.loads(pointer_result.stdout)
+            assert pointer_evidence["execution"] == "completed_changed", pointer_evidence
+            assert pointer_evidence["observation"] == "unavailable", pointer_evidence
+            assert pointer_evidence["input"]["keycode"] is None, pointer_evidence
+            assert pointer_evidence["input"]["pointer"] == {"x": click_x, "y": click_y, "button": 1}, pointer_evidence
+            assert pointer_evidence["input"]["server_processed"] is True, pointer_evidence
+            assert key_target.button_event_counts(1) == (1, 1), pointer_evidence
+            assert key_target.pointer_position() == old_pointer, pointer_evidence
+            assert key_target.input_focus() == pointer_prior_focus, pointer_evidence
+            with MCPClient(MAVERICKCTL, env) as mcp:
+                mcp_pointer = mcp.call(
+                    "input_pointer",
+                    {"session": session_id, "generation": generation,
+                     "xid": key_target.xid, "x": click_x, "y": click_y, "button": 1,
+                     "lease": 48117, "sequence": 2},
+                )
+                assert mcp_pointer["execution"] == "completed_changed", mcp_pointer
+                assert mcp_pointer["input"]["pointer"] == {"x": click_x, "y": click_y, "button": 1}, mcp_pointer
+            assert key_target.button_event_counts(1) == (1, 1), mcp_pointer
+            assert key_target.pointer_position() == old_pointer, mcp_pointer
+            assert key_target.input_focus() == pointer_prior_focus, mcp_pointer
+            subprocess.run(
+                [str(MAVERICKCTL), "focus-window-observed", session_id,
+                 hex(old_focus), "48118", "3"],
+                env=env, text=True, capture_output=True, check=True,
+            )
+            wait_for(lambda: key_target.input_focus() == old_focus,
+                     "could not restore the pre-pointer laboratory focus")
             key_target.grab_server()
             try:
                 stale_input = subprocess.Popen(
                     [str(MAVERICKCTL), "input-keycode-observed", session_id,
-                     hex(key_target.xid), str(keycode), "48116", "3"],
+                     hex(key_target.xid), str(keycode), "48116", "5"],
                     env=env, text=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
                 )
                 wait_for(
                     lambda: json.loads(send(
-                        sock_path, f"result {generation} 48116 3", v2=True
+                        sock_path, f"result {generation} 48116 5", v2=True
                     )).get("execution") == "queued",
                     "stale-incarnation input was not queued",
                 )
