@@ -1352,10 +1352,24 @@ def main():
                     })},
                 )
                 assert cancelled_automation["state"] == "running", cancelled_automation
-                # The MCP stdio loop remains available while the worker waits.
+                automation_dir = runtime / "state/maverickctl/automations"
+                automation_record = automation_dir / (cancelled_automation["id"] + ".json")
+                automation_record = wait_for(
+                    lambda: automation_record if automation_record.is_file() else None,
+                    "automation journal was not created",
+                )
+                assert automation_dir.stat().st_mode & 0o777 == 0o700
+                assert automation_record.stat().st_mode & 0o777 == 0o600
+                # Workers and journals outlive the MCP stdio process.
+                mcp.close()
+                mcp = MCPClient(MAVERICKCTL, env)
                 assert mcp.call("identify_instance", {"session": session_id})[
                     "wm_generation"
                 ] == generation
+                persisted_status = mcp.call(
+                    "automation_status", {"id": cancelled_automation["id"]}
+                )
+                assert persisted_status["state"] == "running", persisted_status
                 stop_request = mcp.call(
                     "automation_stop", {"id": cancelled_automation["id"]}
                 )
@@ -1386,6 +1400,15 @@ def main():
                     "MCP automation failed to complete its observed operation",
                 )
                 assert automation_result["result"]["operations"] == 1, automation_result
+                assert automation_result["events"][1]["result"]["observation"] == "matched", automation_result
+                assert automation_result["events_total"] == 2, automation_result
+                assert automation_result["event_offset"] == 0, automation_result
+                mcp.close()
+                mcp = MCPClient(MAVERICKCTL, env)
+                automation_result = mcp.call(
+                    "automation_status", {"id": completed_automation["id"]}
+                )
+                assert automation_result["state"] == "completed", automation_result
                 assert automation_result["events"][1]["result"]["observation"] == "matched", automation_result
                 retained_automations = mcp.call("automation_list", {})
                 assert {item["id"] for item in retained_automations} >= {
