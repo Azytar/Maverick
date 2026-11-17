@@ -52,6 +52,7 @@
 //!    machine-checked but equally binding: `Monitor::workarea` is always
 //!    `Monitor::screen` minus the collapsed `reserved` totals.
 
+pub mod navigation;
 pub mod types;
 
 pub use types::{

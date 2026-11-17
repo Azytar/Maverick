@@ -44,6 +44,7 @@ use crate::core::event::{CommandReport, Event};
 use crate::core::layout::{
     effective_gaps, fs_ctx, ideal_scroll, inset_workarea, overview_scroll, ribbon_geom, FsCtx,
 };
+use maverick_core::navigation::{clamp_index, next_index, previous_index};
 
 use crate::types::{
     Column, Dir, FullscreenPolicy, FullscreenSnapshot, LayoutKind, Rect, State, ViewportMode,
@@ -848,7 +849,7 @@ impl Command for FocusDirection {
                 if n == 0 {
                     return CommandReport::new(cmds);
                 }
-                let ci = ws.focus.column_idx.min(n - 1);
+                let ci = clamp_index(ws.focus.column_idx, n);
                 // Horizontal navigation carries the current row over. Vertical
                 // navigation tracks it by writing `col.focused`, but the
                 // destination column carries its own stale `focused` (usually 0),
@@ -856,9 +857,9 @@ impl Command for FocusDirection {
                 // unrelated window instead of the neighbouring one.
                 let old_row = ws.columns[ci].focused;
                 let new_ci = if self.0 == Dir::Left {
-                    (ci + n - 1) % n
+                    previous_index(ci, n)
                 } else {
-                    (ci + 1) % n
+                    next_index(ci, n)
                 };
                 let ws = &mut state.monitors[mi].workspaces[ws_i];
                 ws.focus.column_idx = new_ci;
