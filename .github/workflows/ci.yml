@@ -31,7 +31,7 @@ jobs:
         uses: actions/checkout@v4
         with:
           repository: Azytar/maverickctl
-          ref: 60ca498354643bac7b8a7b47b0e20e44692a5e39
+          ref: 68f27c0fe8cf26acc4539854a6456d9b19c37574
           path: maverickctl
           persist-credentials: false
       - uses: dtolnay/rust-toolchain@stable
@@ -61,7 +61,7 @@ jobs:
         uses: actions/checkout@v4
         with:
           repository: Azytar/maverickctl
-          ref: 60ca498354643bac7b8a7b47b0e20e44692a5e39
+          ref: 68f27c0fe8cf26acc4539854a6456d9b19c37574
           path: maverickctl
           persist-credentials: false
       - uses: dtolnay/rust-toolchain@stable
@@ -108,7 +108,7 @@ jobs:
         uses: actions/checkout@v4
         with:
           repository: Azytar/maverickctl
-          ref: 60ca498354643bac7b8a7b47b0e20e44692a5e39
+          ref: 68f27c0fe8cf26acc4539854a6456d9b19c37574
           path: maverickctl
           persist-credentials: false
       - uses: dtolnay/rust-toolchain@stable

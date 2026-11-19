@@ -234,7 +234,7 @@ else
     PROFILE_EXPLICIT=true
 fi
 if [[ "$INSTALL_PROFILE" == control ]]; then RUNTIME_BINS+=(maverickctl); fi
-CONTROLLER_COMMIT=60ca498354643bac7b8a7b47b0e20e44692a5e39
+CONTROLLER_COMMIT=68f27c0fe8cf26acc4539854a6456d9b19c37574
 CONTROLLER_REPOSITORY=https://github.com/Azytar/maverickctl.git
 WM_CARGO_ARGS=(-p maverick --no-default-features)
 if [[ "$INSTALL_PROFILE" == control ]]; then WM_CARGO_ARGS+=(--features control-ipc); fi
