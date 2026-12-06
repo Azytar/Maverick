@@ -103,9 +103,9 @@ fn scroll_to_focused(state: &mut State, cfg: &Cfg, mi: usize, ws_i: usize) {
 /// preserve yet).
 fn follow_scroll(ws: &Workspace, cfg: &Cfg, wa: Rect, fs: FsCtx) -> f32 {
     if ws.overview {
-        overview_scroll(ws, cfg, wa, fs)
+        overview_scroll(ws, &cfg.layout(), wa, fs)
     } else {
-        ideal_scroll(ws, cfg, wa, fs)
+        ideal_scroll(ws, &cfg.layout(), wa, fs)
     }
 }
 
@@ -703,7 +703,7 @@ impl Command for ViewportZoom {
         }
         // Keep the focused column centered under the new zoom.
         if ws.layout == LayoutKind::Column {
-            ws.camera.retarget(ideal_scroll(ws, cfg, wa, fs));
+            ws.camera.retarget(ideal_scroll(ws, &cfg.layout(), wa, fs));
         }
         cmds.push(Effect::ArrangeMonitor(mi));
         CommandReport::with_event(
@@ -737,7 +737,7 @@ impl Command for PageSnap {
         if ws.layout != LayoutKind::Column || ws.columns.is_empty() {
             return CommandReport::new(cmds);
         }
-        let g = ribbon_geom(ws, cfg, wa, &fs);
+        let g = ribbon_geom(ws, &cfg.layout(), wa, &fs);
         // One visible-page worth of world space at the settled zoom. The
         // geometry subtracts `gaps_outer` into `g.wa`, and the screen projection
         // scales that already-inset width; using the outer workarea here would
@@ -1487,7 +1487,8 @@ impl Command for SetLayout {
             if self.0 == LayoutKind::Column {
                 let wa = state.monitors[mi].workarea;
                 let fs = fs_of(state, mi, ws_i);
-                let scroll = ideal_scroll(&state.monitors[mi].workspaces[ws_i], cfg, wa, fs);
+                let scroll =
+                    ideal_scroll(&state.monitors[mi].workspaces[ws_i], &cfg.layout(), wa, fs);
                 state.monitors[mi].workspaces[ws_i].camera.retarget(scroll);
             }
             cmds.push(Effect::ArrangeMonitor(mi));
@@ -1555,7 +1556,7 @@ impl Command for ViewWorkspace {
         let wa = state.monitors[mi].workarea;
         let scroll = ideal_scroll(
             &state.monitors[mi].workspaces[ws_idx],
-            cfg,
+            &cfg.layout(),
             wa,
             fs_of(state, mi, ws_idx),
         );
@@ -1665,7 +1666,7 @@ fn finish_view_switch(state: &mut State, cfg: &Cfg, mi: usize, from: usize) -> C
     let wa = state.monitors[mi].workarea;
     let scroll = ideal_scroll(
         &state.monitors[mi].workspaces[to],
-        cfg,
+        &cfg.layout(),
         wa,
         fs_of(state, mi, to),
     );
@@ -1975,7 +1976,7 @@ impl Command for GrowColumn {
             return CommandReport::new(cmds);
         }
 
-        let (_, gap_outer) = effective_gaps(ws, cfg);
+        let (_, gap_outer) = effective_gaps(ws, &cfg.layout());
         let usable_w = inset_workarea(wa, gap_outer).w;
         if usable_w == 0 {
             return CommandReport::new(cmds);
@@ -2041,7 +2042,7 @@ impl Command for GrowColumnForWindow {
             return CommandReport::new(Vec::new());
         }
         let wa = monitor.workarea;
-        let (_, gap_outer) = effective_gaps(&monitor.workspaces[ws_i], cfg);
+        let (_, gap_outer) = effective_gaps(&monitor.workspaces[ws_i], &cfg.layout());
         let usable_w = inset_workarea(wa, gap_outer).w;
         if usable_w == 0 {
             return CommandReport::new(Vec::new());
@@ -2346,7 +2347,7 @@ impl Command for MoveWindowToMonitor {
         let src_wa = state.monitors[mi].workarea;
         let src_scroll = ideal_scroll(
             &state.monitors[mi].workspaces[src_ws_real],
-            cfg,
+            &cfg.layout(),
             src_wa,
             fs_of(state, mi, src_ws_real),
         );
@@ -2356,7 +2357,7 @@ impl Command for MoveWindowToMonitor {
         let dst_wa = state.monitors[new_mi].workarea;
         let dst_scroll = ideal_scroll(
             &state.monitors[new_mi].workspaces[dst_ws],
-            cfg,
+            &cfg.layout(),
             dst_wa,
             fs_of(state, new_mi, dst_ws),
         );
@@ -2425,7 +2426,7 @@ fn enter_overview(state: &mut State, cfg: &Cfg, mi: usize) {
     crate::core::layout::arrange(
         state,
         mi,
-        cfg,
+        &cfg.layout(),
         &mut placements,
         &mut crate::core::layout::RibbonScratch::default(),
     );
@@ -2453,7 +2454,7 @@ fn enter_overview(state: &mut State, cfg: &Cfg, mi: usize) {
     ws.page_zoom = 1.0;
     ws.overview_scale = crate::core::layout::overview_entry_scale_for(
         ws,
-        cfg,
+        &cfg.layout(),
         workarea,
         &crate::core::layout::FsCtx::default(),
     );
@@ -2615,7 +2616,7 @@ impl Command for OverviewEnter {
         ws.viewport_mode = ViewportMode::Normal;
         ws.page_zoom = 1.0;
         let scroll = if layout == LayoutKind::Column {
-            ideal_scroll(ws, cfg, wa, fs)
+            ideal_scroll(ws, &cfg.layout(), wa, fs)
         } else {
             0.0
         };

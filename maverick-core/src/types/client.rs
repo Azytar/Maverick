@@ -139,7 +139,6 @@ impl SizeHints {
     }
 }
 
-
 /// What Maverick does with a window's fullscreen requests.
 ///
 /// Fullscreen *state* ("is it fullscreen right now?") is `WinFlags::FULLSCREEN`;

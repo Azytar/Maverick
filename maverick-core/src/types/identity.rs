@@ -16,7 +16,6 @@
 /// windows by id without stale-reference risk.
 pub type WindowId = u32;
 
-
 /// Stable logical identity of a **View**.
 ///
 /// # Contract

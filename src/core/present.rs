@@ -95,8 +95,8 @@ fn maximized_rect(tile: Rect, workarea: Rect, client: &crate::types::Client) -> 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::config::Cfg;
     use crate::types::{Client, LayoutKind, Monitor, Rect, State, ViewId, WinFlags, WindowId};
+    use maverick_core::config::LayoutConfig as Cfg;
 
     fn setup() -> (State, Cfg) {
         let mut state = State::new();
@@ -356,12 +356,12 @@ mod tests {
 #[cfg(test)]
 mod proptests {
     use super::*;
-    use crate::config::Cfg;
     use crate::core::layout::{arrange, Placements, RibbonScratch};
     use crate::types::{
         Client, Column, Edge, Focus, FullscreenPolicy, Monitor, Rect, SizeHints, State, ViewId,
         WinFlags, WindowId,
     };
+    use maverick_core::config::LayoutConfig as Cfg;
     use proptest::prelude::*;
 
     /// One window's presentation policy: what the overlay layer branches on,

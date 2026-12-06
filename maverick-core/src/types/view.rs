@@ -490,7 +490,6 @@ impl Workspace {
     }
 }
 
-
 #[cfg(test)]
 mod carousel_identity_tests {
     use super::*;

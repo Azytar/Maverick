@@ -293,7 +293,7 @@ mod unit_tests {
             arrange(
                 &engine.state,
                 0,
-                &engine.cfg,
+                &engine.cfg.layout(),
                 &mut placements,
                 &mut RibbonScratch::default(),
             );
@@ -320,7 +320,7 @@ mod unit_tests {
             arrange(
                 &engine.state,
                 0,
-                &engine.cfg,
+                &engine.cfg.layout(),
                 &mut placements,
                 &mut RibbonScratch::default(),
             );
@@ -396,7 +396,7 @@ mod unit_tests {
         arrange(
             &engine.state,
             mi,
-            &engine.cfg,
+            &engine.cfg.layout(),
             &mut placements,
             &mut RibbonScratch::default(),
         );
@@ -569,7 +569,7 @@ mod unit_tests {
         // the enlargement the viewport axis had been driving.
         let g = ribbon_geom(
             ws,
-            &engine.cfg,
+            &engine.cfg.layout(),
             engine.state.monitors[mi].workarea,
             &FsCtx::default(),
         );
@@ -613,7 +613,7 @@ mod unit_tests {
         arrange(
             &engine.state,
             engine.state.sel_mon,
-            &engine.cfg,
+            &engine.cfg.layout(),
             &mut out,
             &mut RibbonScratch::default(),
         );
@@ -631,7 +631,7 @@ mod unit_tests {
         let wa = engine.state.monitors[mi].workarea;
         let scroll = ideal_scroll(
             &engine.state.monitors[mi].workspaces[ws_i],
-            &engine.cfg,
+            &engine.cfg.layout(),
             wa,
             FsCtx::default(),
         );
@@ -679,7 +679,7 @@ mod unit_tests {
         let ws_i = engine.state.monitors[mi].active_index();
         let ws = &engine.state.monitors[mi].workspaces[ws_i];
         let wa = engine.state.monitors[mi].workarea;
-        ribbon_geom(ws, &engine.cfg, wa, &FsCtx::default()).alpha
+        ribbon_geom(ws, &engine.cfg.layout(), wa, &FsCtx::default()).alpha
     }
 
     /// The camera of the active View.
@@ -698,7 +698,7 @@ mod unit_tests {
         let ws = &engine.state.monitors[mi].workspaces[ws_i];
         let g = ribbon_geom(
             ws,
-            &engine.cfg,
+            &engine.cfg.layout(),
             engine.state.monitors[mi].workarea,
             &FsCtx::default(),
         );
@@ -752,31 +752,31 @@ mod unit_tests {
         // A fitting tile — and an empty or degenerate measurement — is the
         // target: Overview is never a no-op view.
         assert_eq!(
-            overview_entry_scale(&cfg, 1908, 1144.0),
+            overview_entry_scale(&cfg.layout(), 1908, 1144.0),
             DEFAULT_OVERVIEW_SCALE
         );
         assert_eq!(
-            overview_entry_scale(&cfg, 1908, 1908.0),
+            overview_entry_scale(&cfg.layout(), 1908, 1908.0),
             DEFAULT_OVERVIEW_SCALE
         );
         assert_eq!(
-            overview_entry_scale(&cfg, 1908, 0.0),
+            overview_entry_scale(&cfg.layout(), 1908, 0.0),
             DEFAULT_OVERVIEW_SCALE
         );
         assert_eq!(
-            overview_entry_scale(&cfg, 1908, -40.0),
+            overview_entry_scale(&cfg.layout(), 1908, -40.0),
             DEFAULT_OVERVIEW_SCALE
         );
         assert_eq!(
-            overview_entry_scale(&cfg, 1908, f32::NAN),
+            overview_entry_scale(&cfg.layout(), 1908, f32::NAN),
             DEFAULT_OVERVIEW_SCALE
         );
         assert_eq!(
-            overview_entry_scale(&cfg, 1908, f32::INFINITY),
+            overview_entry_scale(&cfg.layout(), 1908, f32::INFINITY),
             DEFAULT_OVERVIEW_SCALE
         );
         assert_eq!(
-            overview_entry_scale(&cfg, 0, 2500.0),
+            overview_entry_scale(&cfg.layout(), 0, 2500.0),
             DEFAULT_OVERVIEW_SCALE
         );
         // The fit rule only bites below the target: a tile needing 0.94 to fit
@@ -784,48 +784,48 @@ mod unit_tests {
         // least reduction that shows the tile the viewport opens on), and the
         // floor binds below that instead of the scale going lower.
         assert_eq!(
-            overview_entry_scale(&cfg, 1800, 1920.0),
+            overview_entry_scale(&cfg.layout(), 1800, 1920.0),
             DEFAULT_OVERVIEW_SCALE
         );
-        assert!((overview_entry_scale(&cfg, 1200, 1920.0) - 1200.0 / 1920.0).abs() < 1e-6);
-        assert_eq!(overview_entry_scale(&cfg, 220, 1920.0), 0.25);
+        assert!((overview_entry_scale(&cfg.layout(), 1200, 1920.0) - 1200.0 / 1920.0).abs() < 1e-6);
+        assert_eq!(overview_entry_scale(&cfg.layout(), 220, 1920.0), 0.25);
         // A floor above the target is contradictory: it normalizes to the
         // target instead of widening the entry back to the settled view, so a
         // `1.0` floor with the default `0.76` target still enters reduced.
         cfg.overview_zoom_min = 1.0;
         assert_eq!(
-            overview_entry_scale(&cfg, 220, 1920.0),
+            overview_entry_scale(&cfg.layout(), 220, 1920.0),
             DEFAULT_OVERVIEW_SCALE
         );
         assert_eq!(
-            overview_entry_scale(&cfg, 1908, 1144.0),
+            overview_entry_scale(&cfg.layout(), 1908, 1144.0),
             DEFAULT_OVERVIEW_SCALE
         );
         // The explicit full-size pair (`1.0 / 1.0`) is the only way to enter
         // at the settled scale: the target stands and the floor binds to it.
         cfg.overview_scale = 1.0;
-        assert_eq!(overview_entry_scale(&cfg, 220, 1920.0), 1.0);
-        assert_eq!(overview_entry_scale(&cfg, 1908, 1908.0), 1.0);
+        assert_eq!(overview_entry_scale(&cfg.layout(), 220, 1920.0), 1.0);
+        assert_eq!(overview_entry_scale(&cfg.layout(), 1908, 1908.0), 1.0);
         // A poisoned floor reads as the structural minimum, not as "no
         // zoom-out": the fit value stands, and only a fit below `ALPHA_MIN`
         // would be clamped.
         cfg.overview_zoom_min = f32::NAN;
-        assert!((overview_entry_scale(&cfg, 220, 1920.0) - 220.0 / 1920.0).abs() < 1e-6);
-        assert_eq!(overview_entry_scale(&cfg, 20, 1920.0), ALPHA_MIN);
+        assert!((overview_entry_scale(&cfg.layout(), 220, 1920.0) - 220.0 / 1920.0).abs() < 1e-6);
+        assert_eq!(overview_entry_scale(&cfg.layout(), 20, 1920.0), ALPHA_MIN);
         // A poisoned target falls back to the design point, never to the settled
         // view, and out-of-range values are clamped rather than trusted.
         cfg.overview_scale = f32::NAN;
         assert_eq!(
-            overview_entry_scale(&cfg, 1908, 1144.0),
+            overview_entry_scale(&cfg.layout(), 1908, 1144.0),
             DEFAULT_OVERVIEW_SCALE
         );
         cfg.overview_scale = 0.0;
         assert_eq!(
-            overview_entry_scale(&cfg, 1908, 1144.0),
+            overview_entry_scale(&cfg.layout(), 1908, 1144.0),
             DEFAULT_OVERVIEW_SCALE
         );
         cfg.overview_scale = 3.0;
-        assert_eq!(overview_entry_scale(&cfg, 1908, 1144.0), 1.0);
+        assert_eq!(overview_entry_scale(&cfg.layout(), 1908, 1144.0), 1.0);
     }
 
     /// The pair invariant `ALPHA_MIN <= floor <= target <= 1.0`, pinned
@@ -841,7 +841,7 @@ mod unit_tests {
         cfg.overview_scale = DEFAULT_OVERVIEW_SCALE;
         cfg.overview_zoom_min = 0.25;
         assert_eq!(
-            sanitized_overview_scales(&cfg),
+            sanitized_overview_scales(&cfg.layout()),
             (DEFAULT_OVERVIEW_SCALE, 0.25)
         );
         // Target 0.76 with the default floor: unchanged.
@@ -849,17 +849,17 @@ mod unit_tests {
         // target asked for survives a contradictory file.
         cfg.overview_zoom_min = 1.0;
         assert_eq!(
-            sanitized_overview_scales(&cfg),
+            sanitized_overview_scales(&cfg.layout()),
             (DEFAULT_OVERVIEW_SCALE, DEFAULT_OVERVIEW_SCALE)
         );
         // The explicit full-size pair passes through untouched.
         cfg.overview_scale = 1.0;
-        assert_eq!(sanitized_overview_scales(&cfg), (1.0, 1.0));
+        assert_eq!(sanitized_overview_scales(&cfg.layout()), (1.0, 1.0));
         // A floor below the target binds as documented.
         cfg.overview_scale = DEFAULT_OVERVIEW_SCALE;
         cfg.overview_zoom_min = 0.1;
         assert_eq!(
-            sanitized_overview_scales(&cfg),
+            sanitized_overview_scales(&cfg.layout()),
             (DEFAULT_OVERVIEW_SCALE, 0.1)
         );
         // Degenerate values never escape the structural bounds: non-finite
@@ -868,18 +868,18 @@ mod unit_tests {
         cfg.overview_scale = f32::NAN;
         cfg.overview_zoom_min = f32::NAN;
         assert_eq!(
-            sanitized_overview_scales(&cfg),
+            sanitized_overview_scales(&cfg.layout()),
             (DEFAULT_OVERVIEW_SCALE, ALPHA_MIN)
         );
         cfg.overview_scale = 0.0;
         cfg.overview_zoom_min = -2.0;
         assert_eq!(
-            sanitized_overview_scales(&cfg),
+            sanitized_overview_scales(&cfg.layout()),
             (DEFAULT_OVERVIEW_SCALE, ALPHA_MIN)
         );
         cfg.overview_scale = 3.0;
         cfg.overview_zoom_min = 9.0;
-        assert_eq!(sanitized_overview_scales(&cfg), (1.0, 1.0));
+        assert_eq!(sanitized_overview_scales(&cfg.layout()), (1.0, 1.0));
     }
 
     /// A floor below the target keeps its documented meaning end to end: the
@@ -894,13 +894,13 @@ mod unit_tests {
         cfg.overview_zoom_min = 0.1;
         // Fitting tile: the target stands.
         assert_eq!(
-            overview_entry_scale(&cfg, 1908, 1144.0),
+            overview_entry_scale(&cfg.layout(), 1908, 1144.0),
             DEFAULT_OVERVIEW_SCALE
         );
         // Tile needing 0.625: fitted exactly, above the floor.
-        assert!((overview_entry_scale(&cfg, 1200, 1920.0) - 1200.0 / 1920.0).abs() < 1e-6);
+        assert!((overview_entry_scale(&cfg.layout(), 1200, 1920.0) - 1200.0 / 1920.0).abs() < 1e-6);
         // Tile needing less than the floor: the floor binds.
-        assert_eq!(overview_entry_scale(&cfg, 100, 1920.0), 0.1);
+        assert_eq!(overview_entry_scale(&cfg.layout(), 100, 1920.0), 0.1);
         // And through the entering command the stored scale is that same
         // value while navigation keeps it: the effective scale does not drift
         // when the focus changes.
@@ -1064,7 +1064,7 @@ mod unit_tests {
         let ws_i = engine.state.monitors[mi].active_index();
         let g = ribbon_geom(
             &engine.state.monitors[mi].workspaces[ws_i],
-            &engine.cfg,
+            &engine.cfg.layout(),
             engine.state.monitors[mi].workarea,
             &FsCtx::default(),
         );
@@ -1380,7 +1380,8 @@ mod unit_tests {
             "Overview must not touch the layout's own geometry"
         );
         assert!(
-            (ribbon_geom(ws, &engine.cfg, wa, &FsCtx::default()).total_w - world_w).abs() <= 1.0
+            (ribbon_geom(ws, &engine.cfg.layout(), wa, &FsCtx::default()).total_w - world_w).abs()
+                <= 1.0
         );
         assert_eq!(ws.focus, focus_col, "Overview must not move focus");
         assert_eq!(
@@ -1560,25 +1561,25 @@ mod unit_tests {
         ws.overview = true;
         ws.overview_scale = 0.0;
         assert_eq!(
-            view_alpha(&ws, &cfg, 1908, 4000.0),
+            view_alpha(&ws, &cfg.layout(), 1908, 4000.0),
             DEFAULT_OVERVIEW_SCALE,
             "a zero Overview scale must read as the entry scale, not as the settled view"
         );
         ws.overview_scale = f32::NAN;
         assert_eq!(
-            view_alpha(&ws, &cfg, 1908, 4000.0),
+            view_alpha(&ws, &cfg.layout(), 1908, 4000.0),
             DEFAULT_OVERVIEW_SCALE,
             "a NaN Overview scale must not propagate"
         );
         ws.overview_scale = 0.01;
         assert_eq!(
-            view_alpha(&ws, &cfg, 1908, 4000.0),
+            view_alpha(&ws, &cfg.layout(), 1908, 4000.0),
             ALPHA_MIN,
             "a positive scale below the floor must clamp to it"
         );
         ws.overview_scale = 0.5;
         assert_eq!(
-            view_alpha(&ws, &cfg, 1908, 4000.0),
+            view_alpha(&ws, &cfg.layout(), 1908, 4000.0),
             0.5,
             "a healthy stored scale projects verbatim"
         );
@@ -1586,13 +1587,13 @@ mod unit_tests {
         ws.viewport_mode = ViewportMode::Zoomed;
         ws.page_zoom = -3.0;
         assert_eq!(
-            view_alpha(&ws, &cfg, 1908, 4000.0),
+            view_alpha(&ws, &cfg.layout(), 1908, 4000.0),
             ALPHA_MIN,
             "a negative page zoom must floor"
         );
         ws.page_zoom = 2.5;
         assert_eq!(
-            view_alpha(&ws, &cfg, 1908, 4000.0),
+            view_alpha(&ws, &cfg.layout(), 1908, 4000.0),
             2.5,
             "the enlargement axis has no upper clamp"
         );
@@ -1817,7 +1818,7 @@ mod unit_tests {
         );
         let want = ideal_scroll(
             ws,
-            &engine.cfg,
+            &engine.cfg.layout(),
             engine.state.monitors[mi].workarea,
             FsCtx::default(),
         );
@@ -2506,7 +2507,7 @@ mod unit_tests {
         arrange(
             &engine.state,
             0,
-            &engine.cfg,
+            &engine.cfg.layout(),
             &mut placements,
             &mut RibbonScratch::default(),
         );
@@ -2589,7 +2590,7 @@ mod unit_tests {
         arrange(
             &engine.state,
             0,
-            &engine.cfg,
+            &engine.cfg.layout(),
             &mut p,
             &mut RibbonScratch::default(),
         );
@@ -2668,7 +2669,7 @@ mod unit_tests {
         crate::core::layout::arrange(
             &engine.state,
             mi,
-            &engine.cfg,
+            &engine.cfg.layout(),
             &mut p,
             &mut RibbonScratch::default(),
         );
@@ -2750,7 +2751,7 @@ mod unit_tests {
         crate::core::layout::arrange(
             &engine.state,
             mi,
-            &engine.cfg,
+            &engine.cfg.layout(),
             &mut p,
             &mut RibbonScratch::default(),
         );
@@ -2815,7 +2816,7 @@ mod unit_tests {
                 let wa = engine.state.monitors[mi].workarea;
                 let scroll = ideal_scroll(
                     &engine.state.monitors[mi].workspaces[0],
-                    &cfg,
+                    &cfg.layout(),
                     wa,
                     FsCtx::default(),
                 );
@@ -2824,7 +2825,7 @@ mod unit_tests {
                 arrange(
                     &engine.state,
                     mi,
-                    &cfg,
+                    &cfg.layout(),
                     &mut placements,
                     &mut RibbonScratch::default(),
                 );
@@ -2871,7 +2872,7 @@ mod unit_tests {
                 let wa = engine.state.monitors[mi].workarea;
                 let scroll = ideal_scroll(
                     &engine.state.monitors[mi].workspaces[0],
-                    &cfg,
+                    &cfg.layout(),
                     wa,
                     FsCtx::default(),
                 );
@@ -2880,7 +2881,7 @@ mod unit_tests {
                 arrange(
                     &engine.state,
                     mi,
-                    &cfg,
+                    &cfg.layout(),
                     &mut placements,
                     &mut RibbonScratch::default(),
                 );
@@ -2933,7 +2934,7 @@ mod unit_tests {
                 let wa = engine.state.monitors[mi].workarea;
                 let scroll = ideal_scroll(
                     &engine.state.monitors[mi].workspaces[0],
-                    &cfg,
+                    &cfg.layout(),
                     wa,
                     FsCtx::default(),
                 );
@@ -2942,13 +2943,13 @@ mod unit_tests {
                 arrange(
                     &engine.state,
                     mi,
-                    &cfg,
+                    &cfg.layout(),
                     &mut placements,
                     &mut RibbonScratch::default(),
                 );
 
                 let ws = &engine.state.monitors[mi].workspaces[0];
-                let extents = column_screen_extents(ws, &cfg, wa, &FsCtx::default());
+                let extents = column_screen_extents(ws, &cfg.layout(), wa, &FsCtx::default());
                 assert_eq!(extents.len(), n, "n={n} focus={focus}");
                 for (i, &(l, r)) in extents.iter().enumerate() {
                     let (_, geom, _bw) = placements[i]; // placements are pushed in column order
@@ -2978,7 +2979,7 @@ mod unit_tests {
         let wa = engine.state.monitors[mi].workarea;
         let scroll = ideal_scroll(
             &engine.state.monitors[mi].workspaces[0],
-            &cfg,
+            &cfg.layout(),
             wa,
             FsCtx::default(),
         );
@@ -2987,7 +2988,7 @@ mod unit_tests {
         arrange(
             &engine.state,
             mi,
-            &cfg,
+            &cfg.layout(),
             &mut placements,
             &mut RibbonScratch::default(),
         );
@@ -3017,7 +3018,7 @@ mod unit_tests {
         // reserves — strictly narrower than the settled tile.
         let ws = &engine.state.monitors[mi].workspaces[0];
         assert_eq!(ws.overview_scale, DEFAULT_OVERVIEW_SCALE);
-        let g = ribbon_geom(ws, &cfg, wa, &FsCtx::default());
+        let g = ribbon_geom(ws, &cfg.layout(), wa, &FsCtx::default());
         assert!((g.alpha - DEFAULT_OVERVIEW_SCALE).abs() < 1e-5);
         let (_, world_w) = g.cols[ws.focus.column_idx.min(g.cols.len() - 1)];
         let frame = 2.0 * cfg.border_w as f32;
@@ -3080,7 +3081,7 @@ mod unit_tests {
         let wa = engine.state.monitors[mi].workarea;
         let scroll = ideal_scroll(
             &engine.state.monitors[mi].workspaces[0],
-            &cfg,
+            &cfg.layout(),
             wa,
             FsCtx::default(),
         );
@@ -3089,7 +3090,7 @@ mod unit_tests {
         arrange(
             &engine.state,
             mi,
-            &cfg,
+            &cfg.layout(),
             &mut placements,
             &mut RibbonScratch::default(),
         );
@@ -3274,7 +3275,7 @@ mod unit_tests {
         }
         let s1 = ideal_scroll(
             &engine.state.monitors[mi].workspaces[1],
-            &cfg,
+            &cfg.layout(),
             wa,
             FsCtx::default(),
         );
@@ -3286,7 +3287,7 @@ mod unit_tests {
         // Pure function of the passed workspace: independent of which is active.
         let s1b = ideal_scroll(
             &engine.state.monitors[mi].workspaces[1],
-            &cfg,
+            &cfg.layout(),
             wa,
             FsCtx::default(),
         );
@@ -3294,7 +3295,7 @@ mod unit_tests {
         // The empty active workspace yields 0.
         let s0 = ideal_scroll(
             &engine.state.monitors[mi].workspaces[0],
-            &cfg,
+            &cfg.layout(),
             wa,
             FsCtx::default(),
         );
@@ -4455,7 +4456,13 @@ mod unit_tests {
         // And it must project to the full inner width.
         let mut out = crate::core::layout::Placements::new();
         let mut scratch = crate::core::layout::RibbonScratch::default();
-        crate::core::layout::arrange(&engine.state, mi, &engine.cfg, &mut out, &mut scratch);
+        crate::core::layout::arrange(
+            &engine.state,
+            mi,
+            &engine.cfg.layout(),
+            &mut out,
+            &mut scratch,
+        );
         let bw = engine.cfg.border_w;
         let win2 = out.iter().find(|(id, _, _)| *id == 2).unwrap();
         assert_eq!(
@@ -4576,7 +4583,7 @@ mod unit_tests {
         );
         let scroll = ideal_scroll(
             &engine.state.monitors[mi].workspaces[0],
-            &cfg,
+            &cfg.layout(),
             wa,
             fs.clone(),
         );
@@ -4585,14 +4592,18 @@ mod unit_tests {
         arrange(
             &engine.state,
             mi,
-            &cfg,
+            &cfg.layout(),
             &mut p,
             &mut RibbonScratch::default(),
         );
 
         // `column_screen_extents` must agree with the arrange placement of the fs col.
-        let extents =
-            column_screen_extents(&engine.state.monitors[mi].workspaces[0], &cfg, wa, &fs);
+        let extents = column_screen_extents(
+            &engine.state.monitors[mi].workspaces[0],
+            &cfg.layout(),
+            wa,
+            &fs,
+        );
         let (_, rect, _) = p.iter().find(|e| e.0 == 1).copied().unwrap();
         let (el, er) = extents[0];
         assert!(
@@ -4909,7 +4920,12 @@ mod unit_tests {
             &engine.state.monitors[mi].workspaces[ws_i],
             engine.state.monitors[mi].screen,
         );
-        let scroll = ideal_scroll(&engine.state.monitors[mi].workspaces[ws_i], &cfg, wa, fs);
+        let scroll = ideal_scroll(
+            &engine.state.monitors[mi].workspaces[ws_i],
+            &cfg.layout(),
+            wa,
+            fs,
+        );
         engine.state.monitors[mi].workspaces[ws_i]
             .camera
             .snap(scroll);
@@ -4917,7 +4933,7 @@ mod unit_tests {
         arrange(
             &engine.state,
             mi,
-            &cfg,
+            &cfg.layout(),
             &mut p,
             &mut RibbonScratch::default(),
         );
@@ -5313,7 +5329,7 @@ mod unit_tests {
         // are enlarged (alpha > 1), independent of the Overview zoom.
         let wa = engine.state.monitors[mi].workarea;
         let fs = fs_ctx(&engine.state.clients, ws, engine.state.monitors[mi].screen);
-        let g = ribbon_geom(ws, &engine.cfg, wa, &fs);
+        let g = ribbon_geom(ws, &engine.cfg.layout(), wa, &fs);
         assert!(
             g.alpha > 1.0,
             "a zoomed viewport must enlarge the ribbon (alpha > 1)"
@@ -5676,8 +5692,8 @@ mod unit_tests {
                 let mut p2 = Placements::new();
                 let mut r1 = RibbonScratch::default();
                 let mut r2 = RibbonScratch::default();
-                arrange(&engine.state, mi, &engine.cfg, &mut p1, &mut r1);
-                arrange(&engine.state, mi, &engine.cfg, &mut p2, &mut r2);
+                arrange(&engine.state, mi, &engine.cfg.layout(), &mut p1, &mut r1);
+                arrange(&engine.state, mi, &engine.cfg.layout(), &mut p2, &mut r2);
                 let mut v1: Vec<(WindowId, Rect, u32)> =
                     p1.iter().map(|(w, r, b)| (*w, *r, *b)).collect();
                 let mut v2: Vec<(WindowId, Rect, u32)> =
@@ -6844,7 +6860,7 @@ mod unit_tests {
         arrange(
             &engine.state,
             mi,
-            &engine.cfg,
+            &engine.cfg.layout(),
             &mut placements,
             &mut RibbonScratch::default(),
         );
@@ -7437,7 +7453,7 @@ mod unit_tests {
         crate::core::layout::arrange(
             &engine.state,
             mi,
-            &engine.cfg,
+            &engine.cfg.layout(),
             &mut p,
             &mut RibbonScratch::default(),
         );
@@ -8536,7 +8552,7 @@ mod unit_tests {
         crate::core::layout::arrange(
             &engine.state,
             mi,
-            &engine.cfg,
+            &engine.cfg.layout(),
             &mut p,
             &mut RibbonScratch::default(),
         );
@@ -10292,7 +10308,7 @@ mod unit_tests {
                         let m = &engine.state.monitors[mi];
                         let ws = &m.workspaces[aws];
                         let fs = crate::core::layout::fs_ctx(&engine.state.clients, ws, m.screen);
-                        crate::core::layout::ideal_scroll(ws, &engine.cfg, m.workarea, fs)
+                        crate::core::layout::ideal_scroll(ws, &engine.cfg.layout(), m.workarea, fs)
                     };
                     let m = &mut engine.state.monitors[mi];
                     m.workspaces[aws].camera.position = scroll;
@@ -11398,7 +11414,7 @@ mod unit_tests {
             arrange(
                 &engine.state,
                 0,
-                &engine.cfg,
+                &engine.cfg.layout(),
                 &mut placements,
                 &mut RibbonScratch::default(),
             );

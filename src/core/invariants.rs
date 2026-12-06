@@ -73,7 +73,7 @@ fn apply_settled(
     arrange(
         &engine.state,
         mi,
-        &engine.cfg,
+        &engine.cfg.layout(),
         &mut placements,
         &mut RibbonScratch::default(),
     );
@@ -112,7 +112,7 @@ fn settle_on_column(
     {
         let ws = &mut engine.state.monitors[mi].workspaces[ws_i];
         ws.focus.column_idx = ci;
-        ws.camera.position = ideal_scroll(ws, &engine.cfg, wa, fs);
+        ws.camera.position = ideal_scroll(ws, &engine.cfg.layout(), wa, fs);
     }
     // The real backend also moves focus to the clicked window (this drives the
     // accordion boost that `ideal_scroll`/`column_screen_extents` read), so the
@@ -187,7 +187,7 @@ fn focus_step(
         );
         engine.state.monitors[m].workspaces[ws_i].camera.position = ideal_scroll(
             &engine.state.monitors[m].workspaces[ws_i],
-            &engine.cfg,
+            &engine.cfg.layout(),
             wa,
             fs,
         );
@@ -624,7 +624,7 @@ fn settled_follows_target_at_rest() {
     arrange(
         &engine.state,
         mi,
-        &engine.cfg,
+        &engine.cfg.layout(),
         &mut settled,
         &mut RibbonScratch::default(),
     );
@@ -675,7 +675,7 @@ fn focus_none_is_safe() {
         arrange(
             &engine.state,
             mi,
-            &engine.cfg,
+            &engine.cfg.layout(),
             &mut placements,
             &mut RibbonScratch::default(),
         );
@@ -823,7 +823,7 @@ fn input_hittest_matches_settled_geom() {
     let wa = engine.state.monitors[mi].workarea;
     let extents = column_screen_extents(
         ws,
-        &engine.cfg,
+        &engine.cfg.layout(),
         wa,
         &fs_ctx(&engine.state.clients, ws, engine.state.monitors[mi].screen),
     );
@@ -833,7 +833,7 @@ fn input_hittest_matches_settled_geom() {
     // same projection `ribbon_geom` uses.
     let _g = ribbon_geom(
         ws,
-        &engine.cfg,
+        &engine.cfg.layout(),
         wa,
         &fs_ctx(&engine.state.clients, ws, engine.state.monitors[mi].screen),
     );
@@ -890,7 +890,7 @@ fn retarget_and_settle(
     );
     {
         let ws = &mut engine.state.monitors[mi].workspaces[ws_i];
-        ws.camera.position = ideal_scroll(ws, &engine.cfg, wa, fs);
+        ws.camera.position = ideal_scroll(ws, &engine.cfg.layout(), wa, fs);
     }
     apply_settled(engine, mi)
 }
@@ -1065,7 +1065,7 @@ fn layout_switch_with_displaced_camera_recenters_focused_column() {
     let wa = engine.state.monitors[mi].workarea;
     let expected = ideal_scroll(
         &engine.state.monitors[mi].workspaces[ws_i],
-        &engine.cfg,
+        &engine.cfg.layout(),
         wa,
         fs,
     );

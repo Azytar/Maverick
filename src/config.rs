@@ -20,6 +20,8 @@
 
 use std::path::Path;
 
+use maverick_core::config::LayoutConfig;
+
 use crate::types::{Action, Dir, LayoutKind};
 
 /// Root window-manager configuration, built from [`compiled_config`] and an
@@ -113,23 +115,43 @@ pub struct Cfg {
     pub honor_initial_state: bool,
 }
 
+impl Cfg {
+    /// Project the layout-relevant fields into the domain's small config.
+    ///
+    /// The geometry engine receives this value, never `Cfg` itself, so a new
+    /// application option cannot silently become a layout input.
+    pub fn layout(&self) -> LayoutConfig {
+        LayoutConfig {
+            border_w: self.border_w,
+            gaps_inner: self.gaps_inner,
+            gaps_outer: self.gaps_outer,
+            smart_gaps: self.smart_gaps,
+            column_width: self.column_width,
+            accordion_boost: self.accordion_boost,
+            overview_zoom_min: self.overview_zoom_min,
+            overview_scale: self.overview_scale,
+        }
+    }
+}
+
 impl Default for Cfg {
     /// Minimal config with no keybinds/rules — intended for tests and as a
     /// safe baseline. The real runtime config is built by `load_config`.
     fn default() -> Self {
+        let layout = LayoutConfig::default();
         Cfg {
-            border_w: 0,
-            gaps_inner: 4,
-            gaps_outer: 8,
-            smart_gaps: false,
+            border_w: layout.border_w,
+            gaps_inner: layout.gaps_inner,
+            gaps_outer: layout.gaps_outer,
+            smart_gaps: layout.smart_gaps,
             corner_radius: 0,
             n_tags: 9,
-            column_width: 0.6,
+            column_width: layout.column_width,
             focus_mouse: false,
             warp_cursor: false,
-            accordion_boost: 0.0,
-            overview_zoom_min: 0.25,
-            overview_scale: crate::core::layout::DEFAULT_OVERVIEW_SCALE,
+            accordion_boost: layout.accordion_boost,
+            overview_zoom_min: layout.overview_zoom_min,
+            overview_scale: layout.overview_scale,
             col_normal: 0x45475a,
             col_focused: 0x89b4fa,
             col_urgent: 0xf38ba8,

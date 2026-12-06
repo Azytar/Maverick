@@ -335,7 +335,6 @@ impl Monitor {
     }
 }
 
-
 #[cfg(test)]
 mod reservation_tests {
     use super::*;

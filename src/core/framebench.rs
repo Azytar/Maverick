@@ -151,7 +151,7 @@ mod frame_alloc_tests {
     /// Allocations performed by one arrange.
     fn allocs_per_frame(n_windows: u32) -> u64 {
         let state = ribbon(n_windows);
-        let cfg = Cfg::default();
+        let cfg = Cfg::default().layout();
         let mut out: Placements = Placements::new();
         let mut scratch = RibbonScratch::default();
 
@@ -182,7 +182,7 @@ mod frame_alloc_tests {
     /// reconcile rather than first-frame growth or a real geometry change.
     fn reconcile_allocs_per_frame(n_windows: u32) -> u64 {
         let state = ribbon(n_windows);
-        let cfg = Cfg::default();
+        let cfg = Cfg::default().layout();
         let mut placements: Placements = Placements::new();
         let mut scratch = RibbonScratch::default();
 

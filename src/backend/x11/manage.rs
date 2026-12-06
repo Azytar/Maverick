@@ -575,7 +575,7 @@ impl WindowManager {
                 );
                 let scroll = ideal_scroll(
                     &self.engine.state.monitors[mon_i].workspaces[ws_i],
-                    &self.engine.cfg,
+                    &self.engine.cfg.layout(),
                     wa,
                     fs,
                 );
@@ -817,7 +817,7 @@ impl WindowManager {
             );
             let scroll = ideal_scroll(
                 &self.engine.state.monitors[mon_i].workspaces[ws_i],
-                &self.engine.cfg,
+                &self.engine.cfg.layout(),
                 wa,
                 fs,
             );

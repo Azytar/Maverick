@@ -20,7 +20,13 @@
 
 use std::collections::HashMap;
 
-use crate::config::Cfg;
+use maverick_core::config::LayoutConfig;
+
+// Kept at their historical paths for callers that name the layout policy
+// constants directly; the domain config module is the authority.
+pub(crate) use maverick_core::config::ALPHA_MIN;
+pub use maverick_core::config::DEFAULT_OVERVIEW_SCALE;
+
 use crate::types::{
     Client, LayoutKind, Monitor, Rect, SizeHints, State, ViewportMode, WindowId, Workspace,
 };
@@ -52,7 +58,7 @@ impl RibbonScratch {
     pub(crate) fn ribbon_geom(
         &mut self,
         ws: &Workspace,
-        cfg: &Cfg,
+        cfg: &LayoutConfig,
         workarea: Rect,
         fs: &FsCtx,
     ) -> RibbonGeom<'_> {
@@ -172,7 +178,7 @@ pub(crate) const MAX_CFG_GAP: i32 = 1_000_000;
 /// keeps the numbers sane so the workarea-aware gap reduction in
 /// `arrange_columns` can do its real job: preserve the user's intent (big gaps)
 /// while guaranteeing valid geometry.
-pub(crate) fn effective_gaps(ws: &Workspace, cfg: &Cfg) -> (i32, i32) {
+pub(crate) fn effective_gaps(ws: &Workspace, cfg: &LayoutConfig) -> (i32, i32) {
     if cfg.smart_gaps && count_tiled(ws) <= 1 && ws.floats.is_empty() {
         return (0, 0);
     }
@@ -210,7 +216,7 @@ pub(crate) fn effective_gaps(ws: &Workspace, cfg: &Cfg) -> (i32, i32) {
 pub fn arrange(
     state: &State,
     mon_idx: usize,
-    cfg: &Cfg,
+    cfg: &LayoutConfig,
     out: &mut Placements,
     scratch: &mut RibbonScratch,
 ) {
@@ -243,7 +249,7 @@ pub fn arrange(
 pub(crate) fn arrange_logical(
     state: &State,
     mi: usize,
-    cfg: &Cfg,
+    cfg: &LayoutConfig,
     out: &mut Placements,
     scratch: &mut RibbonScratch,
 ) {
@@ -265,7 +271,7 @@ pub(crate) fn arrange_logical(
 fn arrange_overview(
     state: &State,
     mi: usize,
-    cfg: &Cfg,
+    cfg: &LayoutConfig,
     out: &mut Placements,
     scratch: &mut RibbonScratch,
 ) {
@@ -377,7 +383,7 @@ pub(crate) struct RibbonGeomOwned {
 /// should use [`RibbonScratch::ribbon_geom`] with a reused buffer instead.
 pub(crate) fn ribbon_geom(
     ws: &Workspace,
-    cfg: &Cfg,
+    cfg: &LayoutConfig,
     workarea: Rect,
     fs: &FsCtx,
 ) -> RibbonGeomOwned {
@@ -392,30 +398,6 @@ pub(crate) fn ribbon_geom(
     }
 }
 
-/// Floor for the view scale (`alpha`).
-///
-/// Below this the projection's own `.max(1.0)` floors take over: every tile
-/// collapses to a 1 px block, which describes nothing about the layout and
-/// cannot be clicked. Both the Overview zoom-out and the viewport zoom read
-/// this floor through [`view_alpha`], so the two axes cannot disagree about how
-/// small the workspace may be projected.
-pub(crate) const ALPHA_MIN: f32 = 0.05;
-
-/// The scale Overview is entered at unless the configuration says otherwise.
-///
-/// This is the default of `Cfg::overview_scale` and the fallback a poisoned
-/// configuration value reads as. It is a *target*, not a floor: it is the
-/// number the entry tries for first, and the only thing that may move it is a
-/// focused tile that would not fit even at this scale.
-///
-/// `0.76` is chosen so the entry projection is unmistakably not the settled
-/// view while still showing the focused tile complete with a useful sliver of
-/// its neighbour: a column is a fraction of the workarea, so at `0.76` a tile
-/// occupies roughly three quarters of the height and less than half the width,
-/// which leaves the next column visible beside it. That is the "ribbon" the
-/// mode exists to navigate.
-pub const DEFAULT_OVERVIEW_SCALE: f32 = 0.76;
-
 /// The validated Overview scale pair `(target, floor)`, enforcing the
 /// invariant `ALPHA_MIN <= floor <= target <= 1.0`.
 ///
@@ -427,7 +409,7 @@ pub const DEFAULT_OVERVIEW_SCALE: f32 = 0.76;
 /// the reduction the target asked for: the floor is pulled down to the target
 /// instead of the entry clamping up to the floor. A valid `1.0 / 1.0` pair
 /// still yields `(1.0, 1.0)` — the explicit way to ask for no reduction.
-pub fn sanitized_overview_scales(cfg: &Cfg) -> (f32, f32) {
+pub fn sanitized_overview_scales(cfg: &LayoutConfig) -> (f32, f32) {
     let target = sanitize_overview_target(cfg.overview_scale);
     let floor = if cfg.overview_zoom_min.is_finite() {
         cfg.overview_zoom_min.clamp(ALPHA_MIN, 1.0)
@@ -483,7 +465,7 @@ pub fn sanitized_overview_scales(cfg: &Cfg) -> (f32, f32) {
 /// camera scale, captured on entry or derived from the initial layout, and
 /// `workarea_w` the gap-inset workarea width. Both come from the same table
 /// [`ribbon_geom_into`] builds; see [`overview_entry_scale_for`].
-pub fn overview_entry_scale(cfg: &Cfg, workarea_w: u32, focused_world_w: f32) -> f32 {
+pub fn overview_entry_scale(cfg: &LayoutConfig, workarea_w: u32, focused_world_w: f32) -> f32 {
     // The target is the point of the mode, so a value that cannot be used at
     // all falls back to the design point rather than to the settled view: an
     // Overview that silently entered at `1.0` would be invisible.
@@ -530,7 +512,12 @@ fn sanitize_overview_target(scale: f32) -> f32 {
 /// changes the camera scale rather than the application's viewport. With no
 /// captured rectangle, the column weight supplies the initial layout width.
 /// Empty Views use the configured scale. This function performs no X11 work.
-pub fn overview_entry_scale_for(ws: &Workspace, cfg: &Cfg, workarea: Rect, fs: &FsCtx) -> f32 {
+pub fn overview_entry_scale_for(
+    ws: &Workspace,
+    cfg: &LayoutConfig,
+    workarea: Rect,
+    fs: &FsCtx,
+) -> f32 {
     // Same inset as `ribbon_geom_into`: the tile is fitted into the area the
     // projection anchors geometry to, not the area that area was derived from.
     // `gaps_outer` is user config crossing the u32→i32 boundary, so it takes
@@ -583,7 +570,12 @@ pub fn overview_entry_scale_for(ws: &Workspace, cfg: &Cfg, workarea: Rect, fs: &
 /// restore, since nothing else can write one) reads as the configured entry
 /// scale, not as the settled view: the mode is on, so it must still look like
 /// Overview.
-pub(crate) fn view_alpha(ws: &Workspace, cfg: &Cfg, _workarea_w: u32, _world_w: f32) -> f32 {
+pub(crate) fn view_alpha(
+    ws: &Workspace,
+    cfg: &LayoutConfig,
+    _workarea_w: u32,
+    _world_w: f32,
+) -> f32 {
     if ws.viewport_mode == ViewportMode::Zoomed {
         ws.page_zoom.max(ALPHA_MIN)
     } else if ws.overview {
@@ -628,7 +620,7 @@ pub(crate) fn inset_workarea(workarea: Rect, gap_outer: i32) -> Rect {
 /// the column count on one monitor is reused (never re-grown) on every other.
 pub(crate) fn ribbon_geom_into<'s>(
     ws: &Workspace,
-    cfg: &Cfg,
+    cfg: &LayoutConfig,
     workarea: Rect,
     fs: &FsCtx,
     cols: &'s mut Vec<(f32, f32)>,
@@ -726,7 +718,7 @@ pub(crate) const MAX_CFG_BORDER: i32 = 1_000_000;
 /// and every emitted rectangle a valid one. The clamped value is also the one
 /// reported in [`Placements`], so a window is always configured with the border
 /// its geometry was computed from.
-fn effective_border_w(cfg: &Cfg) -> u32 {
+fn effective_border_w(cfg: &LayoutConfig) -> u32 {
     cfg.border_w.min(MAX_CFG_BORDER as u32)
 }
 
@@ -745,7 +737,7 @@ fn arrange_columns(
     state: &State,
     mon: &Monitor,
     ws: &Workspace,
-    cfg: &Cfg,
+    cfg: &LayoutConfig,
     out: &mut Placements,
     scratch: &mut RibbonScratch,
 ) {
@@ -924,7 +916,7 @@ fn arrange_columns(
 #[cfg(test)]
 pub(crate) fn column_screen_extents(
     ws: &Workspace,
-    cfg: &Cfg,
+    cfg: &LayoutConfig,
     workarea: Rect,
     fs: &FsCtx,
 ) -> Vec<(f32, f32)> {
@@ -939,7 +931,7 @@ pub(crate) fn column_screen_extents(
 #[cfg(test)]
 pub(crate) fn column_screen_extents_into(
     ws: &Workspace,
-    cfg: &Cfg,
+    cfg: &LayoutConfig,
     workarea: Rect,
     fs: &FsCtx,
     out: &mut Vec<(f32, f32)>,
@@ -968,7 +960,7 @@ pub(crate) fn column_screen_extents_into(
 /// centering). Takes the explicit workspace and its real `workarea`, so it
 /// always targets the workspace the caller intends (not `mon.ws()`, which may
 /// be a different, active one).
-pub fn ideal_scroll(ws: &Workspace, cfg: &Cfg, workarea: Rect, fs: FsCtx) -> f32 {
+pub fn ideal_scroll(ws: &Workspace, cfg: &LayoutConfig, workarea: Rect, fs: FsCtx) -> f32 {
     let g = ribbon_geom(ws, cfg, workarea, &fs);
     if g.cols.is_empty() {
         return 0.0;
@@ -1023,9 +1015,9 @@ pub fn ideal_scroll(ws: &Workspace, cfg: &Cfg, workarea: Rect, fs: FsCtx) -> f32
 /// screen, not visible in world space. A column wider than the workarea can
 /// never be fully visible; the fallback centers it, which still overlaps it.
 ///
-/// Pure over `(&Workspace, &Cfg, Rect, FsCtx)`: no X11, writes nothing. The
+/// Pure over `(&Workspace, &LayoutConfig, Rect, FsCtx)`: no X11, writes nothing. The
 /// caller retargets the camera with the answer.
-pub fn overview_scroll(ws: &Workspace, cfg: &Cfg, workarea: Rect, fs: FsCtx) -> f32 {
+pub fn overview_scroll(ws: &Workspace, cfg: &LayoutConfig, workarea: Rect, fs: FsCtx) -> f32 {
     let g = ribbon_geom(ws, cfg, workarea, &fs);
     if g.cols.is_empty() {
         return ws.camera.position;
@@ -1401,8 +1393,10 @@ pub(crate) fn fixed_size_hints(h: &SizeHints) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::config::Cfg;
+    // The tests configure layout in isolation; alias the domain config so their
+    // field-level fixtures read exactly as they did against the full `Cfg`.
     use crate::types::{Client, Column, Edge, Focus, Monitor, Rect, ViewId, WinFlags};
+    use maverick_core::config::LayoutConfig as Cfg;
 
     /// Build a one-monitor state whose workarea is optionally inset on the left
     /// by a dock strut, with a single fullscreen window in a sole column.
@@ -1730,11 +1724,10 @@ mod tests {
         );
 
         // Apply the layout change through the real command.
-        let mut cfg = Cfg::default();
         crate::core::commands::Command::execute(
             &mut crate::core::commands::SetLayout(LayoutKind::Column),
             &mut state,
-            &mut cfg,
+            &mut crate::config::Cfg::default(),
         );
 
         let after = (
@@ -2387,6 +2380,7 @@ mod tests {
 mod proptests {
     use super::*;
     use crate::types::{Client, Column, Edge, Focus, Monitor, Rect, State, ViewId, WinFlags};
+    use maverick_core::config::LayoutConfig as Cfg;
     use proptest::prelude::*;
 
     /// A screen rect spanning the shapes a `RandR` report can produce: a
@@ -3574,10 +3568,10 @@ mod proptests {
 ///   the placement agree afterwards.
 #[cfg(test)]
 mod cross_monitor_float {
-    use crate::config::Cfg;
     use crate::core::commands::{Command, MoveWindowToMonitor};
     use crate::core::layout::{arrange, Placements, RibbonScratch};
     use crate::types::{Client, Dir, LayoutKind, Monitor, Rect, State, ViewId, WinFlags, WindowId};
+    use maverick_core::config::LayoutConfig as Cfg;
     use proptest::prelude::*;
 
     /// Run a full `arrange` for `mon_idx` and return the rects it produced.
@@ -3728,7 +3722,8 @@ mod cross_monitor_float {
         let before = state.clients[&7].geom;
         assert_eq!(state.clients[&7].monitor, 0);
 
-        let report = MoveWindowToMonitor(7, Dir::Right).execute(&mut state, &mut Cfg::default());
+        let report = MoveWindowToMonitor(7, Dir::Right)
+            .execute(&mut state, &mut crate::config::Cfg::default());
         assert!(
             !report.effects.is_empty(),
             "the move must be reported as work done"

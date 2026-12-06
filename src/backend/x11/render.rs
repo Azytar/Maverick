@@ -619,7 +619,7 @@ impl WindowManager {
         arrange(
             &self.engine.state,
             mon_idx,
-            &self.engine.cfg,
+            &self.engine.cfg.layout(),
             &mut self.desired,
             &mut self.ribbon_scratch,
         );
@@ -3282,7 +3282,7 @@ mod tests {
         arrange(
             state,
             mon_idx,
-            cfg,
+            &cfg.layout(),
             &mut placements,
             &mut RibbonScratch::default(),
         );

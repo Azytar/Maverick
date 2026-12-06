@@ -54,14 +54,16 @@
 
 pub mod action;
 pub mod capability;
+pub mod config;
 pub mod desired;
 pub mod effect;
 pub mod event;
 pub mod navigation;
 pub mod types;
 
-pub use event::{CommandReport, Event, EventBus, EventHandler};
+pub use config::LayoutConfig;
 pub use effect::Effect;
+pub use event::{CommandReport, Event, EventBus, EventHandler};
 
 pub use types::{
     Action, Camera, Carousel, Client, Column, Dir, Edge, Focus, FullscreenPolicy,

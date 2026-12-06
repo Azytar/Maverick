@@ -430,7 +430,7 @@ impl WindowManager {
             crate::core::layout::arrange_logical(
                 &self.engine.state,
                 mi,
-                &self.engine.cfg,
+                &self.engine.cfg.layout(),
                 &mut logical,
                 &mut self.ribbon_scratch,
             );
@@ -453,7 +453,7 @@ impl WindowManager {
         arrange(
             &self.engine.state,
             mi,
-            &self.engine.cfg,
+            &self.engine.cfg.layout(),
             &mut self.desired,
             &mut self.ribbon_scratch,
         );

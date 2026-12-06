@@ -86,7 +86,6 @@ impl Rect {
     }
 }
 
-
 #[cfg(test)]
 mod rect_tests {
     use super::Rect;
