@@ -163,7 +163,17 @@ impl WindowManager {
             .get(&mon_idx)
             .is_none_or(|prev| *prev != order)
         {
-            for &win in &order {
+            // Only the suffix that cannot already be a subsequence of the
+            // applied order has to be raised. A raise moves a window to the
+            // top, so the untouched prefix keeps its relative order below the
+            // raised ones and the final managed order is exactly `order`.
+            // Mapping one tile used to re-raise every managed window because
+            // the order changed; appending one column now costs one raise.
+            let settled = self
+                .last_stack_order
+                .get(&mon_idx)
+                .map_or(0, |prev| settled_prefix(&order, prev));
+            for &win in &order[settled..] {
                 self.raise(win);
             }
             crate::work::bump(crate::work::Work::StackingUpdates);
@@ -171,6 +181,25 @@ impl WindowManager {
             self.stacking_dirty = true;
         }
     }
+}
+
+/// Length of the longest prefix of `order` that is already a subsequence of
+/// `previous` (the last applied bottom-to-top order).
+///
+/// `previous` may name windows that are gone; the check is only about relative
+/// order, so extra entries are skipped. The remaining suffix is what a raise
+/// pass must move to the top, in order.
+fn settled_prefix(order: &[WindowId], previous: &[WindowId]) -> usize {
+    let mut cursor = previous.iter();
+    let mut settled = 0;
+    for &win in order {
+        if cursor.any(|&candidate| candidate == win) {
+            settled += 1;
+        } else {
+            break;
+        }
+    }
+    settled
 }
 
 pub(super) fn append_float_stack_order(
@@ -196,5 +225,41 @@ pub(super) fn append_float_stack_order(
             // Break client-controlled cycles deterministically.
             .unwrap_or(0);
         order.push(pending.remove(next).1);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::settled_prefix;
+
+    #[test]
+    fn appending_one_window_raises_only_that_window() {
+        assert_eq!(settled_prefix(&[1, 2, 3], &[1, 2]), 2);
+    }
+
+    #[test]
+    fn a_reordering_keeps_the_longest_matching_prefix() {
+        // `2` is reachable in order after skipping `1`, so it can stay; `1`
+        // comes after it in the desired order and cannot.
+        assert_eq!(settled_prefix(&[2, 1, 3], &[1, 2, 3]), 1);
+    }
+
+    #[test]
+    fn removing_windows_raises_nothing() {
+        // `previous` still names the gone `3`; the surviving order is intact.
+        assert_eq!(settled_prefix(&[1, 2], &[1, 2, 3]), 2);
+    }
+
+    #[test]
+    fn an_empty_or_unrelated_previous_order_raises_everything() {
+        assert_eq!(settled_prefix(&[1, 2], &[]), 0);
+        assert_eq!(settled_prefix(&[1, 2], &[3, 4]), 0);
+    }
+
+    #[test]
+    fn a_new_window_below_existing_overlays_raises_the_tail() {
+        // tiles `1`, `2`, a float `3` and an overlay `4`; a new tile `5` joins
+        // below the float and the overlay, so those must be re-raised after it.
+        assert_eq!(settled_prefix(&[1, 2, 5, 3, 4], &[1, 2, 3, 4]), 2);
     }
 }
