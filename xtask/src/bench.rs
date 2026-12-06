@@ -7,13 +7,38 @@
 //! time is not claimed separately because no verified counter exists for it;
 //! X11 request and round-trip counts are reported as unavailable rather than
 //! estimated.
+//!
+//! # Methodology
+//!
+//! * Each workload performs `warmup` operations before recording, so the first
+//!   (cold-cache, cold-code) samples do not bias the distribution. Manage and
+//!   unmanage cannot discard an operation without changing the window count, so
+//!   they drop the first `warmup` recorded samples instead.
+//! * `samples` is the number of measured operations per workload, independent
+//!   of the window count. The previous campaign recorded `samples * windows`
+//!   focus samples, which made the sample size silently depend on the count.
+//! * Every individual sample is written to a TSV file (see [`record_path`]) so
+//!   the distribution can be re-analysed without re-running the campaign.
+//! * Percentiles are reported only when the sample supports them: p95 needs 20
+//!   samples and p99 needs 100. A thin sample reports `insufficient-samples`
+//!   instead of a number that looks authoritative.
+//! * With `MAVERICK_BENCH_B` set to a second window-manager binary, A and B run
+//!   interleaved (ABBA) under the same configuration, which reduces the drift
+//!   from machine load and temperature that makes two sequential campaigns
+//!   disagree.
+//!
+//! The `idle` workload is the observer cost: a bare server round trip. It is
+//! reported next to the other workloads rather than subtracted from them,
+//! because a round trip is not a fixed part of an observed operation.
 
 use std::error::Error;
 use std::fs;
-use std::time::{Duration, Instant};
+use std::path::{Path, PathBuf};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use maverick_testkit::client::{self, ClientSpec};
 use maverick_testkit::scenario::Scenario;
+use maverick_testkit::x11::{release_wm_binary, LaboratoryOptions};
 use maverick_testkit::{oracle, Connection, Deadline, WaitError};
 
 /// Retry interval for observations; also the latency resolution.
@@ -69,12 +94,26 @@ impl Workload {
     }
 }
 
+fn env_usize(name: &str, default: usize) -> usize {
+    std::env::var(name)
+        .ok()
+        .and_then(|text| text.trim().parse().ok())
+        .unwrap_or(default)
+}
+
 /// Options for one benchmark campaign.
 #[derive(Clone, Debug)]
 pub struct Options {
     pub workloads: Vec<Workload>,
     pub counts: Vec<usize>,
+    /// Measured operations per workload.
     pub samples: usize,
+    /// Operations discarded before recording.
+    pub warmup: usize,
+    /// Independent interleaved campaigns per window count in compare mode.
+    pub repetitions: usize,
+    /// Second binary for interleaved A/B; `None` runs one binary.
+    pub compare: Option<PathBuf>,
 }
 
 impl Default for Options {
@@ -93,7 +132,10 @@ impl Default for Options {
         Self {
             workloads: Workload::all().to_vec(),
             counts,
-            samples: 30,
+            samples: env_usize("MAVERICK_BENCH_SAMPLES", 100),
+            warmup: env_usize("MAVERICK_BENCH_WARMUP", 3),
+            repetitions: env_usize("MAVERICK_BENCH_REPS", 1),
+            compare: std::env::var_os("MAVERICK_BENCH_B").map(PathBuf::from),
         }
     }
 }
@@ -103,6 +145,9 @@ impl Default for Options {
 pub struct Measurement {
     pub workload: Workload,
     pub windows: usize,
+    /// `A`, `B`, or `single` for a one-binary campaign. In compare mode A is
+    /// the release binary and B is `MAVERICK_BENCH_B`.
+    pub variant: &'static str,
     pub samples: Vec<Duration>,
     pub metrics: ProcessMetrics,
     pub wall: Duration,
@@ -125,10 +170,19 @@ pub struct Summary {
     pub n: usize,
     pub min: Duration,
     pub p50: Duration,
-    pub p95: Duration,
+    pub p95: Option<Duration>,
     pub p99: Option<Duration>,
     pub max: Duration,
+    pub mean: Duration,
+    /// Population standard deviation.
+    pub sd: Duration,
+    /// Interquartile range (p75 - p25), a dispersion measure robust to tails.
+    pub iqr: Duration,
 }
+
+/// Minimum samples before a tail percentile is meaningful.
+const P95_MIN: usize = 20;
+const P99_MIN: usize = 100;
 
 impl Summary {
     pub fn of(samples: &[Duration]) -> Option<Self> {
@@ -141,30 +195,51 @@ impl Summary {
             let rank = (fraction * sorted.len() as f64).ceil() as usize;
             sorted[rank.saturating_sub(1).min(sorted.len() - 1)]
         };
-        Some(Self {
-            n: sorted.len(),
-            min: sorted[0],
-            p50: at(0.50),
-            p95: at(0.95),
-            p99: if sorted.len() >= 100 {
-                Some(at(0.99))
+        let n = sorted.len();
+        let total: Duration = sorted.iter().sum();
+        let mean = total / n as u32;
+        let variance = sorted
+            .iter()
+            .map(|sample| {
+                let delta = sample.as_secs_f64() - mean.as_secs_f64();
+                delta * delta
+            })
+            .sum::<f64>()
+            / n as f64;
+        let percentile = |min: usize, fraction: f64| {
+            if n >= min {
+                Some(at(fraction))
             } else {
                 None
-            },
-            max: sorted[sorted.len() - 1],
+            }
+        };
+        Some(Self {
+            n,
+            min: sorted[0],
+            p50: at(0.50),
+            p95: percentile(P95_MIN, 0.95),
+            p99: percentile(P99_MIN, 0.99),
+            max: sorted[n - 1],
+            mean,
+            sd: Duration::from_secs_f64(variance.sqrt()),
+            iqr: at(0.75).saturating_sub(at(0.25)),
         })
     }
 
     pub fn describe(&self) -> String {
         format!(
-            "n={} min={} p50={} p95={} p99={} max={}",
+            "n={} min={} p50={} p95={} p99={} max={} mean={} sd={} iqr={}",
             self.n,
             micros(self.min),
             micros(self.p50),
-            micros(self.p95),
+            self.p95
+                .map_or_else(|| "insufficient-samples".to_string(), micros),
             self.p99
                 .map_or_else(|| "insufficient-samples".to_string(), micros),
             micros(self.max),
+            micros(self.mean),
+            micros(self.sd),
+            micros(self.iqr),
         )
     }
 }
@@ -183,13 +258,97 @@ view_count = 3
 commands = []
 ";
 
+/// Where the per-sample TSV evidence is written.
+///
+/// `MAVERICK_BENCH_RECORD` overrides the path; the default is
+/// `target/xtask-runs/bench-<unix-seconds>.tsv`. The file keeps one row per
+/// sample so a later analysis does not have to re-run the campaign.
+fn record_path() -> PathBuf {
+    if let Some(path) = std::env::var_os("MAVERICK_BENCH_RECORD") {
+        return PathBuf::from(path);
+    }
+    let stamp = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|elapsed| elapsed.as_secs())
+        .unwrap_or(0);
+    PathBuf::from(format!("target/xtask-runs/bench-{stamp}.tsv"))
+}
+
 /// Run every requested workload at every requested window count.
 pub fn run(options: &Options) -> Result<Vec<Measurement>, Box<dyn Error>> {
     let mut measurements = Vec::new();
     for &count in &options.counts {
-        measurements.extend(run_count(count, options)?);
+        match &options.compare {
+            None => measurements.extend(run_count(count, options, None, "single")?),
+            Some(candidate) => {
+                let baseline = release_wm_binary()?;
+                for repetition in 0..options.repetitions.max(1) {
+                    // Alternate the order so neither binary systematically runs
+                    // first: ABBA over pairs of repetitions.
+                    let order = if repetition % 2 == 0 {
+                        [(&baseline, "A"), (candidate, "B")]
+                    } else {
+                        [(candidate, "B"), (&baseline, "A")]
+                    };
+                    for (binary, variant) in order {
+                        measurements.extend(run_count(
+                            count,
+                            options,
+                            Some(binary.as_path()),
+                            variant,
+                        )?);
+                    }
+                }
+            }
+        }
     }
-    Ok(measurements)
+    let merged = merge(measurements);
+    record(&merged)?;
+    Ok(merged)
+}
+
+/// Combine repeated campaigns for the same (workload, windows, variant).
+fn merge(measurements: Vec<Measurement>) -> Vec<Measurement> {
+    let mut merged: Vec<Measurement> = Vec::new();
+    for measurement in measurements {
+        if let Some(existing) = merged.iter_mut().find(|candidate| {
+            candidate.workload == measurement.workload
+                && candidate.windows == measurement.windows
+                && candidate.variant == measurement.variant
+        }) {
+            existing.samples.extend(measurement.samples);
+            existing.wall += measurement.wall;
+            // The last campaign's process metrics describe the final state;
+            // memory and thread counts are not additive across runs.
+            existing.metrics = measurement.metrics;
+        } else {
+            merged.push(measurement);
+        }
+    }
+    merged
+}
+
+/// Write the individual samples as TSV evidence.
+fn record(measurements: &[Measurement]) -> Result<(), Box<dyn Error>> {
+    let path = record_path();
+    if let Some(parent) = path.parent() {
+        fs::create_dir_all(parent)?;
+    }
+    let mut out = String::from("variant\tworkload\twindows\tsample\tnanos\n");
+    for measurement in measurements {
+        for (index, sample) in measurement.samples.iter().enumerate() {
+            out.push_str(&format!(
+                "{}\t{}\t{}\t{}\t{}\n",
+                measurement.variant,
+                measurement.workload.name(),
+                measurement.windows,
+                index,
+                sample.as_nanos()
+            ));
+        }
+    }
+    fs::write(&path, out)?;
+    Ok(())
 }
 
 /// Poll `probe` at the measurement resolution instead of the 10 ms readiness
@@ -207,8 +366,18 @@ fn observe<T>(
     }
 }
 
-fn run_count(count: usize, options: &Options) -> Result<Vec<Measurement>, Box<dyn Error>> {
-    let scenario = Scenario::start(CONFIG)?;
+fn run_count(
+    count: usize,
+    options: &Options,
+    binary: Option<&Path>,
+    variant: &'static str,
+) -> Result<Vec<Measurement>, Box<dyn Error>> {
+    let scenario = match binary {
+        Some(binary) => {
+            Scenario::start_with(binary.to_path_buf(), LaboratoryOptions::default(), CONFIG)?
+        }
+        None => Scenario::start(CONFIG)?,
+    };
     let root = scenario.root();
     let mut windows = Vec::with_capacity(count);
     let mut manage_samples = Vec::with_capacity(count);
@@ -233,31 +402,51 @@ fn run_count(count: usize, options: &Options) -> Result<Vec<Measurement>, Box<dy
         windows.push(window);
     }
 
+    // The count the campaign claims is the count the server actually holds.
+    let present = oracle::property_windows(scenario.connection(), root, b"_NET_CLIENT_LIST")?;
+    if present.len() != count {
+        return Err(format!(
+            "expected {count} managed windows, the server reports {}",
+            present.len()
+        )
+        .into());
+    }
+
     let mut measurements = Vec::new();
     if options.workloads.contains(&Workload::Manage) {
         measurements.push(Measurement {
             workload: Workload::Manage,
             windows: count,
-            samples: manage_samples,
+            variant,
+            samples: drop_warmup(manage_samples, options.warmup),
             metrics: metrics(scenario.wm().id(), cpu_start)?,
             wall: started.elapsed(),
         });
     }
     if options.workloads.contains(&Workload::Focus) {
-        let mut samples = Vec::new();
-        for window in windows.iter().cycle().take(options.samples * count) {
+        let focus_once = |window: u32| -> Result<Duration, Box<dyn Error>> {
             let sample_started = Instant::now();
-            client::send_active_window(scenario.connection(), root, *window)?;
+            client::send_active_window(scenario.connection(), root, window)?;
             observe(&scenario, "focus is published and applied", |connection| {
-                let active = oracle::active_window(connection, root)? == Some(*window);
-                let focused = oracle::focus(connection)? == *window;
+                let active = oracle::active_window(connection, root)? == Some(window);
+                let focused = oracle::focus(connection)? == window;
                 Ok(if active && focused { Some(()) } else { None })
             })?;
-            samples.push(sample_started.elapsed());
+            Ok(sample_started.elapsed())
+        };
+        // Warm up the focus path, then record exactly `samples` operations,
+        // cycling through the windows so every sample has the same cost model.
+        for window in windows.iter().cycle().take(options.warmup) {
+            focus_once(*window)?;
+        }
+        let mut samples = Vec::with_capacity(options.samples);
+        for window in windows.iter().cycle().take(options.samples) {
+            samples.push(focus_once(*window)?);
         }
         measurements.push(Measurement {
             workload: Workload::Focus,
             windows: count,
+            variant,
             samples,
             metrics: metrics(scenario.wm().id(), cpu_start)?,
             wall: started.elapsed(),
@@ -266,8 +455,7 @@ fn run_count(count: usize, options: &Options) -> Result<Vec<Measurement>, Box<dy
     if options.workloads.contains(&Workload::Fullscreen) {
         let atom = scenario.atom(b"_NET_WM_STATE_FULLSCREEN")?;
         let window = windows[0];
-        let mut samples = Vec::new();
-        for _ in 0..options.samples {
+        let enter = || -> Result<Duration, Box<dyn Error>> {
             let sample_started = Instant::now();
             client::send_wm_state(scenario.connection(), root, window, 1, atom, None)?;
             observe(&scenario, "fullscreen is applied", |connection| {
@@ -284,8 +472,9 @@ fn run_count(count: usize, options: &Options) -> Result<Vec<Measurement>, Box<dy
                     },
                 )
             })?;
-            samples.push(sample_started.elapsed());
-
+            Ok(sample_started.elapsed())
+        };
+        let leave = || -> Result<Duration, Box<dyn Error>> {
             let sample_started = Instant::now();
             client::send_wm_state(scenario.connection(), root, window, 0, atom, None)?;
             observe(&scenario, "fullscreen is left", |connection| {
@@ -296,17 +485,30 @@ fn run_count(count: usize, options: &Options) -> Result<Vec<Measurement>, Box<dy
                     Some(())
                 })
             })?;
-            samples.push(sample_started.elapsed());
+            Ok(sample_started.elapsed())
+        };
+        for _ in 0..options.warmup {
+            enter()?;
+            leave()?;
+        }
+        let mut samples = Vec::with_capacity(options.samples * 2);
+        for _ in 0..options.samples {
+            samples.push(enter()?);
+            samples.push(leave()?);
         }
         measurements.push(Measurement {
             workload: Workload::Fullscreen,
             windows: count,
+            variant,
             samples,
             metrics: metrics(scenario.wm().id(), cpu_start)?,
             wall: started.elapsed(),
         });
     }
     if options.workloads.contains(&Workload::Idle) {
+        for _ in 0..options.warmup {
+            scenario.round_trip()?;
+        }
         let mut samples = Vec::with_capacity(options.samples);
         for _ in 0..options.samples {
             let sample_started = Instant::now();
@@ -316,6 +518,7 @@ fn run_count(count: usize, options: &Options) -> Result<Vec<Measurement>, Box<dy
         measurements.push(Measurement {
             workload: Workload::Idle,
             windows: count,
+            variant,
             samples,
             metrics: metrics(scenario.wm().id(), cpu_start)?,
             wall: started.elapsed(),
@@ -347,12 +550,21 @@ fn run_count(count: usize, options: &Options) -> Result<Vec<Measurement>, Box<dy
         measurements.push(Measurement {
             workload: Workload::Unmanage,
             windows: count,
-            samples,
+            variant,
+            samples: drop_warmup(samples, options.warmup),
             metrics: metrics(scenario.wm().id(), cpu_start)?,
             wall: started.elapsed(),
         });
     }
     Ok(measurements)
+}
+
+/// Drop the first `warmup` samples, where the operation itself cannot be
+/// repeated without changing the state being measured.
+fn drop_warmup(mut samples: Vec<Duration>, warmup: usize) -> Vec<Duration> {
+    let drop = warmup.min(samples.len());
+    samples.drain(..drop);
+    samples
 }
 
 fn metrics(pid: u32, cpu_start: Duration) -> Result<ProcessMetrics, Box<dyn Error>> {
@@ -408,4 +620,70 @@ fn cpu_time(pid: u32) -> Result<Duration, Box<dyn Error>> {
     Ok(Duration::from_millis(
         (ticks(11) + ticks(12)) * 1000 / clock_ticks,
     ))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn samples(n: usize) -> Vec<Duration> {
+        (1..=n).map(|i| Duration::from_micros(i as u64)).collect()
+    }
+
+    #[test]
+    fn thin_samples_do_not_publish_tail_percentiles() {
+        let summary = Summary::of(&samples(19)).expect("summary");
+        assert_eq!(summary.n, 19);
+        assert_eq!(summary.p95, None);
+        assert_eq!(summary.p99, None);
+        assert!(summary.describe().contains("insufficient-samples"));
+    }
+
+    #[test]
+    fn percentiles_appear_at_their_minimum_sample() {
+        let summary = Summary::of(&samples(20)).expect("summary");
+        assert!(summary.p95.is_some());
+        assert_eq!(summary.p99, None);
+        let summary = Summary::of(&samples(100)).expect("summary");
+        assert!(summary.p99.is_some());
+    }
+
+    #[test]
+    fn dispersion_is_reported_for_a_known_series() {
+        // 1,2,3,4 us: the nearest-rank p25 and p75 are 1 and 3, so IQR = 2.
+        let summary = Summary::of(&samples(4)).expect("summary");
+        assert_eq!(summary.min, Duration::from_micros(1));
+        assert_eq!(summary.max, Duration::from_micros(4));
+        assert_eq!(summary.iqr, Duration::from_micros(2));
+        assert!(summary.sd > Duration::ZERO);
+    }
+
+    #[test]
+    fn repeated_campaigns_merge_their_samples() {
+        let one = Measurement {
+            workload: Workload::Focus,
+            windows: 10,
+            variant: "A",
+            samples: samples(2),
+            metrics: ProcessMetrics::default(),
+            wall: Duration::from_millis(1),
+        };
+        let two = Measurement {
+            samples: samples(3),
+            wall: Duration::from_millis(2),
+            ..one.clone()
+        };
+        let merged = merge(vec![one, two]);
+        assert_eq!(merged.len(), 1);
+        assert_eq!(merged[0].samples.len(), 5);
+        assert_eq!(merged[0].wall, Duration::from_millis(3));
+    }
+
+    #[test]
+    fn warmup_drops_only_existing_samples() {
+        let kept = drop_warmup(samples(3), 5);
+        assert!(kept.is_empty());
+        let kept = drop_warmup(samples(5), 2);
+        assert_eq!(kept, samples(5).into_iter().skip(2).collect::<Vec<_>>());
+    }
 }

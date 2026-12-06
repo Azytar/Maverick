@@ -1170,10 +1170,16 @@ fn run_bench(workload: Option<bench::Workload>) -> ExitCode {
                     metrics.cpu,
                     measurement.wall
                 );
+                let variant = if measurement.variant == "single" {
+                    String::new()
+                } else {
+                    format!(" [{}]", measurement.variant)
+                };
                 report.push(
                     format!(
-                        "bench {} ({} windows)",
+                        "bench {}{} ({} windows)",
                         measurement.workload.name(),
+                        variant,
                         measurement.windows
                     ),
                     Outcome::Pass,

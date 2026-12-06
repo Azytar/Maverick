@@ -67,9 +67,18 @@ compares session snapshots taken from the X server. It is deliberately separate
 from `ipc`, which owns the socket-level restart handoff.
 
 Benchmarks are never part of `test all`. Their waits retry every 200 µs, which
-is the resolution of every reported latency; p99 is only printed with at least
-100 samples. X11 request and round-trip counts are reported as unavailable
-rather than estimated.
+is the resolution of every reported latency. Each workload warms up before
+recording (`MAVERICK_BENCH_WARMUP`, default 3) and records a fixed number of
+operations independent of the window count (`MAVERICK_BENCH_SAMPLES`, default
+100). Tail percentiles need an adequate sample: p95 is only printed with at
+least 20 samples and p99 with at least 100; otherwise the field reads
+`insufficient-samples`. Every sample is written to a TSV file
+(`MAVERICK_BENCH_RECORD`, default `target/xtask-runs/bench-<unix>.tsv`) together
+with the summary's mean, standard deviation and interquartile range. Setting
+`MAVERICK_BENCH_B` to a second window-manager binary runs A and B interleaved
+(ABBA, `MAVERICK_BENCH_REPS` repetitions) so machine drift does not favour one
+side; A is `target/release/maverick` and B is the named binary. X11 request and
+round-trip counts are reported as unavailable rather than estimated.
 
 `compare` normalizes window XIDs to fixture indices and atoms to names before
 diffing. A/A must be equivalent; `--candidate-config` exists to prove an induced
