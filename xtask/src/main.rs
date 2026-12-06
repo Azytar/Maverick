@@ -1,29 +1,71 @@
 use std::env;
-use std::process::{Command, ExitCode};
+use std::path::{Path, PathBuf};
+use std::process::{Command, ExitCode, ExitStatus};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+
+use maverick_testkit::X11Laboratory;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Task {
     Check,
     Fmt,
     Clippy,
-    Test,
+    Test(Option<TestGroup>),
     Release,
     X11,
     Help,
 }
 
-impl Task {
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum TestGroup {
+    Offline,
+    Core,
+    X11,
+    Regression,
+    Lifecycle,
+    All,
+}
+
+impl TestGroup {
     fn parse(arg: Option<&str>) -> Result<Self, String> {
         match arg {
-            None | Some("check") => Ok(Self::Check),
-            Some("fmt") => Ok(Self::Fmt),
-            Some("clippy") => Ok(Self::Clippy),
-            Some("test") => Ok(Self::Test),
-            Some("release") => Ok(Self::Release),
+            None | Some("offline") => Ok(Self::Offline),
+            Some("core") => Ok(Self::Core),
             Some("x11") => Ok(Self::X11),
-            Some("help" | "-h" | "--help") => Ok(Self::Help),
-            Some(other) => Err(format!("unknown xtask '{other}'")),
+            Some("regression") => Ok(Self::Regression),
+            Some("lifecycle") => Ok(Self::Lifecycle),
+            Some("all") => Ok(Self::All),
+            Some(other) => Err(format!("unknown test group '{other}'")),
         }
+    }
+}
+
+impl Task {
+    fn parse(args: &[String]) -> Result<Self, String> {
+        let first = args.first().map(String::as_str);
+        let second = args.get(1).map(String::as_str);
+        if args.len() > 2 {
+            return Err(format!("unexpected argument '{}'", args[2]));
+        }
+        let task = match first {
+            None | Some("check") => Self::Check,
+            Some("fmt") => Self::Fmt,
+            Some("clippy") => Self::Clippy,
+            Some("test") => Self::Test(match second {
+                Some(group) => Some(TestGroup::parse(Some(group))?),
+                None => None,
+            }),
+            Some("release") => Self::Release,
+            Some("x11") => Self::X11,
+            Some("help" | "-h" | "--help") => Self::Help,
+            Some(other) => return Err(format!("unknown xtask '{other}'")),
+        };
+        if let Some(extra) = second {
+            if !matches!(task, Self::Test(_)) {
+                return Err(format!("unexpected argument '{extra}'"));
+            }
+        }
+        Ok(task)
     }
 }
 
@@ -91,6 +133,77 @@ const TEST_DEFAULT_FEATURES: Step = Step {
     label: "tests (default features)",
     program: "cargo",
     args: &["test", "--workspace", "--all-targets", "--locked"],
+};
+
+const CORE_TEST: Step = Step {
+    label: "core crates (offline)",
+    program: "cargo",
+    args: &[
+        "test",
+        "-p",
+        "maverick-core",
+        "-p",
+        "maverick-sys",
+        "-p",
+        "maverick-toml",
+        "-p",
+        "maverick-x11",
+        "--locked",
+    ],
+};
+
+const RELEASE_DEFAULT: Step = Step {
+    label: "release build (default features)",
+    program: "cargo",
+    args: &["build", "--release", "-p", "maverick", "--locked"],
+};
+
+const TESTKIT_LABORATORY: Step = Step {
+    label: "X11 laboratory contracts",
+    program: "cargo",
+    args: &[
+        "test",
+        "-p",
+        "maverick-testkit",
+        "--test",
+        "laboratory",
+        "--locked",
+        "--",
+        "--ignored",
+        "--test-threads=1",
+    ],
+};
+
+const TESTKIT_STACKING: Step = Step {
+    label: "native stacking regression",
+    program: "cargo",
+    args: &[
+        "test",
+        "-p",
+        "maverick-testkit",
+        "--test",
+        "stacking",
+        "--locked",
+        "--",
+        "--ignored",
+        "--test-threads=1",
+    ],
+};
+
+const TESTKIT_LIFECYCLE: Step = Step {
+    label: "native lifecycle regressions",
+    program: "cargo",
+    args: &[
+        "test",
+        "-p",
+        "maverick-testkit",
+        "--test",
+        "lifecycle",
+        "--locked",
+        "--",
+        "--ignored",
+        "--test-threads=1",
+    ],
 };
 
 const CLIENT_CHECK: Step = Step {
@@ -222,7 +335,7 @@ const X11_STEPS: &[Step] = &[
         args: &["tests/stacking-startup.py"],
     },
     Step {
-        label: "Xvfb stacking regression",
+        label: "Xvfb stacking regression (legacy)",
         program: "python3",
         args: &["tests/xvfb-stacking.py"],
     },
@@ -426,7 +539,7 @@ const FOCUS_X11_STEPS: &[Step] = &[
 ];
 
 const RELEASE: Step = Step {
-    label: "release build",
+    label: "release build (control-ipc)",
     program: "cargo",
     args: &[
         "build",
@@ -439,9 +552,386 @@ const RELEASE: Step = Step {
     ],
 };
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Outcome {
+    Pass,
+    Fail,
+    Blocked,
+    Skipped,
+    NotRun,
+}
+
+impl Outcome {
+    fn as_str(self) -> &'static str {
+        match self {
+            Self::Pass => "PASS",
+            Self::Fail => "FAIL",
+            Self::Blocked => "BLOCKED",
+            Self::Skipped => "SKIPPED",
+            Self::NotRun => "NOT RUN",
+        }
+    }
+}
+
+struct Record {
+    label: String,
+    outcome: Outcome,
+    duration: Duration,
+    detail: Option<String>,
+}
+
+struct Report {
+    records: Vec<Record>,
+    started: Instant,
+}
+
+impl Report {
+    fn new() -> Self {
+        Self {
+            records: Vec::new(),
+            started: Instant::now(),
+        }
+    }
+
+    fn push(
+        &mut self,
+        label: impl Into<String>,
+        outcome: Outcome,
+        duration: Duration,
+        detail: Option<String>,
+    ) {
+        let label = label.into();
+        eprintln!(
+            "[xtask] {:<14} {}{}",
+            outcome.as_str(),
+            label,
+            detail
+                .as_deref()
+                .map(|detail| format!(": {detail}"))
+                .unwrap_or_default()
+        );
+        self.records.push(Record {
+            label,
+            outcome,
+            duration,
+            detail,
+        });
+    }
+
+    fn run_step(&mut self, step: &Step) -> bool {
+        eprintln!(
+            "[xtask] {}: {} {}",
+            step.label,
+            step.program,
+            step.args.join(" ")
+        );
+        let started = Instant::now();
+        let result = Command::new(step.program).args(step.args).status();
+        let duration = started.elapsed();
+        match result {
+            Ok(status) if status.success() => {
+                self.push(step.label, Outcome::Pass, duration, None);
+                true
+            }
+            Ok(status) => {
+                self.push(
+                    step.label,
+                    Outcome::Fail,
+                    duration,
+                    Some(format!("exit {}", describe_status(status))),
+                );
+                false
+            }
+            Err(error) => {
+                self.push(
+                    step.label,
+                    Outcome::Fail,
+                    duration,
+                    Some(format!("could not start: {error}")),
+                );
+                false
+            }
+        }
+    }
+
+    fn run_command(&mut self, label: &str, command: &mut Command) -> bool {
+        eprintln!("[xtask] {label}: {:?}", command);
+        let started = Instant::now();
+        let result = command.status();
+        let duration = started.elapsed();
+        match result {
+            Ok(status) if status.success() => {
+                self.push(label, Outcome::Pass, duration, None);
+                true
+            }
+            Ok(status) => {
+                self.push(
+                    label,
+                    Outcome::Fail,
+                    duration,
+                    Some(format!("exit {}", describe_status(status))),
+                );
+                false
+            }
+            Err(error) => {
+                self.push(
+                    label,
+                    Outcome::Fail,
+                    duration,
+                    Some(format!("could not start: {error}")),
+                );
+                false
+            }
+        }
+    }
+
+    fn blocked(&mut self, label: impl Into<String>, detail: impl Into<String>) {
+        self.push(label, Outcome::Blocked, Duration::ZERO, Some(detail.into()));
+    }
+
+    fn skipped(&mut self, label: impl Into<String>, detail: impl Into<String>) {
+        self.push(label, Outcome::Skipped, Duration::ZERO, Some(detail.into()));
+    }
+
+    fn not_run(&mut self, label: impl Into<String>, detail: impl Into<String>) {
+        self.push(label, Outcome::NotRun, Duration::ZERO, Some(detail.into()));
+    }
+
+    fn count(&self, outcome: Outcome) -> usize {
+        self.records
+            .iter()
+            .filter(|record| record.outcome == outcome)
+            .count()
+    }
+
+    fn finish(self) -> ExitCode {
+        let elapsed = self.started.elapsed();
+        eprintln!("[xtask] summary after {elapsed:?}:");
+        for outcome in [
+            Outcome::Pass,
+            Outcome::Fail,
+            Outcome::Blocked,
+            Outcome::Skipped,
+            Outcome::NotRun,
+        ] {
+            eprintln!("[xtask]   {:<8} {}", outcome.as_str(), self.count(outcome));
+        }
+        match self.write_json() {
+            Ok(path) => eprintln!("[xtask] machine-readable report: {}", path.display()),
+            Err(error) => eprintln!("[xtask] could not write report: {error}"),
+        }
+        if self.count(Outcome::Fail) > 0 {
+            ExitCode::from(1)
+        } else if self.count(Outcome::Blocked) > 0 || self.count(Outcome::NotRun) > 0 {
+            ExitCode::from(2)
+        } else {
+            ExitCode::SUCCESS
+        }
+    }
+
+    fn write_json(&self) -> std::io::Result<PathBuf> {
+        let path = env::var_os("MAVERICK_XTASK_REPORT")
+            .map(PathBuf::from)
+            .unwrap_or_else(|| PathBuf::from("target/xtask-report.json"));
+        if let Some(parent) = path.parent() {
+            std::fs::create_dir_all(parent)?;
+        }
+        let timestamp = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map(|duration| duration.as_secs())
+            .unwrap_or(0);
+        let mut json = String::new();
+        json.push_str("{\n");
+        json.push_str(&format!("  \"unix_time\": {timestamp},\n"));
+        json.push_str(&format!(
+            "  \"duration_ms\": {},\n",
+            self.started.elapsed().as_millis()
+        ));
+        json.push_str("  \"summary\": {");
+        for (index, outcome) in [
+            Outcome::Pass,
+            Outcome::Fail,
+            Outcome::Blocked,
+            Outcome::Skipped,
+            Outcome::NotRun,
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            if index > 0 {
+                json.push_str(", ");
+            }
+            json.push_str(&format!(
+                "\"{}\": {}",
+                outcome.as_str(),
+                self.count(outcome)
+            ));
+        }
+        json.push_str("},\n  \"records\": [\n");
+        for (index, record) in self.records.iter().enumerate() {
+            if index > 0 {
+                json.push_str(",\n");
+            }
+            json.push_str(&format!(
+                "    {{\"label\": \"{}\", \"outcome\": \"{}\", \"duration_ms\": {}{}}}",
+                escape_json(&record.label),
+                record.outcome.as_str(),
+                record.duration.as_millis(),
+                record
+                    .detail
+                    .as_deref()
+                    .map(|detail| format!(", \"detail\": \"{}\"", escape_json(detail)))
+                    .unwrap_or_default()
+            ));
+        }
+        json.push_str("\n  ]\n}\n");
+        std::fs::write(&path, json)?;
+        Ok(path)
+    }
+}
+
+fn describe_status(status: ExitStatus) -> String {
+    status.code().map_or_else(
+        || "terminated by signal".to_string(),
+        |code| code.to_string(),
+    )
+}
+
+fn escape_json(text: &str) -> String {
+    let mut escaped = String::with_capacity(text.len());
+    for character in text.chars() {
+        match character {
+            '"' => escaped.push_str("\\\""),
+            '\\' => escaped.push_str("\\\\"),
+            '\n' => escaped.push_str("\\n"),
+            '\r' => escaped.push_str("\\r"),
+            '\t' => escaped.push_str("\\t"),
+            other if other < ' ' => escaped.push_str(&format!("\\u{:04x}", other as u32)),
+            other => escaped.push(other),
+        }
+    }
+    escaped
+}
+
+fn client_present() -> bool {
+    Path::new("maverickctl/Cargo.toml").is_file()
+}
+
+fn program_in_path(name: &str) -> bool {
+    env::var_os("PATH")
+        .map(|paths| env::split_paths(&paths).any(|directory| directory.join(name).is_file()))
+        .unwrap_or(false)
+}
+
+fn run_offline(report: &mut Report) {
+    report.run_step(&TEST_ALL_FEATURES);
+    report.run_step(&TEST_DEFAULT_FEATURES);
+    report.run_step(&MINIMAL_TEST);
+    if client_present() {
+        report.run_step(&CLIENT_TEST);
+    } else {
+        report.skipped(
+            "independent client tests",
+            "maverickctl checkout is absent; WM suites are unaffected",
+        );
+    }
+}
+
+fn require_xvfb(report: &mut Report) -> bool {
+    if program_in_path("Xvfb") {
+        true
+    } else {
+        report.blocked(
+            "Xvfb availability",
+            "Xvfb is not installed or not in PATH; the X11 suite cannot run",
+        );
+        false
+    }
+}
+
+fn run_x11(report: &mut Report) {
+    if !require_xvfb(report) {
+        report.not_run("native X11 suite", "Xvfb unavailable");
+        return;
+    }
+    if !report.run_step(&RELEASE_DEFAULT) {
+        report.not_run("native X11 suite", "release build failed");
+        return;
+    }
+    let laboratory = match X11Laboratory::start() {
+        Ok(laboratory) => laboratory,
+        Err(error) => {
+            report.blocked("X11 laboratory", error.to_string());
+            report.not_run("native X11 suite", "laboratory unavailable");
+            return;
+        }
+    };
+    let mut command = Command::new("cargo");
+    command.args([
+        "test",
+        "-p",
+        "maverick-x11",
+        "--tests",
+        "--locked",
+        "--",
+        "--ignored",
+        "--test-threads=1",
+    ]);
+    command.env("DISPLAY", laboratory.display());
+    command.env("XAUTHORITY", laboratory.authority());
+    report.run_command("maverick-x11 protocol suite", &mut command);
+    drop(laboratory);
+    report.run_step(&TESTKIT_LABORATORY);
+    report.run_step(&TESTKIT_STACKING);
+}
+
+fn run_regression(report: &mut Report) {
+    if !require_xvfb(report) {
+        report.not_run("native stacking regression", "Xvfb unavailable");
+        return;
+    }
+    if !report.run_step(&RELEASE_DEFAULT) {
+        report.not_run("native stacking regression", "release build failed");
+        return;
+    }
+    report.run_step(&TESTKIT_STACKING);
+}
+
+fn run_lifecycle(report: &mut Report) {
+    if !require_xvfb(report) {
+        report.not_run("native lifecycle regressions", "Xvfb unavailable");
+        return;
+    }
+    if !report.run_step(&RELEASE_DEFAULT) {
+        report.not_run("native lifecycle regressions", "release build failed");
+        return;
+    }
+    report.run_step(&TESTKIT_LIFECYCLE);
+}
+
+fn run_test_group(group: Option<TestGroup>) -> ExitCode {
+    let mut report = Report::new();
+    match group.unwrap_or(TestGroup::Offline) {
+        TestGroup::Offline => run_offline(&mut report),
+        TestGroup::Core => {
+            report.run_step(&CORE_TEST);
+        }
+        TestGroup::X11 => run_x11(&mut report),
+        TestGroup::Regression => run_regression(&mut report),
+        TestGroup::Lifecycle => run_lifecycle(&mut report),
+        TestGroup::All => {
+            run_offline(&mut report);
+            report.run_step(&CORE_TEST);
+            run_x11(&mut report);
+            run_lifecycle(&mut report);
+        }
+    }
+    report.finish()
+}
+
 fn main() -> ExitCode {
     match run() {
-        Ok(()) => ExitCode::SUCCESS,
+        Ok(code) => code,
         Err(error) => {
             eprintln!("xtask: {error}");
             ExitCode::FAILURE
@@ -449,101 +939,142 @@ fn main() -> ExitCode {
     }
 }
 
-fn run() -> Result<(), String> {
+fn run() -> Result<ExitCode, String> {
     // Always resolve fixtures and release artifacts from the workspace, even
     // when invoked with --manifest-path from another directory.
     env::set_current_dir(
-        std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        Path::new(env!("CARGO_MANIFEST_DIR"))
             .parent()
             .ok_or("missing workspace directory")?,
     )
     .map_err(|error| format!("cannot enter workspace: {error}"))?;
-    let mut args = env::args().skip(1);
-    let task = Task::parse(args.next().as_deref())?;
-    if let Some(extra) = args.next() {
-        return Err(format!("unexpected argument '{extra}'"));
-    }
+    let args: Vec<String> = env::args().skip(1).collect();
+    let task = Task::parse(&args)?;
 
     match task {
-        Task::Check => run_steps(&[
-            FMT,
-            CHECK,
-            CLIPPY,
-            CLIPPY_DEFAULT_FEATURES,
-            TEST_ALL_FEATURES,
-            TEST_DEFAULT_FEATURES,
-            MINIMAL_CLIPPY,
-            MINIMAL_TEST,
-            MINIMAL_API,
-            CLIENT_FMT,
-            CLIENT_CHECK,
-            CLIENT_CLIPPY,
-            CLIENT_TEST,
-        ]),
-        Task::Fmt => run_steps(&[FMT, CLIENT_FMT]),
-        Task::Clippy => run_steps(&[
-            CLIPPY,
-            CLIPPY_DEFAULT_FEATURES,
-            MINIMAL_CLIPPY,
-            CLIENT_CLIPPY,
-        ]),
-        Task::Test => run_steps(&[
-            TEST_ALL_FEATURES,
-            TEST_DEFAULT_FEATURES,
-            MINIMAL_TEST,
-            CLIENT_TEST,
-        ]),
-        Task::Release => run_steps(&[MINIMAL_RELEASE, RELEASE, CLIENT_RELEASE]),
+        Task::Test(group) => return Ok(run_test_group(group)),
         Task::X11 => {
-            run_steps(X11_STEPS)?;
-            run_steps(FOCUS_X11_STEPS)
+            let mut report = Report::new();
+            for step in X11_STEPS {
+                report.run_step(step);
+            }
+            for step in FOCUS_X11_STEPS {
+                report.run_step(step);
+            }
+            return Ok(report.finish());
         }
         Task::Help => {
             print_help();
-            Ok(())
+            return Ok(ExitCode::SUCCESS);
         }
+        _ => {}
     }
-}
 
-fn run_steps(steps: &[Step]) -> Result<(), String> {
-    for step in steps {
-        eprintln!(
-            "[xtask] {}: {} {}",
-            step.label,
-            step.program,
-            step.args.join(" ")
-        );
-        let status = Command::new(step.program)
-            .args(step.args)
-            .status()
-            .map_err(|error| format!("failed to start '{}': {error}", step.label))?;
-        if !status.success() {
-            return Err(format!(
-                "'{}' failed with status {}",
-                step.label,
-                status.code().map_or_else(
-                    || "terminated by signal".to_string(),
-                    |code| code.to_string()
-                )
-            ));
+    let mut report = Report::new();
+    match task {
+        Task::Check => {
+            report.run_step(&FMT);
+            report.run_step(&CHECK);
+            report.run_step(&CLIPPY);
+            report.run_step(&CLIPPY_DEFAULT_FEATURES);
+            report.run_step(&TEST_ALL_FEATURES);
+            report.run_step(&TEST_DEFAULT_FEATURES);
+            report.run_step(&MINIMAL_CLIPPY);
+            report.run_step(&MINIMAL_TEST);
+            report.run_step(&MINIMAL_API);
+            if client_present() {
+                report.run_step(&CLIENT_FMT);
+                report.run_step(&CLIENT_CHECK);
+                report.run_step(&CLIENT_CLIPPY);
+                report.run_step(&CLIENT_TEST);
+            } else {
+                report.skipped(
+                    "independent client checks",
+                    "maverickctl checkout is absent",
+                );
+            }
         }
+        Task::Fmt => {
+            report.run_step(&FMT);
+            if client_present() {
+                report.run_step(&CLIENT_FMT);
+            } else {
+                report.skipped(
+                    "independent client format",
+                    "maverickctl checkout is absent",
+                );
+            }
+        }
+        Task::Clippy => {
+            report.run_step(&CLIPPY);
+            report.run_step(&CLIPPY_DEFAULT_FEATURES);
+            report.run_step(&MINIMAL_CLIPPY);
+            if client_present() {
+                report.run_step(&CLIENT_CLIPPY);
+            } else {
+                report.skipped(
+                    "independent client clippy",
+                    "maverickctl checkout is absent",
+                );
+            }
+        }
+        Task::Release => {
+            report.run_step(&MINIMAL_RELEASE);
+            report.run_step(&RELEASE);
+            if client_present() {
+                report.run_step(&CLIENT_RELEASE);
+            } else {
+                report.skipped(
+                    "independent client release",
+                    "maverickctl checkout is absent",
+                );
+            }
+        }
+        Task::Test(_) | Task::X11 | Task::Help => unreachable!("handled above"),
     }
-    Ok(())
+    Ok(report.finish())
 }
 
 fn print_help() {
     println!(
-        "maverick-xtask\n\n         Usage:\n  cargo run -p maverick-xtask -- <task>\n\n         Tasks:\n           check    Run format, workspace check, clippy and both test configurations\n           fmt      Run cargo fmt --check\n           clippy   Run both feature configurations with warnings denied\n           test     Run all-features and default-features workspace tests\n           release  Build the release maverick and maverickctl binaries\n           x11      Run the existing isolated X11 regression campaign\n           help     Show this help"
+        "maverick-xtask
+
+Usage:
+  cargo run -p maverick-xtask -- <task> [argument]
+
+Tasks:
+  check              Format, check, clippy and the offline test configurations
+  fmt                cargo fmt --check (workspace and maverickctl when present)
+  clippy             Both feature configurations, warnings denied
+  test [group]       Native test interface; group defaults to offline
+  release            Build Minimal, default and control-ipc release binaries
+  x11                Legacy isolated X11 campaign (transitional equivalence)
+  help               Show this help
+
+Test groups:
+  offline            Workspace all-features, default-features and Minimal tests
+  core               maverick-core, maverick-sys, maverick-toml, maverick-x11 (offline)
+  x11                Xvfb laboratory + maverick-x11 protocol + native stacking
+  regression         Native stacking matrix only
+  lifecycle          Native WM shutdown and client-death scenarios
+  all                offline + core + x11 + lifecycle (regression is inside x11)
+
+A missing Xvfb is reported BLOCKED and exits 2. A missing maverickctl is
+SKIPPED for the independent WM suites, never silently counted as a pass."
     );
 }
 
 #[cfg(test)]
 mod tests {
-    use super::Task;
+    use super::{Task, TestGroup};
+
+    fn args(values: &[&str]) -> Vec<String> {
+        values.iter().map(|value| (*value).to_string()).collect()
+    }
 
     #[test]
     fn default_task_is_check() {
-        assert_eq!(Task::parse(None).unwrap(), Task::Check);
+        assert_eq!(Task::parse(&[]).unwrap(), Task::Check);
     }
 
     #[test]
@@ -552,18 +1083,37 @@ mod tests {
             ("check", Task::Check),
             ("fmt", Task::Fmt),
             ("clippy", Task::Clippy),
-            ("test", Task::Test),
             ("release", Task::Release),
             ("x11", Task::X11),
             ("help", Task::Help),
             ("--help", Task::Help),
         ] {
-            assert_eq!(Task::parse(Some(text)).unwrap(), expected);
+            assert_eq!(Task::parse(&args(&[text])).unwrap(), expected);
+        }
+    }
+
+    #[test]
+    fn test_groups_parse_and_default_to_offline() {
+        assert_eq!(Task::parse(&args(&["test"])).unwrap(), Task::Test(None));
+        for (text, group) in [
+            ("offline", TestGroup::Offline),
+            ("core", TestGroup::Core),
+            ("x11", TestGroup::X11),
+            ("regression", TestGroup::Regression),
+            ("lifecycle", TestGroup::Lifecycle),
+            ("all", TestGroup::All),
+        ] {
+            assert_eq!(
+                Task::parse(&args(&["test", text])).unwrap(),
+                Task::Test(Some(group))
+            );
         }
     }
 
     #[test]
     fn unknown_task_is_rejected() {
-        assert!(Task::parse(Some("publish")).is_err());
+        assert!(Task::parse(&args(&["publish"])).is_err());
+        assert!(Task::parse(&args(&["test", "everything"])).is_err());
+        assert!(Task::parse(&args(&["fmt", "extra"])).is_err());
     }
 }
