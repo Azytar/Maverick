@@ -117,6 +117,10 @@ pub struct Options {
     /// Capture the WM's `work-accounting` report for each campaign. Requires a
     /// binary built with `work-accounting` (see `MAVERICK_WM_BIN`).
     pub accounting: bool,
+    /// Map every window of a count without waiting between maps, then wait for
+    /// the whole set. A burst sample is the total time for the count, not a
+    /// per-window latency.
+    pub burst: bool,
 }
 
 impl Default for Options {
@@ -140,6 +144,7 @@ impl Default for Options {
             repetitions: env_usize("MAVERICK_BENCH_REPS", 1),
             compare: std::env::var_os("MAVERICK_BENCH_B").map(PathBuf::from),
             accounting: std::env::var_os("MAVERICK_BENCH_ACCOUNTING").is_some(),
+            burst: std::env::var_os("MAVERICK_BENCH_BURST").is_some(),
         }
     }
 }
@@ -419,24 +424,42 @@ fn run_count(
     let cpu_start = cpu_time(scenario.wm().id())?;
     let started = Instant::now();
 
-    for _ in 0..count {
+    if options.burst {
+        // One sample for the whole burst: the point is the work the WM does for
+        // a set of maps that arrive together, not a per-window latency, which a
+        // burst cannot attribute.
         let sample_started = Instant::now();
-        let window = scenario.create(&ClientSpec::default())?;
-        observe(&scenario, "manage is published", |connection| {
-            Ok(
-                if oracle::property_windows(connection, root, b"_NET_CLIENT_LIST")?
-                    .contains(&window)
-                {
-                    Some(())
-                } else {
-                    None
-                },
-            )
+        for _ in 0..count {
+            windows.push(scenario.create(&ClientSpec::default())?);
+        }
+        observe(&scenario, "the burst is published", |connection| {
+            let managed = oracle::property_windows(connection, root, b"_NET_CLIENT_LIST")?;
+            Ok(if windows.iter().all(|window| managed.contains(window)) {
+                Some(())
+            } else {
+                None
+            })
         })?;
         manage_samples.push(sample_started.elapsed());
-        windows.push(window);
+    } else {
+        for _ in 0..count {
+            let sample_started = Instant::now();
+            let window = scenario.create(&ClientSpec::default())?;
+            observe(&scenario, "manage is published", |connection| {
+                Ok(
+                    if oracle::property_windows(connection, root, b"_NET_CLIENT_LIST")?
+                        .contains(&window)
+                    {
+                        Some(())
+                    } else {
+                        None
+                    },
+                )
+            })?;
+            manage_samples.push(sample_started.elapsed());
+            windows.push(window);
+        }
     }
-
     // The count the campaign claims is the count the server actually holds.
     let present = oracle::property_windows(scenario.connection(), root, b"_NET_CLIENT_LIST")?;
     if present.len() != count {
@@ -448,11 +471,14 @@ fn run_count(
     }
 
     let mut measurements = Vec::new();
+    // A burst sample measures the whole set, so it is labelled apart from the
+    // per-window A/B sides instead of pretending to be one of them.
+    let manage_variant = if options.burst { "burst" } else { variant };
     if options.workloads.contains(&Workload::Manage) {
         measurements.push(Measurement {
             workload: Workload::Manage,
             windows: count,
-            variant,
+            variant: manage_variant,
             samples: drop_warmup(manage_samples, options.warmup),
             metrics: metrics(scenario.wm().id(), cpu_start)?,
             wall: started.elapsed(),
