@@ -673,9 +673,18 @@ pub(super) fn bind_name(mask: u16, keysym: u32) -> String {
     }
 }
 
-pub(super) fn mod_variants(numlock: u16, scroll: u16) -> [u16; 8] {
+/// The distinct lock-modifier combinations a grab must cover.
+///
+/// `CapsLock` is always the `Lock` mask, but `NumLock` and `ScrollLock` are
+/// whatever modifier columns the keymap maps them to, and `0` when the key is
+/// absent. The eight bit combinations are therefore not always eight distinct
+/// masks: on a keymap without those keys only `0` and `Lock` remain. Grabbing
+/// the same button/key with the same mask twice is a duplicate request, so the
+/// duplicates are dropped here rather than sent to the server. No allocation:
+/// each value is compared against the ones before it.
+pub(super) fn mod_variants(numlock: u16, scroll: u16) -> impl Iterator<Item = u16> {
     let lock = u16::from(ModMask::LOCK);
-    [
+    let combinations = [
         0,
         numlock,
         lock,
@@ -684,7 +693,13 @@ pub(super) fn mod_variants(numlock: u16, scroll: u16) -> [u16; 8] {
         numlock | scroll,
         lock | scroll,
         numlock | lock | scroll,
-    ]
+    ];
+    combinations
+        .into_iter()
+        .enumerate()
+        .filter_map(move |(index, value)| {
+            (!combinations[..index].contains(&value)).then_some(value)
+        })
 }
 
 #[inline]
@@ -710,4 +725,32 @@ pub(super) fn clean_mask(state: u16, numlock: u16, scroll: u16) -> u16 {
             | u16::from(ModMask::M3)
             | u16::from(ModMask::M4)
             | u16::from(ModMask::M5))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::mod_variants;
+
+    const LOCK: u16 = 0x02;
+
+    #[test]
+    fn absent_lock_keys_collapse_to_the_two_real_masks() {
+        let variants: Vec<u16> = mod_variants(0, 0).collect();
+        assert_eq!(variants, vec![0, LOCK]);
+    }
+
+    #[test]
+    fn one_lock_key_yields_four_distinct_masks() {
+        // NumLock on Mod2: 0, Mod2, Lock, Mod2|Lock.
+        let variants: Vec<u16> = mod_variants(0x10, 0).collect();
+        assert_eq!(variants, vec![0, 0x10, LOCK, 0x10 | LOCK]);
+    }
+
+    #[test]
+    fn distinct_lock_columns_yield_all_eight() {
+        let variants: Vec<u16> = mod_variants(0x10, 0x80).collect();
+        assert_eq!(variants.len(), 8);
+        let unique: std::collections::BTreeSet<_> = variants.iter().copied().collect();
+        assert_eq!(unique.len(), 8);
+    }
 }
