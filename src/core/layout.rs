@@ -2331,6 +2331,40 @@ mod tests {
             assert_eq!(got, expected, "border_w={border_w} changed the projection");
         }
     }
+    #[test]
+    fn opening_a_new_column_scrolls_every_existing_column() {
+        // The world widths are column-count independent (the test above), but
+        // the camera centers the focused column: appending one column moves the
+        // target by that column's width plus the gap, so every existing
+        // column's *screen* x changes. This is the inherent share of the
+        // quadratic manage cost, and it is a Scroll policy consequence, not a
+        // reconciler defect.
+        let cfg = Cfg::default();
+        let mut state = State::new();
+        state
+            .monitors
+            .push(Monitor::new(Rect::new(0, 0, 1920, 1080), 1));
+        for win in 1..=6 {
+            add_tiled_at(&mut state, win, 0, 0.5);
+        }
+        state.monitors[0].workspaces[0].focus = Focus { column_idx: 5 };
+        let before = place(&mut state, &cfg);
+
+        add_tiled_at(&mut state, 7, 0, 0.5);
+        state.monitors[0].workspaces[0].focus = Focus { column_idx: 6 };
+        let after = place(&mut state, &cfg);
+
+        assert_eq!(after.len(), before.len() + 1);
+        for (old, new) in before.iter().zip(&after) {
+            assert_eq!(old.0, new.0);
+            assert_eq!(old.1.w, new.1.w, "a new column must not resize the others");
+            assert_eq!(old.2, new.2);
+            assert_ne!(
+                old.1.x, new.1.x,
+                "the camera moved, so every existing column moved on screen"
+            );
+        }
+    }
 }
 
 /// Property-based coverage of the arrangement contracts.
