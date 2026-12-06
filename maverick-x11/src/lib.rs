@@ -107,7 +107,14 @@ use std::os::raw::{c_char, c_int, c_uchar, c_ulong, c_void};
 
 use x11rb::xcb_ffi::XCBConnection;
 
+#[cfg(feature = "request-accounting")]
+pub mod accounting;
+
 /// The XCB connection the window manager issues every request on.
+///
+/// With `request-accounting` this is `accounting::CountingConn`, a
+/// delegating wrapper that records requests at the x11rb boundary; the default
+/// build uses `XCBConnection` directly and pays nothing for the counters.
 ///
 /// It wraps the very `xcb_connection_t*` the `Display*` owns: [`open_x`] builds
 /// it with `should_drop = false`, so dropping it does **not** `xcb_disconnect`
@@ -120,7 +127,10 @@ use x11rb::xcb_ffi::XCBConnection;
 /// consistent with [`XDisplay`] being `Send` but not `Sync`. X errors from
 /// requests on this connection do not reach the cell [`take_x_error`] reads; they
 /// come back on the cookie (see the module docs).
+#[cfg(not(feature = "request-accounting"))]
 pub type XConn = XCBConnection;
+#[cfg(feature = "request-accounting")]
+pub type XConn = accounting::CountingConn;
 
 /// Opaque Xlib `Display*`.
 pub type Display = c_void;
@@ -469,6 +479,8 @@ pub fn open_x() -> Result<(XDisplay, XConn, usize), String> {
             XDisplay::from_raw(dpy).close();
             format!("x11rb could not wrap the xcb connection: {e}")
         })?;
+        #[cfg(feature = "request-accounting")]
+        let conn = accounting::CountingConn::new(conn);
 
         // SAFETY: `dpy` is the live display this function just opened, with
         // Xlib's thread support enabled above, and the wrapper it produces is

@@ -17,3 +17,9 @@ x11rb = { version = "0.13", default-features = false, features = ["allow-unsafe-
 
 [dev-dependencies]
 proptest.workspace = true
+
+[features]
+default = []
+# Wraps `XConn` in `accounting::CountingConn`. Off by default so a normal build
+# carries no counter, branch or wrapper.
+request-accounting = []
