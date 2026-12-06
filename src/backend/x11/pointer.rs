@@ -71,6 +71,7 @@
 //! normalisation keeps the float in-bounds after every
 //! motion event.
 
+use super::keymap::clean_mask;
 use super::render::clamp_float_to_workarea;
 use super::*;
 

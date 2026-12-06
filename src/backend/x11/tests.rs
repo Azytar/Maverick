@@ -12,6 +12,7 @@
 //! Modifier and keysym constants below are raw X11 values, so a test reads the
 //! same numbers the server sends.
 
+use super::keymap::*;
 use super::*;
 use x11rb::protocol::xkb::{KTMapEntry, KeySymMap, KeyType, ModDef};
 

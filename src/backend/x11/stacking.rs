@@ -1,0 +1,200 @@
+//! Z-order: the per-monitor stack Maverick wants, and the raises that apply it.
+//!
+//! `arrange` owns geometry; this module owns the order windows sit in after it.
+//! The order is a pure function of `State` (tiles, floats, docks, presented
+//! overlays, focus history), and `last_stack_order` is only a request cache: it
+//! suppresses re-raising an unchanged order, never a layout decision.
+//!
+//! Ownership: `WindowManager` owns the cache and scratch buffers; this module
+//! reads `State` and writes X11 stacking requests. It never writes geometry and
+//! never mutates the client model.
+
+use super::*;
+use crate::types::StateExt;
+
+impl WindowManager {
+    /// Raise `win` above all its siblings (`TopLevel`). Fire-and-forget: called
+    /// from arrange/focus paths where a synchronous RTT per window is not
+    /// acceptable.
+    fn raise(&self, win: Window) {
+        let _ = self
+            .conn
+            .configure_window(win, &ConfigureWindowAux::new().stack_mode(StackMode::ABOVE));
+    }
+
+    /// Unify stacking for a monitor's active workspace:
+    ///
+    /// 1. floats above tiled windows (base float layer);
+    /// 2. the presentation overlay — in `Grid`, every fullscreen window; in any
+    ///    layout a `FullscreenPolicy::True` fullscreen window (games: exclusive,
+    ///    outside the ribbon) and a maximized window while focused —
+    ///    most-recently-focused last → on top. In the `Column` layout an
+    ///    ordinary fullscreen window is NOT an overlay (it scrolls with the
+    ///    ribbon), so it is excluded here;
+    ///
+    /// A covering fullscreen tile in the `Column` ribbon also sits above docks.
+    /// Its position is part of the same order as exclusive overlays, so leaving
+    /// a covering tile cannot raise a dock above the destination's overlay.
+    ///
+    /// 3. the focused window if it is a *floating* dialog/popup ("peek"): it
+    ///    rises above the presented window so a focused popup stays visible.
+    ///    A focused *tiled* window never peeks: h/l still moves focus freely
+    ///    underneath a fullscreen window exactly like it should;
+    /// 4. floating popups/dialogs whose `WM_TRANSIENT_FOR` chain reaches a
+    ///    presented window — always above that overlay.
+    ///
+    /// Fire-and-forget `StackMode::ABOVE`: arrange/focus paths must not block.
+    ///
+    /// To avoid a `raise()` storm while the camera moves (arrange runs on
+    /// every monitor every frame), the desired bottom-to-top order is computed
+    /// into `order` and compared with the cached `last_stack_order[mon_idx]`;
+    /// `raise` is only re-issued when the order actually changed.
+    pub(super) fn stack_overlay(&mut self, mon_idx: usize) {
+        if self.engine.state.monitors[mon_idx].ws().overview {
+            return;
+        }
+        let mon = &self.engine.state.monitors[mon_idx];
+        let ws = mon.ws();
+
+        // Include the tiled base in the canonical order: mapping a new tile
+        // changes the real X stack even when the overlay list is unchanged.
+        // Omitting it would let the cache skip reconciliation and leave the
+        // newcomer above an exclusive fullscreen owner.
+        let mut order: Vec<WindowId> = ws
+            .columns
+            .iter()
+            .flat_map(|col| col.windows.iter().copied())
+            .filter(|win| self.engine.state.clients.contains_key(win))
+            .collect();
+
+        self.float_stack_scratch.clear();
+        self.float_stack_scratch.extend(
+            ws.floats
+                .iter()
+                .copied()
+                .filter(|win| self.engine.state.clients.contains_key(win))
+                .map(|win| (0, win)),
+        );
+        for (&win, c) in &self.engine.state.clients {
+            if c.monitor == mon_idx && c.workspace != ws.id && c.is_sticky() && c.is_float() {
+                self.float_stack_scratch.push((0, win));
+            }
+        }
+        append_float_stack_order(
+            &mut self.float_stack_scratch,
+            &self.engine.state.clients,
+            &mon.focus_stack,
+            &mut order,
+        );
+
+        // 2. Presentation overlay — only `FullscreenPolicy::True` exclusive
+        // fullscreen (in any layout, already excluded from `fs_ctx`) and focused
+        // maximized count. A normal fullscreen window is a ribbon participant.
+        // Docks/bar of this monitor sit BETWEEN the float layer and the presented
+        // overlays. They must live inside the canonical order — not stacked
+        // opportunistically by map order or by one-off re-raises — or a bar that
+        // mapped after a `FullscreenPolicy::True` fullscreen (or was re-raised by
+        // a covering transition) stays painted ON TOP of it forever: the order
+        // cache then sees an unchanged `order` and never re-raises the overlay
+        // above it. With docks in the order, any dock map/unmap changes `order`,
+        // the full sequence re-raises, and the invariant
+        // "tiles < floats < docks < overlays" is re-asserted in one deterministic
+        // pass. Sorted for hash-iteration stability.
+        let mut dock_wins: Vec<Window> = self
+            .docks
+            .iter()
+            .filter(|&(_, &dm)| dm == mon_idx)
+            .map(|(&d, _)| d)
+            .collect();
+        dock_wins.sort_unstable();
+        order.extend(dock_wins);
+
+        // A covering ribbon fullscreen belongs in the cached order too.
+        // Otherwise the next arrange replays the dock above it after the
+        // one-off covering raise, even though focus has not changed.
+        order.extend(self.engine.state.covering_fullscreen_window(mon_idx));
+
+        let mut presented: Vec<WindowId> = ws
+            .columns
+            .iter()
+            .flat_map(|c| c.windows.iter().copied())
+            .chain(ws.floats.iter().copied())
+            .filter(|win| {
+                self.engine.state.clients.get(win).is_some_and(|c| {
+                    (c.is_fullscreen() && c.is_true_fullscreen())
+                        || ws.presented_maximize == Some(*win)
+                })
+            })
+            .collect();
+        presented.sort_by_key(|win| mon.focus_stack.iter().position(|&x| x == *win).unwrap_or(0));
+        order.extend(presented.iter().copied());
+
+        // 3. Peek: a focused *floating* window (dialog/popup) is raised above
+        //    the overlay so the user sees where focus sits. Deliberately
+        //    excludes tiled columns: h/l still moves focus underneath a
+        //    fullscreen window exactly like it should (never blocked), but a
+        //    plain tile must not visually climb above a fullscreen window just
+        //    because it now has focus.
+        if !presented.is_empty() {
+            if let Some(fw) = mon.focused {
+                if !presented.contains(&fw)
+                    && self
+                        .engine
+                        .state
+                        .clients
+                        .get(&fw)
+                        .is_some_and(Client::is_float)
+                {
+                    order.push(fw);
+                }
+            }
+        }
+
+        // 4. Owned popups of the overlay: a float whose transient-parent chain
+        //    reaches a presented window must sit above it.
+        for &win in &ws.floats {
+            if self.transient_of(win, &presented) {
+                order.push(win);
+            }
+        }
+
+        if self
+            .last_stack_order
+            .get(&mon_idx)
+            .is_none_or(|prev| *prev != order)
+        {
+            for &win in &order {
+                self.raise(win);
+            }
+            crate::work::bump(crate::work::Work::StackingUpdates);
+            self.last_stack_order.insert(mon_idx, order);
+            self.stacking_dirty = true;
+        }
+    }
+}
+
+pub(super) fn append_float_stack_order(
+    pending: &mut Vec<(usize, WindowId)>,
+    clients: &std::collections::HashMap<WindowId, Client>,
+    focus: &[WindowId],
+    order: &mut Vec<WindowId>,
+) {
+    order.reserve(pending.len());
+    for (rank, win) in pending.iter_mut() {
+        *rank = focus.iter().position(|w| w == win).map_or(0, |i| i + 1);
+    }
+    pending.sort_unstable();
+    while !pending.is_empty() {
+        let next = pending
+            .iter()
+            .position(|(_, win)| {
+                clients
+                    .get(win)
+                    .and_then(|c| c.transient_parent)
+                    .is_none_or(|parent| !pending.iter().any(|&(_, win)| win == parent))
+            })
+            // Break client-controlled cycles deterministically.
+            .unwrap_or(0);
+        order.push(pending.remove(next).1);
+    }
+}

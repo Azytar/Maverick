@@ -66,6 +66,10 @@ proptest.workspace = true
 [features]
 default = []
 control-ipc = ["maverick-sys/control-ipc"]
+# Research-only X11 and semantic work counters. Enables the request wrapper in
+# `maverick-x11` and the aggregation in `src/backend/x11/work.rs`; a normal build
+# has neither.
+work-accounting = ["maverick-x11/request-accounting"]
 # Both emit `[INPUT-TRACE]` / `[WINDOW-TRACE]` on stderr
 # (`cargo build --features input-trace,window-trace`); neither is on by default.
 input-trace = []

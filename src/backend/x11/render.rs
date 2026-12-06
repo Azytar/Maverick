@@ -74,7 +74,6 @@ use crate::core::commands::retarget_focus_to_window;
 use crate::core::desired::DesiredState;
 use crate::core::layout::{clamp_float_geom, normalize_float_geom};
 use crate::core::present::present_into;
-use crate::types::StateExt;
 use x11rb::protocol::shape;
 
 // `itrace!`/`wtrace!` are defined only under their feature, and every call site
@@ -443,30 +442,25 @@ pub(super) fn transient_chain_reaches(
 }
 
 /// Append peers by focus recency, keeping transients above their parents.
-/// Scratch ranks are rebuilt on every pass; they are never model state.
-fn append_float_stack_order(
-    pending: &mut Vec<(usize, WindowId)>,
-    clients: &std::collections::HashMap<WindowId, Client>,
-    focus: &[WindowId],
-    order: &mut Vec<WindowId>,
-) {
-    order.reserve(pending.len());
-    for (rank, win) in pending.iter_mut() {
-        *rank = focus.iter().position(|w| w == win).map_or(0, |i| i + 1);
+/// Publication cache for `_NET_ACTIVE_WINDOW`.
+///
+/// `None` means unknown (startup, or teardown deleted the property);
+/// `Some(None)` is the published `NONE`. Only an identical *known* value
+/// suppresses a write, so an invalidation always forces the next one.
+#[derive(Debug, Default)]
+pub(super) struct ActiveWindowCache(Option<Option<Window>>);
+
+impl ActiveWindowCache {
+    pub(super) fn needs_write(&self, win: Option<Window>) -> bool {
+        self.0 != Some(win)
     }
-    pending.sort_unstable();
-    while !pending.is_empty() {
-        let next = pending
-            .iter()
-            .position(|(_, win)| {
-                clients
-                    .get(win)
-                    .and_then(|c| c.transient_parent)
-                    .is_none_or(|parent| !pending.iter().any(|&(_, win)| win == parent))
-            })
-            // Break client-controlled cycles deterministically.
-            .unwrap_or(0);
-        order.push(pending.remove(next).1);
+
+    pub(super) fn committed(&mut self, win: Option<Window>) {
+        self.0 = Some(win);
+    }
+
+    pub(super) fn invalidate(&mut self) {
+        self.0 = None;
     }
 }
 
@@ -629,6 +623,7 @@ impl WindowManager {
             &mut self.desired,
             &mut self.ribbon_scratch,
         );
+        crate::work::bump(crate::work::Work::Layouts);
 
         // The base grid geometry now lives in `self.desired`.
         // Presentation layer: apply the fullscreen/maximized overlay in place.
@@ -637,12 +632,14 @@ impl WindowManager {
             &self.engine.state.monitors[mon_idx],
             &mut self.desired,
         );
+        crate::work::bump(crate::work::Work::Presents);
         // Borrow the reusable placement buffer as semantic DesiredState. The
         // wrapper owns no production geometry and performs no per-frame copy.
         let desired = DesiredState::from_placements(&self.desired);
         #[cfg(feature = "window-trace")]
         let desired_len = desired.len();
         let effects = reconcile(&desired, &self.engine.state, &mut self.applied);
+        crate::work::bump(crate::work::Work::Reconciliations);
         #[cfg(feature = "window-trace")]
         let effect_count = effects.len();
         // Observability only: mirror the per-window *desired* rect. Never read
@@ -657,6 +654,7 @@ impl WindowManager {
         drop(desired);
         for e in effects {
             let GeometryEffect::Configure { win, rect, border } = e;
+            crate::work::bump(crate::work::Work::GeometriesEmitted);
             self.emit_geometry(win, rect, border, true)?;
         }
         #[cfg(feature = "window-trace")]
@@ -763,155 +761,6 @@ impl WindowManager {
         Ok(())
     }
 
-    /// Unify stacking for a monitor's active workspace:
-    ///
-    /// 1. floats above tiled windows (base float layer);
-    /// 2. the presentation overlay — in `Grid`, every fullscreen window; in any
-    ///    layout a `FullscreenPolicy::True` fullscreen window (games: exclusive,
-    ///    outside the ribbon) and a maximized window while focused —
-    ///    most-recently-focused last → on top. In the `Column` layout an
-    ///    ordinary fullscreen window is NOT an overlay (it scrolls with the
-    ///    ribbon), so it is excluded here;
-    ///
-    /// A covering fullscreen tile in the `Column` ribbon also sits above docks.
-    /// Its position is part of the same order as exclusive overlays, so leaving
-    /// a covering tile cannot raise a dock above the destination's overlay.
-    ///
-    /// 3. the focused window if it is a *floating* dialog/popup ("peek"): it
-    ///    rises above the presented window so a focused popup stays visible.
-    ///    A focused *tiled* window never peeks: h/l still moves focus freely
-    ///    underneath a fullscreen window exactly like it should;
-    /// 4. floating popups/dialogs whose `WM_TRANSIENT_FOR` chain reaches a
-    ///    presented window — always above that overlay.
-    ///
-    /// Fire-and-forget `StackMode::ABOVE`: arrange/focus paths must not block.
-    ///
-    /// To avoid a `raise()` storm while the camera moves (arrange runs on
-    /// every monitor every frame), the desired bottom-to-top order is computed
-    /// into `order` and compared with the cached `last_stack_order[mon_idx]`;
-    /// `raise` is only re-issued when the order actually changed.
-    fn stack_overlay(&mut self, mon_idx: usize) {
-        if self.engine.state.monitors[mon_idx].ws().overview {
-            return;
-        }
-        let mon = &self.engine.state.monitors[mon_idx];
-        let ws = mon.ws();
-
-        // Include the tiled base in the canonical order: mapping a new tile
-        // changes the real X stack even when the overlay list is unchanged.
-        // Omitting it would let the cache skip reconciliation and leave the
-        // newcomer above an exclusive fullscreen owner.
-        let mut order: Vec<WindowId> = ws
-            .columns
-            .iter()
-            .flat_map(|col| col.windows.iter().copied())
-            .filter(|win| self.engine.state.clients.contains_key(win))
-            .collect();
-
-        self.float_stack_scratch.clear();
-        self.float_stack_scratch.extend(
-            ws.floats
-                .iter()
-                .copied()
-                .filter(|win| self.engine.state.clients.contains_key(win))
-                .map(|win| (0, win)),
-        );
-        for (&win, c) in &self.engine.state.clients {
-            if c.monitor == mon_idx && c.workspace != ws.id && c.is_sticky() && c.is_float() {
-                self.float_stack_scratch.push((0, win));
-            }
-        }
-        append_float_stack_order(
-            &mut self.float_stack_scratch,
-            &self.engine.state.clients,
-            &mon.focus_stack,
-            &mut order,
-        );
-
-        // 2. Presentation overlay — only `FullscreenPolicy::True` exclusive
-        // fullscreen (in any layout, already excluded from `fs_ctx`) and focused
-        // maximized count. A normal fullscreen window is a ribbon participant.
-        // Docks/bar of this monitor sit BETWEEN the float layer and the presented
-        // overlays. They must live inside the canonical order — not stacked
-        // opportunistically by map order or by one-off re-raises — or a bar that
-        // mapped after a `FullscreenPolicy::True` fullscreen (or was re-raised by
-        // a covering transition) stays painted ON TOP of it forever: the order
-        // cache then sees an unchanged `order` and never re-raises the overlay
-        // above it. With docks in the order, any dock map/unmap changes `order`,
-        // the full sequence re-raises, and the invariant
-        // "tiles < floats < docks < overlays" is re-asserted in one deterministic
-        // pass. Sorted for hash-iteration stability.
-        let mut dock_wins: Vec<Window> = self
-            .docks
-            .iter()
-            .filter(|&(_, &dm)| dm == mon_idx)
-            .map(|(&d, _)| d)
-            .collect();
-        dock_wins.sort_unstable();
-        order.extend(dock_wins);
-
-        // A covering ribbon fullscreen belongs in the cached order too.
-        // Otherwise the next arrange replays the dock above it after the
-        // one-off covering raise, even though focus has not changed.
-        order.extend(self.engine.state.covering_fullscreen_window(mon_idx));
-
-        let mut presented: Vec<WindowId> = ws
-            .columns
-            .iter()
-            .flat_map(|c| c.windows.iter().copied())
-            .chain(ws.floats.iter().copied())
-            .filter(|win| {
-                self.engine.state.clients.get(win).is_some_and(|c| {
-                    (c.is_fullscreen() && c.is_true_fullscreen())
-                        || ws.presented_maximize == Some(*win)
-                })
-            })
-            .collect();
-        presented.sort_by_key(|win| mon.focus_stack.iter().position(|&x| x == *win).unwrap_or(0));
-        order.extend(presented.iter().copied());
-
-        // 3. Peek: a focused *floating* window (dialog/popup) is raised above
-        //    the overlay so the user sees where focus sits. Deliberately
-        //    excludes tiled columns: h/l still moves focus underneath a
-        //    fullscreen window exactly like it should (never blocked), but a
-        //    plain tile must not visually climb above a fullscreen window just
-        //    because it now has focus.
-        if !presented.is_empty() {
-            if let Some(fw) = mon.focused {
-                if !presented.contains(&fw)
-                    && self
-                        .engine
-                        .state
-                        .clients
-                        .get(&fw)
-                        .is_some_and(Client::is_float)
-                {
-                    order.push(fw);
-                }
-            }
-        }
-
-        // 4. Owned popups of the overlay: a float whose transient-parent chain
-        //    reaches a presented window must sit above it.
-        for &win in &ws.floats {
-            if self.transient_of(win, &presented) {
-                order.push(win);
-            }
-        }
-
-        if self
-            .last_stack_order
-            .get(&mon_idx)
-            .is_none_or(|prev| *prev != order)
-        {
-            for &win in &order {
-                self.raise(win);
-            }
-            self.last_stack_order.insert(mon_idx, order);
-            self.stacking_dirty = true;
-        }
-    }
-
     /// True when `win`'s `transient_parent` chain reaches any window in `roots`.
     /// Thin wrapper over the pure [`transient_chain_reaches`] walk (which owns
     /// the `MAX_TRANSIENT_DEPTH` bound), so the stacking code can keep its
@@ -948,6 +797,7 @@ impl WindowManager {
         // the same function is an idempotent backstop for the callers that reach
         // this sink directly.
         let (wire, wire_bw) = wire_geometry(geom, bw);
+        crate::work::bump(crate::work::Work::WindowsModified);
         let wire_w = wire.w;
         let wire_h = wire.h;
         let cookie = self.conn.configure_window(
@@ -1125,14 +975,6 @@ impl WindowManager {
         self.apply_geom(win, rect, bw, false)
     }
 
-    /// Raise `win` above all its siblings (`TopLevel`). Fire-and-forget: called
-    /// from arrange/focus paths where a synchronous RTT per window is not acceptable.
-    fn raise(&self, win: Window) {
-        let _ = self
-            .conn
-            .configure_window(win, &ConfigureWindowAux::new().stack_mode(StackMode::ABOVE));
-    }
-
     pub(super) fn focus(&mut self, win: Option<Window>) -> Result<(), Box<dyn std::error::Error>> {
         self.focus_with_camera_policy(win, true, true)
     }
@@ -1154,12 +996,42 @@ impl WindowManager {
         self.focus_with_camera_policy(win, false, false)
     }
 
+    /// Publish `_NET_ACTIVE_WINDOW`, skipping an identical rewrite.
+    ///
+    /// The property is owned by the WM, and focus is frequently re-asserted on
+    /// the window that is already active; a second identical `ChangeProperty`
+    /// costs a request and changes nothing. A failed send invalidates the cache
+    /// so the next attempt writes again.
+    fn publish_active_window(&mut self, win: Option<Window>) {
+        if !self.active_window.needs_write(win) {
+            return;
+        }
+        let value = win.unwrap_or(x11rb::NONE);
+        if self
+            .conn
+            .change_property32(
+                PropMode::REPLACE,
+                self.root,
+                self.atoms.net_active_window,
+                AtomEnum::WINDOW,
+                &[value],
+            )
+            .is_ok()
+        {
+            self.active_window.committed(win);
+            crate::work::bump(crate::work::Work::EwmhWrites);
+        } else {
+            self.active_window.invalidate();
+        }
+    }
+
     fn focus_with_camera_policy(
         &mut self,
         win: Option<Window>,
         retarget_camera: bool,
         warp_pointer: bool,
     ) -> Result<(), Box<dyn std::error::Error>> {
+        crate::work::bump(crate::work::Work::FocusUpdates);
         let valid_win = win.filter(|w| self.engine.state.clients.contains_key(w));
         self.take_focus_pending = None;
 
@@ -1312,7 +1184,6 @@ impl WindowManager {
                 w,
                 &ChangeWindowAttributesAux::new().border_pixel(self.engine.cfg.col_focused),
             );
-
             let was_urgent = if let Some(c) = self.engine.state.clients.get_mut(&w) {
                 // Consume the urgency flag so its border color and the
                 // `_NET_WM_STATE` demands-attention atom don't stick once the
@@ -1384,13 +1255,7 @@ impl WindowManager {
             self.pending
                 .mark(retargeted.unwrap_or(mon_i), warp_pointer.then_some(w));
 
-            let _ = self.conn.change_property32(
-                PropMode::REPLACE,
-                self.root,
-                self.atoms.net_active_window,
-                AtomEnum::WINDOW,
-                &[w],
-            );
+            self.publish_active_window(Some(w));
 
             if warp_pointer && self.engine.cfg.warp_cursor {
                 // Ordinary focus may warp immediately; the pending layout pass
@@ -1424,13 +1289,7 @@ impl WindowManager {
             // Nothing to settle: `mon.focused` is already `None`, so logical and
             // real agree. A window that grabbed focus back generates the
             // `FocusIn` the event path settles against.
-            let _ = self.conn.change_property32(
-                PropMode::REPLACE,
-                self.root,
-                self.atoms.net_active_window,
-                AtomEnum::WINDOW,
-                &[x11rb::NONE],
-            );
+            self.publish_active_window(None);
         }
 
         // Announce the transition on the typed EventBus. Every focus move —
@@ -1572,13 +1431,7 @@ impl WindowManager {
             to,
             &ChangeWindowAttributesAux::new().border_pixel(self.engine.cfg.col_focused),
         )?;
-        self.conn.change_property32(
-            PropMode::REPLACE,
-            self.root,
-            self.atoms.net_active_window,
-            AtomEnum::WINDOW,
-            &[to],
-        )?;
+        self.publish_active_window(Some(to));
         let retargeted = retarget_focus_to_window(&mut self.engine.state, &self.engine.cfg, to);
         self.pending.mark(retargeted.unwrap_or(mi), Some(to));
         self.engine.notify(crate::core::event::Event::FocusChanged {
@@ -1813,6 +1666,7 @@ impl WindowManager {
 
 #[cfg(test)]
 mod tests {
+    use super::stacking::append_float_stack_order;
     use super::*;
     use crate::types::ViewId;
 
@@ -4255,6 +4109,24 @@ mod tests {
             parse_wm_hints(&hints_body(1 | 256, 1)),
             Some((true, true)),
             "input = True together with Urgent"
+        );
+    }
+
+    #[test]
+    fn active_window_publication_is_skipped_only_for_an_identical_known_value() {
+        let mut cache = ActiveWindowCache::default();
+        assert!(cache.needs_write(Some(7)), "unknown state must write");
+        cache.committed(Some(7));
+        assert!(!cache.needs_write(Some(7)), "identical value is redundant");
+        assert!(cache.needs_write(Some(8)), "a different window must write");
+        cache.committed(Some(8));
+        assert!(cache.needs_write(None), "clearing must write");
+        cache.committed(None);
+        assert!(!cache.needs_write(None), "repeated clear is redundant");
+        cache.invalidate();
+        assert!(
+            cache.needs_write(None),
+            "after teardown the property is gone, so the cache cannot suppress"
         );
     }
 

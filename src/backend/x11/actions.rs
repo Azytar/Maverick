@@ -420,6 +420,7 @@ impl WindowManager {
     /// carries them out. Fullscreen is presentation-only and tied to focus
     /// (see `core::present`), so every action is safe while fullscreen.
     pub(super) fn do_action(&mut self, action: Action) -> Result<(), Box<dyn std::error::Error>> {
+        crate::work::bump(crate::work::Work::Actions);
         if matches!(action, Action::ToggleOverview | Action::OverviewNav(_))
             && self
                 .engine
@@ -475,6 +476,14 @@ impl WindowManager {
         effects: Vec<Effect>,
     ) -> Result<(), Box<dyn std::error::Error>> {
         for eff in effects {
+            crate::work::bump(crate::work::Work::Effects);
+            #[cfg(feature = "work-accounting")]
+            {
+                let label = crate::work::effect_label(&eff);
+                let conn = self.conn.clone();
+                crate::work::operation(label, &conn, || self.execute(eff))?;
+            }
+            #[cfg(not(feature = "work-accounting"))]
             self.execute(eff)?;
         }
         Ok(())

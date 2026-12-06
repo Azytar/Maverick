@@ -99,6 +99,7 @@ impl Engine {
     /// (appending `FocusWindow` if no such effect already exists), then checks
     /// `assert_invariants` in debug.
     pub fn execute(&mut self, mut cmd: impl Command) -> Vec<Effect> {
+        crate::work::bump(crate::work::Work::Commands);
         let report = cmd.execute(&mut self.state, &mut self.cfg);
         if let Some(ev) = &report.event {
             self.bus.publish(ev);
@@ -153,6 +154,7 @@ impl Engine {
         let mut all = Vec::new();
         let mut events = Vec::new();
         for mut cmd in commands {
+            crate::work::bump(crate::work::Work::Commands);
             let report = cmd.execute(&mut self.state, &mut self.cfg);
             if let Some(event) = report.event {
                 events.push(event);

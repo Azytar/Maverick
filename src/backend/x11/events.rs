@@ -61,6 +61,7 @@
 
 use super::render::adopt_float_request;
 
+use super::keymap::{clean_mask, resolve_binding, KeyLookupState};
 use super::*;
 
 impl WindowManager {
@@ -895,6 +896,7 @@ impl WindowManager {
             );
             return Ok(());
         };
+        crate::work::bump(crate::work::Work::KeysResolved);
 
         let min_interval = match action {
             Action::Spawn(_) => std::time::Duration::from_millis(200),

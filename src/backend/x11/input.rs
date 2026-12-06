@@ -31,6 +31,7 @@
 //! resolver separately records the exact level selector mask, including
 //! real modifiers such as Mod5 for `LevelThree`.
 
+use super::keymap::{bind_name, mod_variants, plan_key_grabs, ActiveLayout};
 use super::*;
 
 // Observability macro for the `input-trace` feature.

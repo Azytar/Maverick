@@ -94,6 +94,7 @@ impl WindowManager {
         if self.engine.state.monitors.is_empty() {
             return Ok(());
         }
+        crate::work::bump(crate::work::Work::EwmhWrites);
         let data = workarea_property(&self.engine.state.monitors);
         self.conn
             .change_property32(
@@ -124,6 +125,7 @@ impl WindowManager {
         }
         let vw = (x1 - x0).clamp(1, u32::MAX as i64) as u32;
         let vh = (y1 - y0).clamp(1, u32::MAX as i64) as u32;
+        crate::work::bump(crate::work::Work::EwmhWrites);
         self.conn
             .change_property32(
                 PropMode::REPLACE,
@@ -144,6 +146,7 @@ impl WindowManager {
         let a = &self.atoms;
         let n = desktop_count(&self.engine.state.monitors) as u32;
 
+        crate::work::bump(crate::work::Work::EwmhWrites);
         self.conn
             .change_property32(
                 PropMode::REPLACE,
@@ -166,6 +169,7 @@ impl WindowManager {
             names.extend_from_slice(name.as_bytes());
             names.push(0);
         }
+        crate::work::bump(crate::work::Work::EwmhWrites);
         self.conn
             .change_property8(
                 PropMode::REPLACE,
@@ -181,6 +185,7 @@ impl WindowManager {
     pub(super) fn update_ewmh_desktops(&self) -> Result<(), Box<dyn std::error::Error>> {
         self.update_ewmh_desktop_count()?;
 
+        crate::work::bump(crate::work::Work::EwmhWrites);
         self.conn
             .change_property32(
                 PropMode::REPLACE,
@@ -198,6 +203,7 @@ impl WindowManager {
         // unstable list makes taskbars reorder on every manage/unmanage.
         let mut wins: Vec<u32> = self.engine.state.clients.keys().copied().collect();
         wins.sort_unstable();
+        crate::work::bump(crate::work::Work::EwmhWrites);
         self.conn
             .change_property32(
                 PropMode::REPLACE,
@@ -222,6 +228,7 @@ impl WindowManager {
                 self.engine.state.clients.contains_key(win) || self.docks.contains_key(win)
             })
             .collect();
+        crate::work::bump(crate::work::Work::EwmhWrites);
         self.conn
             .change_property32(
                 PropMode::REPLACE,
@@ -276,6 +283,7 @@ impl WindowManager {
         win: Window,
         state: u32,
     ) -> Result<(), Box<dyn std::error::Error>> {
+        crate::work::bump(crate::work::Work::EwmhWrites);
         self.conn
             .change_property32(
                 PropMode::REPLACE,
@@ -337,6 +345,7 @@ impl WindowManager {
             data: ClientMessageData::from([proto, time, 0, 0, 0]),
         };
         let _ = self.conn.send_event(false, win, EventMask::NO_EVENT, ev);
+        crate::work::bump(crate::work::Work::EwmhWrites);
         Ok(())
     }
 
@@ -344,6 +353,7 @@ impl WindowManager {
         &mut self,
         win: Window,
     ) -> Result<(), Box<dyn std::error::Error>> {
+        crate::work::bump(crate::work::Work::EwmhWrites);
         let cookie = self.conn.change_property8(
             PropMode::REPLACE,
             self.check_win,

@@ -123,6 +123,7 @@ impl WindowManager {
         if self.engine.state.clients.contains_key(&win) {
             return Ok(());
         }
+        crate::work::bump(crate::work::Work::ClientsInspected);
 
         let mon_idx = self.engine.state.sel_mon;
         // A new window joins the selected monitor's *current* View, resolved to its

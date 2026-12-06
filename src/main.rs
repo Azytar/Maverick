@@ -38,6 +38,7 @@ pub mod core;
 mod log;
 mod types;
 mod userconfig;
+mod work;
 
 use std::process;
 
