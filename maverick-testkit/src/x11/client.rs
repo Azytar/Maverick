@@ -262,6 +262,16 @@ pub fn send_active_window(connection: &Connection, root: Window, window: Window)
     send_client_message(connection, root, window, message, [1, 0, 0, 0, 0])
 }
 
+/// Ask the window manager to close `window` through `_NET_CLOSE_WINDOW`.
+///
+/// The WM decides between `WM_DELETE_WINDOW` and `KillClient` from the window's
+/// current `WM_PROTOCOLS`, which is exactly what a dynamic-protocol scenario
+/// needs to observe.
+pub fn send_close_window(connection: &Connection, root: Window, window: Window) -> TestResult<()> {
+    let message = atom(connection, b"_NET_CLOSE_WINDOW")?;
+    send_client_message(connection, root, window, message, [0, 1, 0, 0, 0])
+}
+
 /// Send an EWMH `_NET_WM_STATE` request for `first` (and optionally `second`).
 pub fn send_wm_state(
     connection: &Connection,

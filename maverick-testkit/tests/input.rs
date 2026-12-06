@@ -313,3 +313,101 @@ fn ewmh_atoms_are_published() -> TestResult<()> {
     }
     Ok(())
 }
+
+/// Drain this connection's queued events and answer whether a
+/// `WM_PROTOCOLS` client message for `protocol` was among them.
+///
+/// Other events are discarded: these scenarios observe focus through the
+/// server's root properties, not through their own event stream.
+fn protocol_offer(
+    connection: &maverick_testkit::Connection,
+    wm_protocols: u32,
+    protocol: u32,
+) -> TestResult<bool> {
+    for event in client::drain_events(connection)? {
+        if let x11rb::protocol::Event::ClientMessage(message) = event {
+            if message.type_ == wm_protocols && message.data.as_data32()[0] == protocol {
+                return Ok(true);
+            }
+        }
+    }
+    Ok(false)
+}
+
+/// A `WM_TAKE_FOCUS` declared after the window is already managed must reach
+/// the focus path: the cache is invalidated by `PropertyNotify`, not frozen at
+/// map time.
+#[test]
+#[ignore = "requires Xvfb and a release Maverick binary"]
+fn wm_take_focus_declared_after_map_is_offered() -> TestResult<()> {
+    let scenario = Scenario::start(CONFIG)?;
+    let connection = scenario.connection();
+    let window = client_at(&scenario, 40, 40)?;
+    let wm_protocols = scenario.atom(b"WM_PROTOCOLS")?;
+    let take_focus = scenario.atom(b"WM_TAKE_FOCUS")?;
+
+    client::set_wm_protocols(connection, window, &[b"WM_TAKE_FOCUS"])?;
+    request_focus(&scenario, window)?;
+    scenario.wait_active(window)?;
+    scenario.wait("WM_TAKE_FOCUS offer", |connection| {
+        Ok(protocol_offer(connection, wm_protocols, take_focus)?.then_some(()))
+    })?;
+    Ok(())
+}
+
+/// The same for `WM_DELETE_WINDOW`: a close request must be cooperative once
+/// the client declares the protocol after mapping, and must leave the window
+/// alive (a `KillClient` fallback would not).
+#[test]
+#[ignore = "requires Xvfb and a release Maverick binary"]
+fn wm_delete_window_declared_after_map_is_used_for_close() -> TestResult<()> {
+    let scenario = Scenario::start(CONFIG)?;
+    let connection = scenario.connection();
+    let window = client_at(&scenario, 40, 40)?;
+    let wm_protocols = scenario.atom(b"WM_PROTOCOLS")?;
+    let delete = scenario.atom(b"WM_DELETE_WINDOW")?;
+
+    client::set_wm_protocols(connection, window, &[b"WM_DELETE_WINDOW"])?;
+    client::send_close_window(connection, scenario.root(), window)?;
+    scenario.wait("WM_DELETE_WINDOW request", |connection| {
+        Ok(protocol_offer(connection, wm_protocols, delete)?.then_some(()))
+    })?;
+    assert!(
+        oracle::exists(connection, window)?,
+        "a cooperative close destroyed the client"
+    );
+    Ok(())
+}
+
+/// Withdrawing `WM_TAKE_FOCUS` must stop offers. The focus request itself is
+/// observed through `_NET_ACTIVE_WINDOW` first, so the negative result is read
+/// after the path certainly ran; the short settle is the only timing
+/// assumption and it is on the absence, not on a success.
+#[test]
+#[ignore = "requires Xvfb and a release Maverick binary"]
+fn withdrawn_wm_take_focus_is_not_offered() -> TestResult<()> {
+    let scenario = Scenario::start(CONFIG)?;
+    let connection = scenario.connection();
+    let window = client_at(&scenario, 40, 40)?;
+    let wm_protocols = scenario.atom(b"WM_PROTOCOLS")?;
+    let take_focus = scenario.atom(b"WM_TAKE_FOCUS")?;
+
+    client::set_wm_protocols(connection, window, &[b"WM_TAKE_FOCUS"])?;
+    request_focus(&scenario, window)?;
+    scenario.wait_active(window)?;
+    scenario.wait("initial WM_TAKE_FOCUS offer", |connection| {
+        Ok(protocol_offer(connection, wm_protocols, take_focus)?.then_some(()))
+    })?;
+
+    client::set_wm_protocols(connection, window, &[])?;
+    scenario.round_trip()?;
+    request_focus(&scenario, window)?;
+    scenario.wait_active(window)?;
+    scenario.round_trip()?;
+    std::thread::sleep(Duration::from_millis(200));
+    assert!(
+        !protocol_offer(connection, wm_protocols, take_focus)?,
+        "a withdrawn WM_TAKE_FOCUS was still offered"
+    );
+    Ok(())
+}
