@@ -51,7 +51,7 @@ impl DesiredWindows<'_> {
         }
     }
 
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     pub fn extend(&mut self, other: DesiredWindows<'_>) {
         if !matches!(self, Self::Owned(_)) {
             let owned: Vec<_> = self.iter().collect();
@@ -132,7 +132,7 @@ impl<'a> DesiredState<'a> {
     }
 
     /// Owned fixture constructor. Production does not need this path.
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     pub fn from_windows(windows: Vec<DesiredWindow>) -> DesiredState<'static> {
         DesiredState {
             windows: DesiredWindows::Owned(windows),
@@ -144,7 +144,7 @@ impl<'a> DesiredState<'a> {
     /// This is test-only because production already owns and reuses its
     /// `Placements` buffer; copying it into another owned representation would
     /// reintroduce the allocation this module is designed to avoid.
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     pub fn from_owned_placements(placements: Vec<Placement>) -> DesiredState<'static> {
         DesiredState::from_windows(
             placements
@@ -171,7 +171,7 @@ impl<'a> DesiredState<'a> {
     }
 }
 
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 impl Default for DesiredState<'static> {
     fn default() -> Self {
         Self {

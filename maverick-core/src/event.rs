@@ -17,7 +17,7 @@
 //! reason the indirection is worth it, so a component that cannot be phrased
 //! as a "something happened" fact does not get an event.
 
-use crate::core::effect::Effect;
+use crate::effect::Effect;
 use crate::types::WindowId;
 
 /// Domain events: observable facts about WM state, NOT X11 calls. Granularity

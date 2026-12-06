@@ -61,6 +61,10 @@ x11rb = { version = "0.13", default-features = false, features = [
 
 [dev-dependencies]
 maverick-sys = { workspace = true, features = ["json"] }
+# Test builds exercise `Effect::PublishIpcState` under `cfg(test)` in this
+# crate, so the vocabulary crate must expose it too; feature unification keeps
+# it out of non-test builds without `control-ipc`.
+maverick-core = { workspace = true, features = ["test-support"] }
 proptest.workspace = true
 
 [features]

@@ -560,8 +560,9 @@ impl WindowManager {
             Effect::Quit => self.begin_shutdown(),
             Effect::Restart => self.restart(),
             Effect::Reload => self.reload_config()?,
-            #[cfg(any(feature = "control-ipc", test))]
             Effect::PublishIpcState => {
+                // No hub exists in a build without `control-ipc`; the effect is
+                // then never produced by `Engine` either.
                 #[cfg(feature = "control-ipc")]
                 self.publish_state();
             }

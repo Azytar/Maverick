@@ -52,8 +52,16 @@
 //!    machine-checked but equally binding: `Monitor::workarea` is always
 //!    `Monitor::screen` minus the collapsed `reserved` totals.
 
+pub mod action;
+pub mod capability;
+pub mod desired;
+pub mod effect;
+pub mod event;
 pub mod navigation;
 pub mod types;
+
+pub use event::{CommandReport, Event, EventBus, EventHandler};
+pub use effect::Effect;
 
 pub use types::{
     Action, Camera, Carousel, Client, Column, Dir, Edge, Focus, FullscreenPolicy,

@@ -46,13 +46,12 @@
 //! `maverickctl::session` and are driven by `maverickctl session`; this module
 //! owns window-management state only.
 
-pub mod action;
-pub mod capability;
+// Pure domain vocabulary now lives in `maverick-core`; re-exporting the module
+// keeps every existing `crate::core::<module>::…` path valid.
+pub use maverick_core::{action, capability, desired, effect, event};
+
 pub mod commands;
-pub mod desired;
-pub mod effect;
 pub mod engine;
-pub mod event;
 #[cfg(any(feature = "control-ipc", test))]
 pub mod ipc;
 pub mod layout;
@@ -79,11 +78,11 @@ pub(crate) mod test_support;
 #[global_allocator]
 static COUNTING_ALLOCATOR: framebench::Counting = framebench::Counting;
 
-pub use action::{name as action_name, parse as parse_action};
 pub use capability::{Query, WindowInfo};
 pub use commands::Command;
-pub use effect::Effect;
 pub use engine::Engine;
-pub use event::{CommandReport, Event, EventHandler};
+pub use maverick_core::action::{name as action_name, parse as parse_action};
+pub use maverick_core::event::{CommandReport, Event, EventHandler};
+pub use maverick_core::effect::Effect;
 #[cfg(any(feature = "control-ipc", test))]
 pub use ipc::state_json;

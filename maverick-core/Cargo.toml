@@ -12,5 +12,10 @@ keywords = ["linux", "unix", "window-manager", "tiling", "core"]
 
 [dependencies]
 
+[features]
+# Owned/fixture constructors for the pure intent layer. Enabled only by test
+# builds of the application crate, never by a shipped profile.
+test-support = []
+
 [dev-dependencies]
 proptest.workspace = true
