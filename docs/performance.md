@@ -104,6 +104,26 @@ Dropping the eager `arrange` in `manage` and letting the turn's deferred layout
 pass settle it was also discarded: A p50 2.10 ms against B 2.11 ms, no
 reproducible gain.
 
+## Work accounting
+
+`work-accounting` is an opt-in build feature (never in Minimal): it wraps the
+X connection in a counting `RequestConnection` and aggregates protocol and
+semantic counters per operation. It adds no work to a normal build.
+
+```bash
+cargo build --features work-accounting --locked
+MAVERICK_ACCOUNTING_PATH=/tmp/mav.json target/debug/maverick --replace
+# … drive the workload, then terminate the WM gracefully …
+```
+
+The report is written once at shutdown and contains totals plus per-operation
+aggregates (`event:MapRequest`, `flush_pending`, `effect:FocusWindow`, …). It
+counts only requests issued through x11rb: libX11 requests and x11rb's internal
+extension bootstrap are outside the boundary. Waits are counted when invoked;
+whether one blocked is not observable there. The sequence span in the report
+shows how much traffic was not observed. `docs/audits/mission-05-accounting-and-consolidation.md`
+records the calibration and the campaign results.
+
 The core has a separate allocation regression:
 
 ```bash

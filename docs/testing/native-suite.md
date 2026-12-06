@@ -214,6 +214,9 @@ Legacy sources: `xvfb-input-hint.py`, `input-hint-probe.c`, `xvfb-input.py`
 | I08 | XTEST chords switch Views and leave no modifier held | `xvfb-keyboard.py` | Route |
 | I09 | XTEST still reaches the WM while a client is fullscreen | `xvfb-keyboard.py` | Route |
 | I10 | The EWMH atoms are declared in `_NET_SUPPORTED` | all | State |
+| I11 | `WM_TAKE_FOCUS` declared after map is offered on focus | new | Route (client message observed) |
+| I12 | `WM_DELETE_WINDOW` declared after map makes close cooperative (window survives) | new | State + route |
+| I13 | Withdrawn `WM_TAKE_FOCUS` is no longer offered | new | Route; absence bounded by a settle |
 
 Not yet migrated: `WM_TAKE_FOCUS` timestamp offers, XI2 capture, pointer
 confinement, keymap/group changes, and the Wine capture/focus simulation. The
