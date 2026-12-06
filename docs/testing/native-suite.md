@@ -56,13 +56,24 @@ never invokes them.
 | `cargo xtask test input` | Native input, focus and `WM_HINTS` scenarios | Yes |
 | `cargo xtask test floating` | Native floating, transient, dock and presentation scenarios | Yes |
 | `cargo xtask test ipc` | Native control-socket protocol, limits, restart handoff and quit | Yes |
-| `cargo xtask test all` | `offline` + `core` + `x11` + `lifecycle` + `input` + `floating`, with the testkit hardening suite | For the X11 groups |
+| `cargo xtask test restart` | Native restart/reload preservation and rejection contracts through the bound XTEST chord | Yes |
+| `cargo xtask test all` | `offline` + `core` + `x11` + `lifecycle` + `input` + `floating` + `ipc` + `restart`, with the testkit hardening suite | For the X11 groups |
+| `cargo xtask bench [workload]` | Native latency and resource campaign (`manage`, `focus`, `fullscreen`, `unmanage`, `idle`) | Yes |
+| `cargo xtask compare --baseline A --candidate B` | The same client script against two binaries, diffing normalized server observations | Yes |
 | `cargo xtask x11` | Legacy Python/C campaign (transitional equivalence only) | Yes |
 
-There is no `restart` group yet: `ipc` covers a restart through the control
-socket, but the full restart preservation matrix is still legacy. A group is
-only added when a native scenario actually exists for it, so no command reports
-an empty success.
+The `restart` group drives the real re-exec (not a control-socket shortcut) and
+compares session snapshots taken from the X server. It is deliberately separate
+from `ipc`, which owns the socket-level restart handoff.
+
+Benchmarks are never part of `test all`. Their waits retry every 200 µs, which
+is the resolution of every reported latency; p99 is only printed with at least
+100 samples. X11 request and round-trip counts are reported as unavailable
+rather than estimated.
+
+`compare` normalizes window XIDs to fixture indices and atoms to names before
+diffing. A/A must be equivalent; `--candidate-config` exists to prove an induced
+difference is actually detected.
 
 Outcomes are recorded as `PASS`, `FAIL`, `BLOCKED`, `SKIPPED` or `NOT RUN`.
 A missing Xvfb is `BLOCKED` and exits 2. A missing `maverickctl` checkout is
