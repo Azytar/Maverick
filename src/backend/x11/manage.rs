@@ -134,6 +134,10 @@ impl WindowManager {
         client.border_w = self.engine.cfg.border_w;
 
         let mut unmanaged = false;
+        // `WM_PROTOCOLS` is read in the same pipeline as the other map-time
+        // properties: the first `focus()` of this window then hits the cache
+        // instead of paying a second round trip.
+        let protocols_list;
         let transient_reply;
         #[cfg(feature = "control-ipc")]
         #[cfg(feature = "control-ipc")]
@@ -208,6 +212,14 @@ impl WindowManager {
                 AtomEnum::WM_SIZE_HINTS,
                 0,
                 18,
+            )?;
+            let c_protocols = self.conn.get_property(
+                false,
+                win,
+                self.atoms.wm_protocols,
+                AtomEnum::ATOM,
+                0,
+                32,
             )?;
 
             #[cfg(feature = "control-ipc")]
@@ -361,7 +373,16 @@ impl WindowManager {
                     }
                 }
             }
+            // A failed read is not cached: `has_protocol` retries it, and a
+            // window that is already gone answers false.
+            protocols_list = c_protocols
+                .reply()
+                .ok()
+                .and_then(|prop| prop.value32().map(Iterator::collect::<Vec<u32>>));
         } // cookies dropped here
+        if let Some(list) = protocols_list {
+            self.protocols.borrow_mut().insert(win, list);
+        }
 
         if unmanaged {
             // Docks and desktops are mapped but not managed: they reserve screen
