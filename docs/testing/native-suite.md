@@ -50,14 +50,29 @@ never invokes them.
 | `cargo xtask test x11` | Xvfb laboratory contracts, `maverick-x11` ignored protocol tests, native stacking | Yes |
 | `cargo xtask test regression` | Native stacking matrix | Yes |
 | `cargo xtask test lifecycle` | Native WM shutdown and client-death scenarios | Yes |
-| `cargo xtask test all` | `offline` + `core` + `x11` + `lifecycle` | For the X11 groups |
+| `cargo xtask test input` | Native input, focus and `WM_HINTS` scenarios | Yes |
+| `cargo xtask test floating` | Native floating, transient, dock and presentation scenarios | Yes |
+| `cargo xtask test all` | `offline` + `core` + `x11` + `lifecycle` + `input` + `floating`, with the testkit hardening suite | For the X11 groups |
 | `cargo xtask x11` | Legacy Python/C campaign (transitional equivalence only) | Yes |
+
+There is no `ipc` or `restart` group yet: a group is only added when a native
+scenario actually exists for it, so no command reports an empty success.
 
 Outcomes are recorded as `PASS`, `FAIL`, `BLOCKED`, `SKIPPED` or `NOT RUN`.
 A missing Xvfb is `BLOCKED` and exits 2. A missing `maverickctl` checkout is
-`SKIPPED` for independent WM suites. The report is written to
-`target/xtask-report.json` (override with `MAVERICK_XTASK_REPORT`). Exit codes:
-0 success, 1 a step failed, 2 a mandatory step was blocked or not run.
+`SKIPPED` for independent WM suites. Exit codes: 0 success, 1 a step failed,
+2 a mandatory step was blocked or not run.
+
+Every invocation writes `target/xtask-report.json` (override with
+`MAVERICK_XTASK_REPORT`) and an immutable copy under
+`target/xtask-runs/<run_id>/report.json`. The run id is the start time plus the
+process id, so successive or concurrent campaigns cannot overwrite each other's
+evidence. The report records the run id, start time, duration, product SHA and
+dirty flag, environment (Xvfb availability, `rustc --version`), feature
+configuration, one stable id and duration per step, and the outcome summary.
+Counts are step outcomes: they are not a count of Rust tests, scenarios or
+assertions, and a repeated step in a larger group is reported once per
+invocation.
 
 ## Test honesty contract
 
@@ -150,7 +165,84 @@ legacy harness. The native run printed all 56 `PASS` lines.
 | Tests run with `--test-threads=1` | Each scenario owns one Xvfb and one WM; serialisation keeps resource use bounded and diagnostics attributable. |
 | Config spells `view:1..3` | The TOML vocabulary is 1-based (`view:1` is the first View) on this revision. |
 
-## Testkit provenance
+## Native family coverage
+
+The tables below record what was migrated, from which legacy harness, and the
+strength of the equivalence. "State" means the final server state matches;
+"route" means the same input path was exercised. They are not the same claim.
+
+### Input, focus and window hints (`maverick-testkit/tests/input.rs`)
+
+Legacy sources: `xvfb-input-hint.py`, `input-hint-probe.c`, `xvfb-input.py`
+(protocol/ownership cases), `xvfb-wine-focus.py`, `xvfb-keyboard.py`.
+
+| ID | Contract | Legacy source | Equivalence |
+| --- | --- | --- | --- |
+| I01 | `input=False` is never focused; re-declaring `True` restores eligibility | `xvfb-input-hint.py` | State + route (real focus and `_NET_ACTIVE_WINDOW`) |
+| I02 | Missing `InputHint` bit and a deleted `WM_HINTS` use the focusable default | `xvfb-input-hint.py` | State |
+| I03 | Destroying the focused window reconciles focus to a survivor | `xvfb-input-hint.py` | State |
+| I04 | A window destroyed during activation does not wedge the WM | `xvfb-input.py` (ownership) | State; partial route |
+| I05 | An unrelated client cannot steal focus from a fullscreen owner | `xvfb-input.py` (ownership) | State |
+| I06 | A transient is focused and stacked with its parent | `xvfb-wine-focus.py` | State; simulated client, not Wine |
+| I07 | The WM owns the `Mod4+N` passive grabs | `xvfb-keyboard.py` | Route (a competing `XGrabKey` gets `BadAccess`) |
+| I08 | XTEST chords switch Views and leave no modifier held | `xvfb-keyboard.py` | Route |
+| I09 | XTEST still reaches the WM while a client is fullscreen | `xvfb-keyboard.py` | Route |
+| I10 | The EWMH atoms are declared in `_NET_SUPPORTED` | all | State |
+
+Not yet migrated: `WM_TAKE_FOCUS` timestamp offers, XI2 capture, pointer
+confinement, keymap/group changes, and the Wine capture/focus simulation. The
+`WM_TAKE_FOCUS` offer was attempted but the native client never received an
+offer in this environment, so it is recorded as a remaining contract rather
+than asserted.
+
+### Floating and presentation (`maverick-testkit/tests/floating.rs`)
+
+Legacy source: `xvfb-floats.py`, `xvfb-restore.py` (presentation subset).
+
+| ID | Contract | Legacy source | Equivalence |
+| --- | --- | --- | --- |
+| F01 | A transient stays above its parent | `xvfb-floats.py --case transients` | State |
+| F02 | A dock strut shrinks `_NET_WORKAREA` and tiling; removal restores both | `xvfb-restore.py` | State |
+| F03 | Maximize covers the screen; fullscreen layers over it; leaving fullscreen restores maximize; clearing both restores the tile | `xvfb-restore.py` | State |
+| F04 | A `ConfigureRequest` for one tile does not move a sibling | `xvfb-floats.py --case metadata` | State |
+| F05 | Unmap/remap returns a client to management | `xvfb-floats.py` | State |
+| F06 | Destroying a floating client leaves tile geometry intact | `xvfb-floats.py --case focus` | State |
+
+Not yet migrated: floating focus alternation and peek layers, urgency, vertical
+navigation, docks in every pairing, per-view geometry, and the `restore_layout`
+command (which needs the control socket).
+
+## XTEST and fullscreen investigation
+
+Status: **UNRESOLVED**, with the failure stages separated by observation.
+
+Reproduction: run the stacking matrix with `switch_view` changed from the EWMH
+client message to `client::chord([SUPER_L, '1'..'3'])`. It fails deterministically
+at the first view change after a fullscreen peer has been activated. Adding a
+200 ms settle after each chord, or enabling `MAVERICK_CONFIG_TRACE`, makes the
+same sequence pass.
+
+Observed stages:
+
+1. **Event generated:** `XTestFakeKeyEvent` requests are accepted and the
+   server processes them.
+2. **Delivered:** with `MAVERICK_CONFIG_TRACE=1`, the WM logs
+   `key_raw keycode=10 state=0x0040 group=0`.
+3. **Resolved:** the following `key_binding` record says
+   `outcome=matched action=View(0) required=0x0 mods=0x40`.
+4. **Observed:** `_NET_CURRENT_DESKTOP` nevertheless remains at the previous
+   value in the failing runs, and no modifier is stuck (`QueryPointer` mask is
+   zero afterwards).
+
+The WM therefore receives and resolves the chord. The undetermined part is why
+the view transition is not observable in that window: in-flight fullscreen
+arrangement, event ordering and the oracle's sampling are not yet separated.
+This is not evidence that XTEST itself is broken: the independent XTEST tests
+I07-I09 pass deterministically. Until this is resolved, the stacking matrix
+keeps the EWMH path for view changes, and `input.rs` verifies the XTEST route
+separately so neither path hides the other.
+
+
 
 Recovered from `backup/mission-rust-x11-testkit` (10 commits, tip `1285a18`),
 which diverged from an older main (`7276eb1`):
@@ -175,21 +267,28 @@ branch.
 
 ## Remaining migration backlog
 
-1. Input hints and focus.
+1. Input: `WM_TAKE_FOCUS` timestamp offers, XI2 capture, pointer confinement,
+   keymap/group changes, Wine-like capture/focus simulation.
 2. Shutdown (partly covered by native lifecycle).
-3. Client death (covered by native lifecycle).
-4. Restore.
-5. Reload.
-6. Restart (current behaviour; transactional restart stays independent).
-7. Floating windows.
-8. IPC control.
+3. Restore: `restore_layout`, independent axes, view create/remove properties.
+4. Reload: valid/invalid/out-of-range config, camera preservation, legacy aliases.
+5. Restart: identity, View ids, geometry, fullscreen, focus, autostart, handoff.
+6. Floating: urgency, vertical navigation, peek layers, per-view geometry.
+7. IPC control: raw protocol, operation correlation, malformed input, limits,
+   stale sockets, multiple clients, Minimal exclusion.
+8. The XTEST/fullscreen ordering anomaly above.
 
 ## Known limitations and uncertainties
 
 - **UNVERIFIED:** the CI workflow was added but not executed on GitHub.
-- **UNVERIFIED:** the XTEST view-switch limitation is documented from this
-  environment; it is not yet proven to be XTEST-specific rather than a product
-  issue. The WM remained responsive to EWMH during the observation.
+- **UNRESOLVED:** the XTEST/fullscreen ordering anomaly. See the investigation
+  section: the chord is generated, delivered and resolved, but the view change
+  is not always observable without a settle.
+- **UNVERIFIED:** Rust 1.85 builds and tests were run locally for the new
+  testkit targets; the full all-features workspace matrix with 1.85 was not
+  re-run in this campaign.
+- **INFERRED:** the Wine-focused contracts are simulated by plain Xlib clients;
+  no real Wine or Proton process was executed.
 - Xvfb logs a harmless `_XSERVTransSocketUNIXCreateListener` warning in this
   environment; the server completes the handshake and serves clients.
 - No performance thresholds are asserted. Durations in the report are
