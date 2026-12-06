@@ -25,7 +25,9 @@
 mod deadline;
 mod environment;
 mod process;
+pub mod x11;
 
 pub use deadline::{Deadline, Timeout, WaitError};
 pub use environment::PrivateEnvironment;
 pub use process::ProcessGuard;
+pub use x11::{client, oracle, Connection, LaboratoryOptions, X11Laboratory};
