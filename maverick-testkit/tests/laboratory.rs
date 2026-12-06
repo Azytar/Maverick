@@ -69,3 +69,84 @@ fn two_laboratories_do_not_share_a_display() -> TestResult<()> {
     );
     Ok(())
 }
+
+#[test]
+#[ignore = "requires Xvfb"]
+fn concurrent_laboratories_are_independent() -> TestResult<()> {
+    let workers: Vec<_> = (0..2)
+        .map(|index| {
+            std::thread::spawn(move || -> Result<String, String> {
+                let run = || -> TestResult<String> {
+                    let laboratory = X11Laboratory::start()?;
+                    let connection = laboratory.connect()?;
+                    let root = connection.setup().roots[laboratory.screen()].root;
+                    let window = client::create_client(&connection, root, &ClientSpec::default())?;
+                    assert!(oracle::mapped(&connection, window)?);
+                    // Keep the laboratory alive until the observation is done.
+                    Ok(format!("{index}:{}", laboratory.display()))
+                };
+                run().map_err(|error| error.to_string())
+            })
+        })
+        .collect();
+    let mut displays = Vec::new();
+    for worker in workers {
+        displays.push(worker.join().expect("worker panicked")?);
+    }
+    displays.sort();
+    displays.dedup();
+    assert_eq!(
+        displays.len(),
+        2,
+        "laboratories shared a display: {displays:?}"
+    );
+    Ok(())
+}
+
+#[test]
+#[ignore = "requires Xvfb"]
+fn dropping_a_laboratory_removes_its_server_and_socket() -> TestResult<()> {
+    use std::path::Path;
+
+    let laboratory = X11Laboratory::start()?;
+    let display = laboratory.display().to_string();
+    let number = display.trim_start_matches(':');
+    let socket = format!("/tmp/.X11-unix/X{number}");
+    assert!(Path::new(&socket).exists(), "Xvfb did not create {socket}");
+    let connection = laboratory.connect()?;
+    assert!(connection.setup().roots[laboratory.screen()].root != 0);
+    drop(laboratory);
+    // The server owned the socket; it must tear it down rather than leave a
+    // stale endpoint behind. Poll because teardown is asynchronous.
+    maverick_testkit::Deadline::new(std::time::Duration::from_secs(10))
+        .poll("Xvfb removes its socket", || {
+            Ok::<_, ()>((!Path::new(&socket).exists()).then_some(()))
+        })
+        .map_err(|error| format!("{error:?}"))?;
+    Ok(())
+}
+
+#[test]
+#[ignore = "requires Xvfb"]
+fn a_window_manager_that_exits_is_reported_as_missing() -> TestResult<()> {
+    use maverick_testkit::scenario::Scenario;
+
+    // `/bin/true` is a valid executable but never publishes a supporting WM
+    // check, so readiness must time out with diagnostics instead of passing.
+    let result = Scenario::start_with(
+        std::path::PathBuf::from("/bin/true"),
+        maverick_testkit::LaboratoryOptions::default(),
+        "[general]\nfocus_mouse = false\n",
+    );
+    match result {
+        Ok(_) => Err("a non-window-manager was accepted".into()),
+        Err(error) => {
+            let message = error.to_string();
+            assert!(
+                message.contains("supporting check"),
+                "unexpected readiness error: {message}"
+            );
+            Ok(())
+        }
+    }
+}

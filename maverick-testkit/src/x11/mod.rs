@@ -24,6 +24,7 @@ use crate::{PrivateEnvironment, ProcessGuard};
 
 pub mod client;
 pub mod oracle;
+pub mod scenario;
 
 /// The X11 authentication protocol and cookie length.
 const AUTH_NAME: &[u8] = b"MIT-MAGIC-COOKIE-1";
@@ -217,9 +218,27 @@ impl X11Laboratory {
 
     /// Launch the window manager against this server with captured logs.
     pub fn launch_wm(&self, binary: &Path, config: &Path) -> io::Result<ProcessGuard> {
+        self.launch_wm_with_env(binary, config, &[])
+    }
+
+    /// Launch the window manager with extra environment variables.
+    ///
+    /// The variables are applied after [`configure`](Self::configure) has
+    /// removed inherited `MAVERICK_*` state, so a caller can deliberately turn
+    /// on a trace (`MAVERICK_CONFIG_TRACE=1`) without leaking the developer's
+    /// own settings into the child.
+    pub fn launch_wm_with_env(
+        &self,
+        binary: &Path,
+        config: &Path,
+        variables: &[(&str, &str)],
+    ) -> io::Result<ProcessGuard> {
         let mut command = Command::new(binary);
         command.arg("--config").arg(config).stdin(Stdio::null());
         self.configure(&mut command);
+        for (name, value) in variables {
+            command.env(name, value);
+        }
         ProcessGuard::spawn_logged("maverick", &mut command, self.environment.root())
     }
 

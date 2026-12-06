@@ -314,25 +314,76 @@ fn send_client_message(
     round_trip(connection)
 }
 
+/// The keycode whose primary keysym is `keysym`, per the server's keymap.
+pub fn keycode_for_keysym(connection: &Connection, keysym: u32) -> TestResult<u8> {
+    let setup = connection.setup();
+    let mapping = connection
+        .get_keyboard_mapping(setup.min_keycode, setup.max_keycode - setup.min_keycode + 1)?
+        .reply()?;
+    let per_keycode = usize::from(mapping.keysyms_per_keycode);
+    let index = mapping
+        .keysyms
+        .chunks(per_keycode)
+        .position(|symbols| symbols.first() == Some(&keysym))
+        .ok_or("keysym is absent from the Xvfb keymap")?;
+    Ok(setup.min_keycode + u8::try_from(index)?)
+}
+
+/// The server's current core modifier mask, read from `QueryPointer`.
+///
+/// The pointer reply carries the keyboard modifier state, so this works even
+/// while another client holds an active keyboard grab (unlike an XKB state
+/// query, which the server refuses with `BadAccess` during a grab).
+pub fn modifier_mask(connection: &Connection, root: Window) -> TestResult<u16> {
+    Ok(u16::from(connection.query_pointer(root)?.reply()?.mask))
+}
+
+/// Whether this connection can grab `mask`+`keycode` on `root`.
+///
+/// `false` means another client already owns the combination, which is how a
+/// scenario proves the window manager installed its passive grab instead of
+/// assuming it did.
+pub fn can_grab_key(
+    connection: &Connection,
+    root: Window,
+    keycode: u8,
+    mask: u16,
+) -> TestResult<bool> {
+    use x11rb::protocol::xproto::{GrabMode, ModMask};
+    let modifiers = ModMask::from(mask);
+    let result = connection
+        .grab_key(
+            true,
+            root,
+            modifiers,
+            keycode,
+            GrabMode::ASYNC,
+            GrabMode::ASYNC,
+        )?
+        .check();
+    match result {
+        Ok(()) => {
+            connection.ungrab_key(keycode, root, modifiers)?.check()?;
+            Ok(true)
+        }
+        Err(x11rb::errors::ReplyError::X11Error(error))
+            if error.error_kind == x11rb::protocol::ErrorKind::Access =>
+        {
+            Ok(false)
+        }
+        Err(error) => Err(error.into()),
+    }
+}
+
 /// Press and release a keysym chord through XTEST.
 ///
 /// The caller decides how long to wait for the effect; this helper does not
 /// sleep, because the window manager's debounce is observable state, not a
 /// reason for an arbitrary delay.
 pub fn chord(connection: &Connection, keysyms: &[u32]) -> TestResult<()> {
-    let setup = connection.setup();
-    let mapping = connection
-        .get_keyboard_mapping(setup.min_keycode, setup.max_keycode - setup.min_keycode + 1)?
-        .reply()?;
-    let per_keycode = usize::from(mapping.keysyms_per_keycode);
     let mut codes = Vec::with_capacity(keysyms.len());
     for keysym in keysyms {
-        let index = mapping
-            .keysyms
-            .chunks(per_keycode)
-            .position(|symbols| symbols.first() == Some(keysym))
-            .ok_or("keysym is absent from the Xvfb keymap")?;
-        codes.push(setup.min_keycode + u8::try_from(index)?);
+        codes.push(keycode_for_keysym(connection, *keysym)?);
     }
     for code in &codes {
         connection
@@ -346,6 +397,70 @@ pub fn chord(connection: &Connection, keysyms: &[u32]) -> TestResult<()> {
     }
     connection.flush()?;
     Ok(())
+}
+
+/// Set `WM_HINTS` with the ICCCM `InputHint` bit and `input` value.
+///
+/// `None` writes hints without the `InputHint` bit, which ICCCM treats as the
+/// focusable default; it is not the same as `Some(false)`.
+pub fn declare_input(
+    connection: &Connection,
+    window: Window,
+    input: Option<bool>,
+) -> TestResult<()> {
+    use x11rb::properties::WmHints;
+    WmHints {
+        input,
+        ..WmHints::default()
+    }
+    .set(connection, window)?
+    .check()?;
+    round_trip(connection)
+}
+
+/// Delete the whole `WM_HINTS` property.
+pub fn delete_wm_hints(connection: &Connection, window: Window) -> TestResult<()> {
+    connection
+        .delete_property(window, AtomEnum::WM_HINTS.into())?
+        .check()?;
+    round_trip(connection)
+}
+
+/// Replace `WM_PROTOCOLS` with the named protocols (for example
+/// `WM_TAKE_FOCUS`, `WM_DELETE_WINDOW`).
+pub fn set_wm_protocols(
+    connection: &Connection,
+    window: Window,
+    protocols: &[&[u8]],
+) -> TestResult<()> {
+    let atoms = protocols
+        .iter()
+        .map(|name| atom(connection, name))
+        .collect::<TestResult<Vec<_>>>()?;
+    let protocols = atom(connection, b"WM_PROTOCOLS")?;
+    connection
+        .change_property32(PropMode::REPLACE, window, protocols, AtomEnum::ATOM, &atoms)?
+        .check()?;
+    round_trip(connection)
+}
+
+/// Select `mask` on `window` for this connection only (other clients keep
+/// their own masks).
+pub fn select_events(connection: &Connection, window: Window, mask: EventMask) -> TestResult<()> {
+    use x11rb::protocol::xproto::ChangeWindowAttributesAux;
+    connection
+        .change_window_attributes(window, &ChangeWindowAttributesAux::new().event_mask(mask))?
+        .check()?;
+    round_trip(connection)
+}
+
+/// Every event already queued on this connection, without blocking.
+pub fn drain_events(connection: &Connection) -> TestResult<Vec<x11rb::protocol::Event>> {
+    let mut events = Vec::new();
+    while let Some(event) = connection.poll_for_event()? {
+        events.push(event);
+    }
+    Ok(events)
 }
 
 /// Read a 24-bit pixel from the root window.
