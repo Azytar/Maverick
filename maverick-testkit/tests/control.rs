@@ -69,10 +69,7 @@ fn send(stream: &mut UnixStream, text: &str) -> TestResult<()> {
 fn connect(socket: &Path) -> TestResult<(UnixStream, BufReader<UnixStream>)> {
     let stream = Deadline::new(Duration::from_secs(10))
         .poll("control socket accepts a connection", || {
-            Ok::<_, std::io::Error>(match UnixStream::connect(socket) {
-                Ok(stream) => Some(stream),
-                Err(_) => None,
-            })
+            Ok::<_, std::io::Error>(UnixStream::connect(socket).ok())
         })
         .map_err(|error| format!("{error:?}"))?;
     stream.set_read_timeout(Some(READ_TIMEOUT))?;
