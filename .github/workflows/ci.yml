@@ -150,3 +150,38 @@ jobs:
             /tmp/maverick-c-probes
             /tmp/maverick-stage11.json
           if-no-files-found: ignore
+
+  # The native suite owns its Xvfb, authority file and client processes through
+  # maverick-testkit. No Python or project Bash harness is involved: the CI shell
+  # only installs the system packages and invokes Cargo/xtask.
+  native-x11:
+    name: Native X11 suite (Rust 1.85)
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          toolchain: '1.85.0'
+      - uses: Swatinem/rust-cache@v2
+        with:
+          cache-on-failure: false
+      - name: Install X11 test and development dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y xvfb x11-utils libx11-dev libx11-xcb-dev libxcb1-dev
+      - name: Native X11, stacking and lifecycle suites
+        # `test x11` reports BLOCKED (exit 2) when Xvfb cannot start; it never
+        # counts an X11 test as passed without a server.
+        run: cargo run -p maverick-xtask --locked -- test x11
+      - name: Native lifecycle suite
+        run: cargo run -p maverick-xtask --locked -- test lifecycle
+      - name: Preserve native suite report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: native-x11-report
+          path: target/xtask-report.json
+          if-no-files-found: ignore
