@@ -205,6 +205,18 @@ pub fn session_snapshot(connection: &Connection, root: Window) -> TestResult<Ses
     })
 }
 
+/// The real X input focus.
+pub fn focus(connection: &Connection) -> TestResult<Window> {
+    Ok(connection.get_input_focus()?.reply()?.focus)
+}
+
+/// `_NET_ACTIVE_WINDOW`, when published.
+pub fn active_window(connection: &Connection, root: Window) -> TestResult<Option<Window>> {
+    Ok(property_windows(connection, root, b"_NET_ACTIVE_WINDOW")?
+        .into_iter()
+        .next())
+}
+
 /// A window's geometry.
 pub fn geometry(connection: &Connection, window: Window) -> TestResult<GetGeometryReply> {
     Ok(connection.get_geometry(window)?.reply()?)

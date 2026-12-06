@@ -72,6 +72,20 @@ impl Deadline {
     pub fn poll<T, E>(
         self,
         operation: &str,
+        probe: impl FnMut() -> Result<Option<T>, E>,
+    ) -> Result<T, WaitError<E>> {
+        self.poll_with(RETRY_INTERVAL, operation, probe)
+    }
+
+    /// [`poll`](Self::poll) with an explicit retry interval.
+    ///
+    /// Latency measurements need a much finer interval than ordinary readiness
+    /// waits: a 10 ms retry would be reported as 10 ms of latency. The interval
+    /// is the measurement's resolution, so callers must state it with results.
+    pub fn poll_with<T, E>(
+        self,
+        interval: Duration,
+        operation: &str,
         mut probe: impl FnMut() -> Result<Option<T>, E>,
     ) -> Result<T, WaitError<E>> {
         loop {
@@ -84,7 +98,7 @@ impl Deadline {
             if remaining.is_zero() {
                 return Err(WaitError::Timeout(self.timeout(operation)));
             }
-            std::thread::sleep(remaining.min(RETRY_INTERVAL));
+            std::thread::sleep(remaining.min(interval));
         }
     }
 }

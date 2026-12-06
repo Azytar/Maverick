@@ -5,12 +5,15 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use maverick_testkit::X11Laboratory;
 
+mod bench;
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Task {
     Check,
     Fmt,
     Clippy,
     Test(Option<TestGroup>),
+    Bench(Option<bench::Workload>),
     Release,
     X11,
     Help,
@@ -63,13 +66,17 @@ impl Task {
                 Some(group) => Some(TestGroup::parse(Some(group))?),
                 None => None,
             }),
+            Some("bench") => Self::Bench(match second {
+                Some(workload) => Some(bench::Workload::parse(workload)?),
+                None => None,
+            }),
             Some("release") => Self::Release,
             Some("x11") => Self::X11,
             Some("help" | "-h" | "--help") => Self::Help,
             Some(other) => return Err(format!("unknown xtask '{other}'")),
         };
         if let Some(extra) = second {
-            if !matches!(task, Self::Test(_)) {
+            if !matches!(task, Self::Test(_) | Self::Bench(_)) {
                 return Err(format!("unexpected argument '{extra}'"));
             }
         }
@@ -1134,6 +1141,58 @@ fn run_ipc(report: &mut Report) {
     report.run_step(&TESTKIT_CONTROL);
 }
 
+fn run_bench(workload: Option<bench::Workload>) -> ExitCode {
+    let mut report = Report::new();
+    if !require_xvfb(&mut report) {
+        return report.finish();
+    }
+    if !report.run_step(&RELEASE_DEFAULT) {
+        return report.finish();
+    }
+    let options = bench::Options {
+        workloads: workload.map_or_else(|| bench::Workload::all().to_vec(), |one| vec![one]),
+        ..bench::Options::default()
+    };
+    match bench::run(&options) {
+        Ok(measurements) => {
+            for measurement in measurements {
+                let summary = bench::Summary::of(&measurement.samples);
+                let metrics = measurement.metrics;
+                let detail = format!(
+                    "{}{} rss={}KiB pss={}KiB fds={} threads={} cpu={:?} wall={:?}",
+                    summary.map_or_else(|| "n=0".to_string(), |summary| summary.describe()),
+                    "",
+                    metrics.rss_kb,
+                    metrics.pss_kb,
+                    metrics.fds,
+                    metrics.threads,
+                    metrics.cpu,
+                    measurement.wall
+                );
+                report.push(
+                    format!(
+                        "bench {} ({} windows)",
+                        measurement.workload.name(),
+                        measurement.windows
+                    ),
+                    Outcome::Pass,
+                    measurement.wall,
+                    Some(detail),
+                );
+            }
+        }
+        Err(error) => {
+            report.push(
+                "native benchmark",
+                Outcome::Fail,
+                Duration::ZERO,
+                Some(error.to_string()),
+            );
+        }
+    }
+    report.finish()
+}
+
 fn run_test_group(group: Option<TestGroup>) -> ExitCode {
     let mut report = Report::new();
     match group.unwrap_or(TestGroup::Offline) {
@@ -1187,6 +1246,7 @@ fn run() -> Result<ExitCode, String> {
 
     match task {
         Task::Test(group) => return Ok(run_test_group(group)),
+        Task::Bench(workload) => return Ok(run_bench(workload)),
         Task::X11 => {
             let mut report = Report::new();
             for step in X11_STEPS {
@@ -1264,7 +1324,7 @@ fn run() -> Result<ExitCode, String> {
                 );
             }
         }
-        Task::Test(_) | Task::X11 | Task::Help => unreachable!("handled above"),
+        Task::Test(_) | Task::Bench(_) | Task::X11 | Task::Help => unreachable!("handled above"),
     }
     Ok(report.finish())
 }
@@ -1281,6 +1341,7 @@ Tasks:
   fmt                cargo fmt --check (workspace and maverickctl when present)
   clippy             Both feature configurations, warnings denied
   test [group]       Native test interface; group defaults to offline
+  bench [workload]   Native latency/resource campaign (default: every workload)
   release            Build Minimal, default and control-ipc release binaries
   x11                Legacy isolated X11 campaign (transitional equivalence)
   help               Show this help
@@ -1297,6 +1358,11 @@ Test groups:
   restart            Native restart/reload preservation and rejection contracts
   all                offline + core + x11 + lifecycle + input + floating + ipc + restart
                      (the X11 groups include the testkit hardening suite)
+
+Benchmark workloads:
+  manage  focus  fullscreen  unmanage  idle
+  Window counts default to 1,10,50,100; MAVERICK_BENCH_COUNTS=...,250,500
+  overrides them. Benchmarks are never part of `test all`.
 
 A missing Xvfb is reported BLOCKED and exits 2. A missing maverickctl is
 SKIPPED for the independent WM suites, never silently counted as a pass."
@@ -1351,6 +1417,25 @@ mod tests {
                 Task::Test(Some(group))
             );
         }
+    }
+
+    #[test]
+    fn benchmark_workloads_parse() {
+        use super::bench::Workload;
+        assert_eq!(Task::parse(&args(&["bench"])).unwrap(), Task::Bench(None));
+        for (text, workload) in [
+            ("manage", Workload::Manage),
+            ("focus", Workload::Focus),
+            ("fullscreen", Workload::Fullscreen),
+            ("unmanage", Workload::Unmanage),
+            ("idle", Workload::Idle),
+        ] {
+            assert_eq!(
+                Task::parse(&args(&["bench", text])).unwrap(),
+                Task::Bench(Some(workload))
+            );
+        }
+        assert!(Task::parse(&args(&["bench", "everything"])).is_err());
     }
 
     #[test]
