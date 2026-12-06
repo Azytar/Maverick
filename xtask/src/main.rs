@@ -25,6 +25,7 @@ enum TestGroup {
     Lifecycle,
     Input,
     Floating,
+    Ipc,
     All,
 }
 
@@ -38,6 +39,7 @@ impl TestGroup {
             Some("lifecycle") => Ok(Self::Lifecycle),
             Some("input") => Ok(Self::Input),
             Some("floating") => Ok(Self::Floating),
+            Some("ipc") => Ok(Self::Ipc),
             Some("all") => Ok(Self::All),
             Some(other) => Err(format!("unknown test group '{other}'")),
         }
@@ -235,6 +237,36 @@ const TESTKIT_FLOATING: Step = Step {
         "maverick-testkit",
         "--test",
         "floating",
+        "--locked",
+        "--",
+        "--ignored",
+        "--test-threads=1",
+    ],
+};
+
+const CONTROL_RELEASE: Step = Step {
+    label: "release build (control-ipc)",
+    program: "cargo",
+    args: &[
+        "build",
+        "--release",
+        "-p",
+        "maverick",
+        "--features",
+        "control-ipc",
+        "--locked",
+    ],
+};
+
+const TESTKIT_CONTROL: Step = Step {
+    label: "native control socket regressions",
+    program: "cargo",
+    args: &[
+        "test",
+        "-p",
+        "maverick-testkit",
+        "--test",
+        "control",
         "--locked",
         "--",
         "--ignored",
@@ -1057,6 +1089,21 @@ fn run_floating(report: &mut Report) {
     report.run_step(&TESTKIT_FLOATING);
 }
 
+fn run_ipc(report: &mut Report) {
+    if !require_xvfb(report) {
+        report.not_run("native control regressions", "Xvfb unavailable");
+        return;
+    }
+    if !report.run_step(&CONTROL_RELEASE) {
+        report.not_run(
+            "native control regressions",
+            "control-ipc release build failed",
+        );
+        return;
+    }
+    report.run_step(&TESTKIT_CONTROL);
+}
+
 fn run_test_group(group: Option<TestGroup>) -> ExitCode {
     let mut report = Report::new();
     match group.unwrap_or(TestGroup::Offline) {
@@ -1069,6 +1116,7 @@ fn run_test_group(group: Option<TestGroup>) -> ExitCode {
         TestGroup::Lifecycle => run_lifecycle(&mut report),
         TestGroup::Input => run_input(&mut report),
         TestGroup::Floating => run_floating(&mut report),
+        TestGroup::Ipc => run_ipc(&mut report),
         TestGroup::All => {
             run_offline(&mut report);
             report.run_step(&CORE_TEST);
@@ -1077,6 +1125,7 @@ fn run_test_group(group: Option<TestGroup>) -> ExitCode {
             run_lifecycle(&mut report);
             run_input(&mut report);
             run_floating(&mut report);
+            run_ipc(&mut report);
         }
     }
     report.finish()
@@ -1212,7 +1261,8 @@ Test groups:
   lifecycle          Native WM shutdown and client-death scenarios
   input              Native input, focus and WM_HINTS scenarios
   floating           Native floating, transient, dock and presentation scenarios
-  all                offline + core + x11 + lifecycle + input + floating
+  ipc                Control socket protocol, limits, restart handoff and quit
+  all                offline + core + x11 + lifecycle + input + floating + ipc
                      (the X11 groups include the testkit hardening suite)
 
 A missing Xvfb is reported BLOCKED and exits 2. A missing maverickctl is
@@ -1259,6 +1309,7 @@ mod tests {
             ("lifecycle", TestGroup::Lifecycle),
             ("input", TestGroup::Input),
             ("floating", TestGroup::Floating),
+            ("ipc", TestGroup::Ipc),
             ("all", TestGroup::All),
         ] {
             assert_eq!(
