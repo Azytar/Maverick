@@ -178,10 +178,16 @@ jobs:
         run: cargo run -p maverick-xtask --locked -- test x11
       - name: Native lifecycle suite
         run: cargo run -p maverick-xtask --locked -- test lifecycle
+      - name: Native input and focus suite
+        run: cargo run -p maverick-xtask --locked -- test input
+      - name: Native floating and presentation suite
+        run: cargo run -p maverick-xtask --locked -- test floating
       - name: Preserve native suite report
         if: always()
         uses: actions/upload-artifact@v4
         with:
           name: native-x11-report
-          path: target/xtask-report.json
+          path: |
+            target/xtask-report.json
+            target/xtask-runs
           if-no-files-found: ignore
