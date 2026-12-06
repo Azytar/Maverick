@@ -158,6 +158,13 @@ impl WindowManager {
             }
         }
 
+        // A window can be named twice: a `FullscreenPolicy::True` tile is both
+        // in its column and in the presented overlay. A raise pass leaves the
+        // *last* occurrence on top, so that is the effective order. Keep only
+        // it, or the cache would claim a stack that the raises never produced
+        // and a later diff would skip a raise that is still owed.
+        keep_last_occurrence(&mut order);
+
         if self
             .last_stack_order
             .get(&mon_idx)
@@ -179,6 +186,23 @@ impl WindowManager {
             crate::work::bump(crate::work::Work::StackingUpdates);
             self.last_stack_order.insert(mon_idx, order);
             self.stacking_dirty = true;
+        }
+    }
+}
+
+/// Drop every occurrence of a window except its last one.
+///
+/// Raising a list that names a window twice leaves that window at the position
+/// of its last raise, so the first entry has no effect on the final stack.
+/// Removing it keeps the cached order equal to what the raises actually
+/// produced.
+fn keep_last_occurrence(order: &mut Vec<WindowId>) {
+    let mut index = 0;
+    while index < order.len() {
+        if order[index + 1..].contains(&order[index]) {
+            order.remove(index);
+        } else {
+            index += 1;
         }
     }
 }
@@ -230,7 +254,21 @@ pub(super) fn append_float_stack_order(
 
 #[cfg(test)]
 mod tests {
-    use super::settled_prefix;
+    use super::{keep_last_occurrence, settled_prefix};
+
+    #[test]
+    fn a_repeated_window_keeps_only_its_last_raise() {
+        let mut order = vec![1, 2, 1];
+        keep_last_occurrence(&mut order);
+        assert_eq!(order, vec![2, 1]);
+    }
+
+    #[test]
+    fn a_unique_order_is_unchanged() {
+        let mut order = vec![3, 1, 2];
+        keep_last_occurrence(&mut order);
+        assert_eq!(order, vec![3, 1, 2]);
+    }
 
     #[test]
     fn appending_one_window_raises_only_that_window() {
