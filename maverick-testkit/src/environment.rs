@@ -87,10 +87,26 @@ impl PrivateEnvironment {
     /// mission or another test's configuration. A caller that needs `DISPLAY`
     /// (or `XAUTHORITY`) sets it afterwards, deliberately.
     pub fn configure(&self, command: &mut Command) {
+        // `get_envs` also sees variables the caller set on this command, not
+        // only the ones inherited from this process, so a command carrying its
+        // own MAVERICK_* or session variable cannot smuggle it into the child.
+        let mut stale: Vec<OsString> = command
+            .get_envs()
+            .filter(|(key, _)| {
+                key.to_string_lossy().starts_with("MAVERICK_")
+                    || SESSION_KEYS
+                        .iter()
+                        .any(|session| std::ffi::OsStr::new(session) == *key)
+            })
+            .map(|(key, _)| key.to_owned())
+            .collect();
         for (key, _) in std::env::vars_os() {
             if key.to_string_lossy().starts_with("MAVERICK_") {
-                command.env_remove(&key);
+                stale.push(key);
             }
+        }
+        for key in stale {
+            command.env_remove(&key);
         }
         for key in SESSION_KEYS {
             command.env_remove(OsString::from(key));
@@ -130,5 +146,41 @@ mod tests {
         let mut command = Command::new("true");
         environment.configure(&mut command);
         assert_eq!(std::env::var_os("HOME"), before);
+    }
+
+    #[test]
+    fn configuration_replaces_session_state_on_the_command_only() {
+        let environment = PrivateEnvironment::new("testkit-env-").unwrap();
+        let mut command = Command::new("true");
+        command
+            .env("DISPLAY", ":0")
+            .env("XAUTHORITY", "/tmp/real-authority")
+            .env("WAYLAND_DISPLAY", "wayland-0")
+            .env("MAVERICK_CONFIG", "/tmp/leak.toml")
+            .env("MAVERICK_LOG", "debug");
+        environment.configure(&mut command);
+        let variables: std::collections::HashMap<_, _> = command
+            .get_envs()
+            .map(|(key, value)| (key.to_owned(), value))
+            .collect();
+        for removed in [
+            "DISPLAY",
+            "XAUTHORITY",
+            "WAYLAND_DISPLAY",
+            "MAVERICK_CONFIG",
+            "MAVERICK_LOG",
+        ] {
+            assert_eq!(
+                variables.get(std::ffi::OsStr::new(removed)),
+                Some(&None),
+                "{removed} leaked into the child"
+            );
+        }
+        assert_eq!(
+            variables
+                .get(std::ffi::OsStr::new("HOME"))
+                .and_then(|value| value.as_deref()),
+            Some(environment.home().as_os_str())
+        );
     }
 }
