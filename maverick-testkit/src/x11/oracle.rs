@@ -205,6 +205,14 @@ pub fn session_snapshot(connection: &Connection, root: Window) -> TestResult<Ses
     })
 }
 
+/// The string name of an interned atom.
+///
+/// Atom numbers are per-server, so a differential comparison must key on
+/// names, never on the numeric values two servers happened to assign.
+pub fn atom_name(connection: &Connection, atom: Atom) -> TestResult<String> {
+    Ok(String::from_utf8_lossy(&connection.get_atom_name(atom)?.reply()?.name).into_owned())
+}
+
 /// The real X input focus.
 pub fn focus(connection: &Connection) -> TestResult<Window> {
     Ok(connection.get_input_focus()?.reply()?.focus)

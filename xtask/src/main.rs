@@ -6,6 +6,7 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use maverick_testkit::X11Laboratory;
 
 mod bench;
+mod compare;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Task {
@@ -1242,6 +1243,11 @@ fn run() -> Result<ExitCode, String> {
     )
     .map_err(|error| format!("cannot enter workspace: {error}"))?;
     let args: Vec<String> = env::args().skip(1).collect();
+    // `compare` takes flag-style arguments, so it is dispatched before the
+    // rigid `<task> [group]` parser.
+    if args.first().map(String::as_str) == Some("compare") {
+        return Ok(compare::run(&args[1..]));
+    }
     let task = Task::parse(&args)?;
 
     match task {
@@ -1342,6 +1348,9 @@ Tasks:
   clippy             Both feature configurations, warnings denied
   test [group]       Native test interface; group defaults to offline
   bench [workload]   Native latency/resource campaign (default: every workload)
+  compare --baseline PATH --candidate PATH [--suite stacking|focus|floating]
+                     Run one client script against two binaries and diff the
+                     normalized, server-observed session
   release            Build Minimal, default and control-ipc release binaries
   x11                Legacy isolated X11 campaign (transitional equivalence)
   help               Show this help
