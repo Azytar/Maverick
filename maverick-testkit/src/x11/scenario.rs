@@ -45,10 +45,21 @@ impl Scenario {
         options: LaboratoryOptions,
         config: &str,
     ) -> TestResult<Self> {
+        Self::start_with_args(binary, options, config, &[])
+    }
+
+    /// Like [`start`](Self::start), with extra window-manager arguments such as
+    /// `--session-id` for control-socket scenarios.
+    pub fn start_with_args(
+        binary: PathBuf,
+        options: LaboratoryOptions,
+        config: &str,
+        arguments: &[&str],
+    ) -> TestResult<Self> {
         let laboratory = X11Laboratory::start_with(options)?;
         let config_path = laboratory.environment().root().join("maverick.toml");
         fs::write(&config_path, config)?;
-        let wm = laboratory.launch_wm(&binary, &config_path)?;
+        let wm = laboratory.launch_wm_with(&binary, &config_path, arguments, &[])?;
         let connection = laboratory.connect()?;
         let root = connection.setup().roots[laboratory.screen()].root;
         let scenario = Self {

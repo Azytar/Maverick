@@ -218,7 +218,7 @@ impl X11Laboratory {
 
     /// Launch the window manager against this server with captured logs.
     pub fn launch_wm(&self, binary: &Path, config: &Path) -> io::Result<ProcessGuard> {
-        self.launch_wm_with_env(binary, config, &[])
+        self.launch_wm_with(binary, config, &[], &[])
     }
 
     /// Launch the window manager with extra environment variables.
@@ -233,8 +233,23 @@ impl X11Laboratory {
         config: &Path,
         variables: &[(&str, &str)],
     ) -> io::Result<ProcessGuard> {
+        self.launch_wm_with(binary, config, &[], variables)
+    }
+
+    /// Launch the window manager with extra arguments and environment.
+    pub fn launch_wm_with(
+        &self,
+        binary: &Path,
+        config: &Path,
+        arguments: &[&str],
+        variables: &[(&str, &str)],
+    ) -> io::Result<ProcessGuard> {
         let mut command = Command::new(binary);
-        command.arg("--config").arg(config).stdin(Stdio::null());
+        command
+            .arg("--config")
+            .arg(config)
+            .args(arguments)
+            .stdin(Stdio::null());
         self.configure(&mut command);
         for (name, value) in variables {
             command.env(name, value);
