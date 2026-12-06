@@ -27,12 +27,17 @@
 //!
 //! # Running
 //!
+//! The display-dependent tests are `#[ignore]`d, so the offline suite reports
+//! them as ignored rather than passed. Under an isolated laboratory:
+//!
 //! ```text
-//! Xvfb :91 -screen 0 1280x800x24 &
-//! DISPLAY=:91 cargo test -p maverick-x11 --test x_error_signal
+//! cargo xtask test x11
+//! # or, with a display already provided:
+//! DISPLAY=:91 cargo test -p maverick-x11 --test x_error_signal -- --ignored
 //! ```
-//! Without a display every test here skips, so the suite stays green on a build
-//! machine. The skip is printed, not silent.
+//!
+//! When an ignored test runs without a reachable display it **fails** with a
+//! laboratory diagnostic; it never returns success for work it did not do.
 
 use std::os::raw::{c_int, c_uchar, c_ulong, c_void};
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -76,9 +81,11 @@ unsafe extern "C" fn io_error_handler(_dpy: *mut c_void, code: c_int) -> c_int {
     std::process::exit(70);
 }
 
-/// Open the crate's X11 bootstrap, or `None` when there is no server to talk to.
-fn x() -> Option<(XDisplay, XConn, usize)> {
-    let opened = maverick_x11::open_x().ok()?;
+/// Open the crate's X11 bootstrap. A missing display is a failure: these tests
+/// are ignored by default and only run when the X11 suite asked for them.
+fn x() -> (XDisplay, XConn, usize) {
+    let opened = maverick_x11::open_x()
+        .expect("X11 laboratory required: no display (run `cargo xtask test x11`)");
     // From here on the process must not be killable by libXlib's default I/O
     // error handler: this file issues requests that fail, and libXlib's reaction
     // to a desynchronised socket is `exit(1)`, which would look like a test
@@ -87,7 +94,7 @@ fn x() -> Option<(XDisplay, XConn, usize)> {
     // `XSetIOErrorHandler` declares, and the code it points at is mapped for the
     // process lifetime, which is as long as libX11 can call it.
     unsafe { XSetIOErrorHandler(Some(io_error_handler)) };
-    Some(opened)
+    opened
 }
 
 /// The root window of the screen `open_x` reported.
@@ -133,11 +140,9 @@ fn provoke_bad_window(dpy: &XDisplay) {
 /// mean the crate's documented pessimism is out of date rather than that a caller
 /// is silently wrong.
 #[test]
+#[ignore = "requires an X11 laboratory (cargo xtask test x11)"]
 fn an_asynchronous_failure_never_reaches_the_error_handler() {
-    let Some((dpy, _conn, _screen)) = x() else {
-        eprintln!("no X display; skipping");
-        return;
-    };
+    let (dpy, _conn, _screen) = x();
     install_counting_handler();
     provoke_bad_window(&dpy);
     // Put the request on the wire explicitly, then round-trip. `XFlush` writes
@@ -163,11 +168,9 @@ fn an_asynchronous_failure_never_reaches_the_error_handler() {
 /// Without this, "the handler was not called" and "the cell stayed empty" would
 /// be the same claim twice.
 #[test]
+#[ignore = "requires an X11 laboratory (cargo xtask test x11)"]
 fn a_successful_request_reports_no_error() {
-    let Some((dpy, conn, screen)) = x() else {
-        eprintln!("no X display; skipping");
-        return;
-    };
+    let (dpy, conn, screen) = x();
     install_counting_handler();
     maverick_x11::clear_x_error();
     // A property change on the root window: legal, and it answers nothing.
@@ -213,11 +216,10 @@ fn a_recorded_error_code_is_a_protocol_byte() {
 /// property that makes a `clear → request → sync → take` sequence correct from
 /// whichever thread the `Display*` legitimately reached.
 #[test]
+#[ignore = "requires an X11 laboratory (cargo xtask test x11)"]
 fn the_error_cell_is_per_thread() {
-    if maverick_x11::open_x().is_err() {
-        eprintln!("no X display; skipping");
-        return;
-    }
+    maverick_x11::open_x()
+        .expect("X11 laboratory required: no display (run `cargo xtask test x11`)");
     // SAFETY: as in `x`, so a desynchronised socket cannot exit(1) silently.
     unsafe { XSetIOErrorHandler(Some(io_error_handler)) };
 
@@ -275,11 +277,9 @@ fn the_display_handle_is_send() {
 /// others still use and the next request would touch freed memory. So: drop
 /// every alias, then use the connection.
 #[test]
+#[ignore = "requires an X11 laboratory (cargo xtask test x11)"]
 fn every_alias_of_the_display_is_non_owning() {
-    let Some((dpy, conn, screen)) = x() else {
-        eprintln!("no X display; skipping");
-        return;
-    };
+    let (dpy, conn, screen) = x();
     let root = root_of(&conn, screen);
 
     // The pointer value itself, kept across the scope below: `XDisplay` is

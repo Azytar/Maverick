@@ -24,7 +24,8 @@
 //! Xvfb :91 -screen 0 1280x800x24 &
 //! DISPLAY=:91 cargo test -p maverick-x11 --test io_error_scope
 //! ```
-//! Without a display it skips, with a printed note.
+//! Without a display the test is ignored, and fails if run anyway, with a
+//! printed note.
 //!
 //! # Related
 //!
@@ -124,6 +125,7 @@ fn probe(dpy: &XDisplay) {
 }
 
 #[test]
+#[ignore = "requires an X11 laboratory (cargo xtask test x11)"]
 fn a_synchronous_failing_request_ends_the_connection_rather_than_reporting_it() {
     if std::env::var_os(CHILD_ENV).is_some() {
         let (dpy, _conn, _screen) = maverick_x11::open_x().expect("a live X display");
@@ -131,15 +133,14 @@ fn a_synchronous_failing_request_ends_the_connection_rather_than_reporting_it() 
         return;
     }
 
-    // Prove the child can even get a display, so a skip here is unambiguous and
-    // a failure there is not mistaken for the crash.
-    if maverick_x11::open_x().is_err() {
-        eprintln!("no X display; skipping");
-        return;
-    }
+    // Prove the child can even get a display, so a laboratory failure is
+    // unambiguous and is not mistaken for the crash.
+    maverick_x11::open_x()
+        .expect("X11 laboratory required: no display (run `cargo xtask test x11`)");
 
     let status = Command::new(std::env::current_exe().expect("this test binary"))
         .arg("--nocapture")
+        .arg("--ignored")
         .arg("--exact")
         .arg("a_synchronous_failing_request_ends_the_connection_rather_than_reporting_it")
         .arg("--test-threads=1")

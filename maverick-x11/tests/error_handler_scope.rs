@@ -27,8 +27,8 @@
 //! Xvfb :91 -screen 0 1280x800x24 &
 //! DISPLAY=:91 cargo test -p maverick-x11 --test error_handler_scope
 //! ```
-//! Without a display the one test that needs a server skips; the slot assertions
-//! run either way.
+//! Without a display the server-dependent test is ignored (and fails if run
+//! anyway); the slot assertions run either way.
 
 use std::os::raw::{c_int, c_uchar, c_void};
 use std::sync::{Mutex, MutexGuard, OnceLock};
@@ -161,13 +161,12 @@ fn installing_the_silent_handler_twice_leaves_the_same_handler_in_the_slot() {
 }
 
 #[test]
+#[ignore = "requires an X11 laboratory (cargo xtask test x11)"]
 #[allow(unpredictable_function_pointer_comparisons)]
 fn open_x_replaces_a_handler_that_was_already_installed() {
     let _guard = exclusive();
-    if maverick_x11::open_x().is_err() {
-        eprintln!("no X display; skipping");
-        return;
-    }
+    maverick_x11::open_x()
+        .expect("X11 laboratory required: no display (run `cargo xtask test x11`)");
     let _restore = SilentHandlerOnDrop;
 
     // The address a fresh silent install produces, for comparison below.
