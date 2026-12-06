@@ -1,0 +1,261 @@
+//! Cross-crate architectural contracts.
+//!
+//! The unit tests prove behaviour; these prove the shape that makes the
+//! behaviour testable without a display: the core stays dependency-free and
+//! platform-free, the workspace graph stays acyclic, test tooling never reaches
+//! a production dependency, and the authoritative state is defined once.
+//!
+//! They read manifests and sources on purpose. A type-system boundary is
+//! preferable where one exists (the core crate cannot name X11 because it does
+//! not depend on it), but the feature graph and the "defined once" rules are not
+//! expressible as a type, and a manifest line is exactly where they regress.
+
+use std::collections::{BTreeMap, BTreeSet};
+use std::path::{Path, PathBuf};
+
+fn root() -> &'static Path {
+    Path::new(env!("CARGO_MANIFEST_DIR"))
+}
+
+fn read(rel: &str) -> String {
+    let path = root().join(rel);
+    std::fs::read_to_string(&path).unwrap_or_else(|e| panic!("cannot read {}: {e}", path.display()))
+}
+
+/// Entries of one top-level TOML table, comments and blank lines included so a
+/// caller can decide what they mean.
+fn section<'a>(manifest: &'a str, header: &str) -> Vec<&'a str> {
+    let mut out = Vec::new();
+    let mut inside = false;
+    for line in manifest.lines() {
+        let trimmed = line.trim();
+        if trimmed.starts_with('[') && trimmed.ends_with(']') {
+            inside = trimmed == header;
+            continue;
+        }
+        if inside {
+            out.push(trimmed);
+        }
+    }
+    out
+}
+
+fn dependency_entries(manifest: &str) -> Vec<&str> {
+    [
+        "[dependencies]",
+        "[build-dependencies]",
+        "[dev-dependencies]",
+    ]
+    .iter()
+    .flat_map(|header| section(manifest, header))
+    .filter(|line| !line.is_empty() && !line.starts_with('#'))
+    .collect()
+}
+
+fn rs_files(dir: &Path, out: &mut Vec<PathBuf>) {
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        let path = entry.path();
+        if path.is_dir() {
+            rs_files(&path, out);
+        } else if path.extension().is_some_and(|e| e == "rs") {
+            out.push(path);
+        }
+    }
+}
+
+/// The code part of a line: comments are contract prose, not dependencies.
+fn code(line: &str) -> &str {
+    line.split("//").next().unwrap_or("").trim()
+}
+
+#[test]
+fn the_core_has_no_runtime_dependencies() {
+    let manifest = read("maverick-core/Cargo.toml");
+    for header in ["[dependencies]", "[build-dependencies]"] {
+        let entries = section(&manifest, header);
+        assert!(
+            entries
+                .iter()
+                .all(|line| line.is_empty() || line.starts_with('#')),
+            "maverick-core must stay dependency-free, but {header} has: {entries:?}"
+        );
+    }
+}
+
+#[test]
+fn the_core_stays_free_of_platform_and_io() {
+    let mut files = Vec::new();
+    rs_files(&root().join("maverick-core/src"), &mut files);
+    assert!(!files.is_empty(), "no core sources found");
+
+    let forbidden = [
+        "x11rb",
+        "rustix",
+        "libc::",
+        "maverick_sys",
+        "maverick_x11",
+        "maverick_toml",
+        "std::fs",
+        "std::process",
+        "std::net",
+        "std::env",
+        "unsafe",
+    ];
+    for path in files {
+        let text = std::fs::read_to_string(&path).expect("core source is readable");
+        for (n, raw) in text.lines().enumerate() {
+            let line = code(raw);
+            for needle in forbidden {
+                assert!(
+                    !line.contains(needle),
+                    "{}:{}: the pure core names `{needle}`: {line}",
+                    path.display(),
+                    n + 1
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn minimal_is_independent_of_control_ipc() {
+    let manifest = read("Cargo.toml");
+    let features = section(&manifest, "[features]");
+    assert!(
+        features
+            .iter()
+            .any(|line| line.replace(' ', "") == "default=[]"),
+        "the default feature set must stay empty (Minimal), got {features:?}"
+    );
+    let control = features
+        .iter()
+        .find(|line| line.starts_with("control-ipc ="))
+        .expect("control-ipc feature is declared");
+    assert!(
+        !control.contains("default") && !control.contains("maverick-core"),
+        "control-ipc must be additive and must not turn on a core feature: {control}"
+    );
+
+    let core = read("maverick-core/Cargo.toml");
+    assert!(
+        section(&core, "[features]")
+            .iter()
+            .all(|line| !line.starts_with("control-ipc")),
+        "IPC is an application concern; maverick-core must not grow a control-ipc feature"
+    );
+}
+
+#[test]
+fn testkit_never_reaches_a_production_dependency() {
+    for manifest in ["Cargo.toml", "maverick-core/Cargo.toml"] {
+        let text = read(manifest);
+        for entry in dependency_entries(&text) {
+            assert!(
+                !entry.starts_with("maverick-testkit"),
+                "{manifest} depends on the X11 testkit: {entry}"
+            );
+        }
+    }
+}
+
+/// Package name → manifest path for every workspace member.
+fn workspace_members() -> BTreeMap<String, PathBuf> {
+    let manifest = read("Cargo.toml");
+    let mut dirs = Vec::new();
+    let mut in_members = false;
+    for line in manifest.lines() {
+        let trimmed = line.trim();
+        if trimmed.starts_with("members = [") {
+            in_members = true;
+        }
+        if in_members {
+            dirs.extend(trimmed.split('"').skip(1).step_by(2).map(str::to_string));
+            if trimmed.contains(']') {
+                in_members = false;
+            }
+        }
+    }
+    let mut out = BTreeMap::new();
+    for dir in dirs {
+        let path = root().join(&dir).join("Cargo.toml");
+        let text = std::fs::read_to_string(&path).expect("member manifest is readable");
+        let name = section(&text, "[package]")
+            .into_iter()
+            .find_map(|line| line.strip_prefix("name = "))
+            .map(|value| value.trim_matches('"').to_string())
+            .unwrap_or_else(|| panic!("{} has no package name", path.display()));
+        out.insert(name, path);
+    }
+    out
+}
+
+#[test]
+fn the_workspace_dependency_graph_is_acyclic() {
+    let members = workspace_members();
+    let mut edges: BTreeMap<String, Vec<String>> = BTreeMap::new();
+    for (name, path) in &members {
+        let text = std::fs::read_to_string(path).expect("member manifest is readable");
+        let deps = dependency_entries(&text)
+            .into_iter()
+            .filter_map(|line| line.split('=').next())
+            .map(|dep| dep.trim().split('.').next().unwrap_or(""))
+            .filter(|dep| members.contains_key(*dep))
+            .map(str::to_string)
+            .collect();
+        edges.insert(name.clone(), deps);
+    }
+
+    fn visit(
+        node: &str,
+        edges: &BTreeMap<String, Vec<String>>,
+        active: &mut BTreeSet<String>,
+        done: &mut BTreeSet<String>,
+    ) {
+        if done.contains(node) {
+            return;
+        }
+        assert!(
+            active.insert(node.to_string()),
+            "dependency cycle at {node}"
+        );
+        for next in edges.get(node).into_iter().flatten() {
+            visit(next, edges, active, done);
+        }
+        active.remove(node);
+        done.insert(node.to_string());
+    }
+
+    let mut done = BTreeSet::new();
+    for node in edges.keys() {
+        visit(node, &edges, &mut BTreeSet::new(), &mut done);
+    }
+}
+
+#[test]
+fn authoritative_state_is_defined_once() {
+    let mut files = Vec::new();
+    rs_files(root(), &mut files);
+    let hits: Vec<String> = files
+        .into_iter()
+        .filter(|path| !path.components().any(|c| c.as_os_str() == "target"))
+        .filter_map(|path| {
+            let text = std::fs::read_to_string(&path).ok()?;
+            text.lines()
+                .any(|line| code(line).starts_with("pub struct State {"))
+                .then(|| path.display().to_string())
+        })
+        .collect();
+    assert_eq!(
+        hits.len(),
+        1,
+        "State is the authoritative logical model and must have exactly one definition: {hits:?}"
+    );
+    assert!(
+        hits[0].ends_with("maverick-core/src/types/state.rs"),
+        "State belongs to the core domain, found at {}",
+        hits[0]
+    );
+}
