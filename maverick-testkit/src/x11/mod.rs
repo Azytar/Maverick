@@ -14,6 +14,7 @@ use std::os::unix::net::UnixStream;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::mpsc;
+use std::sync::Mutex;
 use std::thread;
 use std::time::Duration;
 
@@ -25,6 +26,15 @@ use crate::{PrivateEnvironment, ProcessGuard};
 pub mod client;
 pub mod oracle;
 pub mod scenario;
+
+/// Serialises server startup within this process.
+///
+/// `Xvfb -displayfd` allocates a display by finding a free lock file, but two
+/// servers starting at the same instant can both see the same number free
+/// before either binds. Holding this only across spawn+readiness (not for the
+/// laboratory's lifetime) makes concurrent laboratories in one test process
+/// reliable while still letting them run independently afterwards.
+static STARTUP: Mutex<()> = Mutex::new(());
 
 /// The X11 authentication protocol and cookie length.
 const AUTH_NAME: &[u8] = b"MIT-MAGIC-COOKIE-1";
@@ -88,6 +98,29 @@ impl X11Laboratory {
     /// Start a server, select its display with `-displayfd`, and prove readiness
     /// with a real X11 handshake.
     pub fn start_with(options: LaboratoryOptions) -> io::Result<Self> {
+        let _startup = STARTUP
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        // Xvfb allocates its display by racing on lock files; under load or
+        // with a second server starting, the announced display can reset
+        // before the handshake. A few bounded retries turn that transient into
+        // a diagnosis instead of a flaky test.
+        let mut last_error = None;
+        for _ in 0..3 {
+            match Self::try_start(&options) {
+                Ok(laboratory) => return Ok(laboratory),
+                Err(error) => last_error = Some(error),
+            }
+        }
+        let error = last_error.unwrap_or_else(|| io::Error::other("X11 laboratory did not start"));
+        Err(io::Error::new(
+            error.kind(),
+            format!("X11 laboratory failed after 3 attempts: {error}"),
+        ))
+    }
+
+    /// One startup attempt; the caller retries and owns the serialization.
+    fn try_start(options: &LaboratoryOptions) -> io::Result<Self> {
         let environment = PrivateEnvironment::new("maverick-x11-")?;
         let authority = environment.root().join("Xauthority");
         let cookie = random_cookie()?;

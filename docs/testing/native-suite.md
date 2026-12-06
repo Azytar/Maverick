@@ -38,7 +38,10 @@ never invokes them.
 - **No socket deletion.** The laboratory never removes X sockets or lock files
   it did not create; Xvfb tears down its own on graceful termination.
 - **Concurrency.** `-displayfd` plus a per-laboratory authority file and
-  temporary tree make concurrent laboratories independent.
+  temporary tree make concurrent laboratories independent. Xvfb allocates a
+  display by racing on lock files, so startup is serialized within one process
+  and retried up to three times on a transient reset; the laboratories then run
+  concurrently.
 
 ## xtask interface
 
