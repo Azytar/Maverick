@@ -29,7 +29,6 @@
 
 use std::collections::HashMap;
 
-pub mod restart;
 mod action;
 mod camera;
 mod client;
@@ -37,6 +36,7 @@ mod column;
 mod geometry;
 mod identity;
 mod monitor;
+pub mod restart;
 mod state;
 mod view;
 

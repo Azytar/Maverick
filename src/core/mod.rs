@@ -81,8 +81,8 @@ static COUNTING_ALLOCATOR: framebench::Counting = framebench::Counting;
 pub use capability::{Query, WindowInfo};
 pub use commands::Command;
 pub use engine::Engine;
-pub use maverick_core::action::{name as action_name, parse as parse_action};
-pub use maverick_core::event::{CommandReport, Event, EventHandler};
-pub use maverick_core::effect::Effect;
 #[cfg(any(feature = "control-ipc", test))]
 pub use ipc::state_json;
+pub use maverick_core::action::{name as action_name, parse as parse_action};
+pub use maverick_core::effect::Effect;
+pub use maverick_core::event::{CommandReport, Event, EventHandler};
