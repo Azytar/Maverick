@@ -52,11 +52,14 @@ never invokes them.
 | `cargo xtask test lifecycle` | Native WM shutdown and client-death scenarios | Yes |
 | `cargo xtask test input` | Native input, focus and `WM_HINTS` scenarios | Yes |
 | `cargo xtask test floating` | Native floating, transient, dock and presentation scenarios | Yes |
+| `cargo xtask test ipc` | Native control-socket protocol, limits, restart handoff and quit | Yes |
 | `cargo xtask test all` | `offline` + `core` + `x11` + `lifecycle` + `input` + `floating`, with the testkit hardening suite | For the X11 groups |
 | `cargo xtask x11` | Legacy Python/C campaign (transitional equivalence only) | Yes |
 
-There is no `ipc` or `restart` group yet: a group is only added when a native
-scenario actually exists for it, so no command reports an empty success.
+There is no `restart` group yet: `ipc` covers a restart through the control
+socket, but the full restart preservation matrix is still legacy. A group is
+only added when a native scenario actually exists for it, so no command reports
+an empty success.
 
 Outcomes are recorded as `PASS`, `FAIL`, `BLOCKED`, `SKIPPED` or `NOT RUN`.
 A missing Xvfb is `BLOCKED` and exits 2. A missing `maverickctl` checkout is
@@ -211,6 +214,25 @@ Legacy source: `xvfb-floats.py`, `xvfb-restore.py` (presentation subset).
 Not yet migrated: floating focus alternation and peek layers, urgency, vertical
 navigation, docks in every pairing, per-view geometry, and the `restore_layout`
 command (which needs the control socket).
+
+### Control socket (`maverick-testkit/tests/control.rs`)
+
+Legacy sources: `xvfb-control-lab.py`, `xephyr-ipc-edge.sh`,
+`session-isolation.sh`.
+
+| ID | Contract | Legacy source | Equivalence |
+| --- | --- | --- | --- |
+| C01 | The control profile is explicit (`--build-profile` says `control`) | Minimal gates | Environment, not behaviour |
+| C02 | `ping` answers and `identify` exposes the fixed session id and a process generation | `xvfb-control-lab.py` | State |
+| C03 | `query tree` is answered from live X11 state | `xvfb-control-lab.py` | State |
+| C04 | A malformed command is refused without killing the connection | `xvfb-control-lab.py` | State |
+| C05 | An over-long line is bounded and the server stays usable | protocol tests | State |
+| C06 | `restart` keeps the session and the managed X11 client, and publishes a new generation | `xvfb-restart.py`, `xephyr-restart-config.sh` | State; geometry/View-id matrix not migrated |
+| C07 | `quit` exits the WM and removes the socket | `xephyr-ipc-edge.sh` | State + route |
+
+Not yet migrated: peer-credential authorization, stale-socket races,
+multi-display/multi-session, operation correlation, MCP, and `maverickctl`
+compatibility. Those remain distinct contracts.
 
 ## XTEST and fullscreen investigation
 
