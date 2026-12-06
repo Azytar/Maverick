@@ -80,6 +80,14 @@ with the summary's mean, standard deviation and interquartile range. Setting
 side; A is `target/release/maverick` and B is the named binary. X11 request and
 round-trip counts are reported as unavailable rather than estimated.
 
+`MAVERICK_BENCH_ACCOUNTING=1` runs the campaign against a `work-accounting`
+binary (`MAVERICK_WM_BIN`) and preserves the per-count report the WM writes at
+shutdown, printing its path. It adds request and semantic counters to the same
+campaign; it does not change the latency samples. `MAVERICK_BENCH_BURST=1` maps
+every window of a count without waiting between maps and records one sample for
+the whole burst, so a burst campaign's work can be compared with the sequential
+one (the sample is a total, not a per-window latency).
+
 `compare` normalizes window XIDs to fixture indices and atoms to names before
 diffing. A/A must be equivalent; `--candidate-config` exists to prove an induced
 difference is actually detected.
