@@ -23,6 +23,8 @@ enum TestGroup {
     X11,
     Regression,
     Lifecycle,
+    Input,
+    Floating,
     All,
 }
 
@@ -34,6 +36,8 @@ impl TestGroup {
             Some("x11") => Ok(Self::X11),
             Some("regression") => Ok(Self::Regression),
             Some("lifecycle") => Ok(Self::Lifecycle),
+            Some("input") => Ok(Self::Input),
+            Some("floating") => Ok(Self::Floating),
             Some("all") => Ok(Self::All),
             Some(other) => Err(format!("unknown test group '{other}'")),
         }
@@ -203,6 +207,51 @@ const TESTKIT_LIFECYCLE: Step = Step {
         "--",
         "--ignored",
         "--test-threads=1",
+    ],
+};
+
+const TESTKIT_INPUT: Step = Step {
+    label: "native input and focus regressions",
+    program: "cargo",
+    args: &[
+        "test",
+        "-p",
+        "maverick-testkit",
+        "--test",
+        "input",
+        "--locked",
+        "--",
+        "--ignored",
+        "--test-threads=1",
+    ],
+};
+
+const TESTKIT_FLOATING: Step = Step {
+    label: "native floating and presentation regressions",
+    program: "cargo",
+    args: &[
+        "test",
+        "-p",
+        "maverick-testkit",
+        "--test",
+        "floating",
+        "--locked",
+        "--",
+        "--ignored",
+        "--test-threads=1",
+    ],
+};
+
+const TESTKIT_HARDENING: Step = Step {
+    label: "testkit process and environment hardening",
+    program: "cargo",
+    args: &[
+        "test",
+        "-p",
+        "maverick-testkit",
+        "--test",
+        "hardening",
+        "--locked",
     ],
 };
 
@@ -574,6 +623,7 @@ impl Outcome {
 }
 
 struct Record {
+    id: String,
     label: String,
     outcome: Outcome,
     duration: Duration,
@@ -583,13 +633,22 @@ struct Record {
 struct Report {
     records: Vec<Record>,
     started: Instant,
+    run_id: String,
+    started_unix: u64,
 }
 
 impl Report {
     fn new() -> Self {
+        let started_unix = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map(|duration| duration.as_secs())
+            .unwrap_or(0);
+        let run_id = format!("{started_unix}-{}", std::process::id());
         Self {
             records: Vec::new(),
             started: Instant::now(),
+            run_id,
+            started_unix,
         }
     }
 
@@ -601,6 +660,19 @@ impl Report {
         detail: Option<String>,
     ) {
         let label = label.into();
+        let base = slug(&label);
+        let id = if self.records.iter().any(|record| record.id == base) {
+            let mut occurrence = 2;
+            loop {
+                let candidate = format!("{base}#{occurrence}");
+                if !self.records.iter().any(|record| record.id == candidate) {
+                    break candidate;
+                }
+                occurrence += 1;
+            }
+        } else {
+            base
+        };
         eprintln!(
             "[xtask] {:<14} {}{}",
             outcome.as_str(),
@@ -611,6 +683,7 @@ impl Report {
                 .unwrap_or_default()
         );
         self.records.push(Record {
+            id,
             label,
             outcome,
             duration,
@@ -736,16 +809,31 @@ impl Report {
         if let Some(parent) = path.parent() {
             std::fs::create_dir_all(parent)?;
         }
-        let timestamp = SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .map(|duration| duration.as_secs())
-            .unwrap_or(0);
         let mut json = String::new();
         json.push_str("{\n");
-        json.push_str(&format!("  \"unix_time\": {timestamp},\n"));
+        json.push_str(&format!("  \"run_id\": \"{}\",\n", self.run_id));
+        json.push_str(&format!("  \"unix_time\": {},\n", self.started_unix));
         json.push_str(&format!(
             "  \"duration_ms\": {},\n",
             self.started.elapsed().as_millis()
+        ));
+        json.push_str(&format!(
+            "  \"product_sha\": \"{}\",\n",
+            escape_json(&command_output("git", &["rev-parse", "HEAD"]))
+        ));
+        json.push_str(&format!(
+            "  \"product_dirty\": {},\n",
+            !command_output("git", &["status", "--porcelain"]).is_empty()
+        ));
+        json.push_str(&format!(
+            "  \"environment\": {{\"xvfb\": {}, \"rustc\": \"{}\"}},\n",
+            program_in_path("Xvfb"),
+            escape_json(&command_output("rustc", &["--version"]))
+        ));
+        json.push_str("  \"feature_configuration\": \"per-step; recorded in each step label\",\n");
+        json.push_str(&format!(
+            "  \"diagnostics\": \"target/xtask-runs/{}\",\n",
+            self.run_id
         ));
         json.push_str("  \"summary\": {");
         for (index, outcome) in [
@@ -773,7 +861,8 @@ impl Report {
                 json.push_str(",\n");
             }
             json.push_str(&format!(
-                "    {{\"label\": \"{}\", \"outcome\": \"{}\", \"duration_ms\": {}{}}}",
+                "    {{\"id\": \"{}\", \"label\": \"{}\", \"outcome\": \"{}\", \"duration_ms\": {}{}}}",
+                escape_json(&record.id),
                 escape_json(&record.label),
                 record.outcome.as_str(),
                 record.duration.as_millis(),
@@ -785,8 +874,43 @@ impl Report {
             ));
         }
         json.push_str("\n  ]\n}\n");
+        // Keep an immutable copy per invocation so a later or concurrent run
+        // cannot overwrite this evidence. The convenience path is written last.
+        let campaign = PathBuf::from("target/xtask-runs").join(&self.run_id);
+        std::fs::create_dir_all(&campaign)?;
+        std::fs::write(campaign.join("report.json"), &json)?;
         std::fs::write(&path, json)?;
         Ok(path)
+    }
+}
+
+/// A stable, machine-friendly identifier derived from a human label.
+fn slug(label: &str) -> String {
+    let mut slug = String::with_capacity(label.len());
+    let mut separator = false;
+    for character in label.chars() {
+        if character.is_ascii_alphanumeric() {
+            if separator && !slug.is_empty() {
+                slug.push('-');
+            }
+            separator = false;
+            slug.push(character.to_ascii_lowercase());
+        } else {
+            separator = true;
+        }
+    }
+    slug
+}
+
+/// Best-effort metadata: an unavailable command yields a labelled placeholder
+/// rather than failing the report.
+fn command_output(program: &str, args: &[&str]) -> String {
+    match Command::new(program).args(args).output() {
+        Ok(output) if output.status.success() => {
+            String::from_utf8_lossy(&output.stdout).trim().to_string()
+        }
+        Ok(_) => format!("<{program} exited unsuccessfully>"),
+        Err(error) => format!("<{program} unavailable: {error}>"),
     }
 }
 
@@ -909,6 +1033,30 @@ fn run_lifecycle(report: &mut Report) {
     report.run_step(&TESTKIT_LIFECYCLE);
 }
 
+fn run_input(report: &mut Report) {
+    if !require_xvfb(report) {
+        report.not_run("native input regressions", "Xvfb unavailable");
+        return;
+    }
+    if !report.run_step(&RELEASE_DEFAULT) {
+        report.not_run("native input regressions", "release build failed");
+        return;
+    }
+    report.run_step(&TESTKIT_INPUT);
+}
+
+fn run_floating(report: &mut Report) {
+    if !require_xvfb(report) {
+        report.not_run("native floating regressions", "Xvfb unavailable");
+        return;
+    }
+    if !report.run_step(&RELEASE_DEFAULT) {
+        report.not_run("native floating regressions", "release build failed");
+        return;
+    }
+    report.run_step(&TESTKIT_FLOATING);
+}
+
 fn run_test_group(group: Option<TestGroup>) -> ExitCode {
     let mut report = Report::new();
     match group.unwrap_or(TestGroup::Offline) {
@@ -919,11 +1067,16 @@ fn run_test_group(group: Option<TestGroup>) -> ExitCode {
         TestGroup::X11 => run_x11(&mut report),
         TestGroup::Regression => run_regression(&mut report),
         TestGroup::Lifecycle => run_lifecycle(&mut report),
+        TestGroup::Input => run_input(&mut report),
+        TestGroup::Floating => run_floating(&mut report),
         TestGroup::All => {
             run_offline(&mut report);
             report.run_step(&CORE_TEST);
+            report.run_step(&TESTKIT_HARDENING);
             run_x11(&mut report);
             run_lifecycle(&mut report);
+            run_input(&mut report);
+            run_floating(&mut report);
         }
     }
     report.finish()
@@ -1057,7 +1210,10 @@ Test groups:
   x11                Xvfb laboratory + maverick-x11 protocol + native stacking
   regression         Native stacking matrix only
   lifecycle          Native WM shutdown and client-death scenarios
-  all                offline + core + x11 + lifecycle (regression is inside x11)
+  input              Native input, focus and WM_HINTS scenarios
+  floating           Native floating, transient, dock and presentation scenarios
+  all                offline + core + x11 + lifecycle + input + floating
+                     (the X11 groups include the testkit hardening suite)
 
 A missing Xvfb is reported BLOCKED and exits 2. A missing maverickctl is
 SKIPPED for the independent WM suites, never silently counted as a pass."
@@ -1101,6 +1257,8 @@ mod tests {
             ("x11", TestGroup::X11),
             ("regression", TestGroup::Regression),
             ("lifecycle", TestGroup::Lifecycle),
+            ("input", TestGroup::Input),
+            ("floating", TestGroup::Floating),
             ("all", TestGroup::All),
         ] {
             assert_eq!(
@@ -1108,6 +1266,13 @@ mod tests {
                 Task::Test(Some(group))
             );
         }
+    }
+
+    #[test]
+    fn labels_become_stable_ids() {
+        assert_eq!(super::slug("tests (all features)"), "tests-all-features");
+        assert_eq!(super::slug("  Xvfb availability  "), "xvfb-availability");
+        assert_eq!(super::slug("Mod4+h"), "mod4-h");
     }
 
     #[test]
