@@ -114,6 +114,9 @@ pub struct Options {
     pub repetitions: usize,
     /// Second binary for interleaved A/B; `None` runs one binary.
     pub compare: Option<PathBuf>,
+    /// Capture the WM's `work-accounting` report for each campaign. Requires a
+    /// binary built with `work-accounting` (see `MAVERICK_WM_BIN`).
+    pub accounting: bool,
 }
 
 impl Default for Options {
@@ -136,6 +139,7 @@ impl Default for Options {
             warmup: env_usize("MAVERICK_BENCH_WARMUP", 3),
             repetitions: env_usize("MAVERICK_BENCH_REPS", 1),
             compare: std::env::var_os("MAVERICK_BENCH_B").map(PathBuf::from),
+            accounting: std::env::var_os("MAVERICK_BENCH_ACCOUNTING").is_some(),
         }
     }
 }
@@ -372,11 +376,42 @@ fn run_count(
     binary: Option<&Path>,
     variant: &'static str,
 ) -> Result<Vec<Measurement>, Box<dyn Error>> {
-    let scenario = match binary {
-        Some(binary) => {
+    // A distinct file per campaign: the report is written once at WM shutdown,
+    // so it must be read after the scenario is dropped, and a later campaign
+    // must not read an earlier one's counters.
+    let stamp = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|elapsed| elapsed.as_nanos())
+        .unwrap_or(0);
+    let accounting_path = options.accounting.then(|| {
+        PathBuf::from(format!(
+            "target/xtask-runs/accounting-{stamp}-{variant}-{count}.json"
+        ))
+    });
+    let accounting_text = accounting_path
+        .as_ref()
+        .map(|path| path.display().to_string());
+    let variables: Vec<(&str, &str)> = accounting_text
+        .as_deref()
+        .map(|path| vec![("MAVERICK_ACCOUNTING_PATH", path)])
+        .unwrap_or_default();
+    let scenario = match (binary, accounting_path.is_some()) {
+        (Some(binary), true) => Scenario::start_with_env(
+            binary.to_path_buf(),
+            LaboratoryOptions::default(),
+            CONFIG,
+            &variables,
+        )?,
+        (Some(binary), false) => {
             Scenario::start_with(binary.to_path_buf(), LaboratoryOptions::default(), CONFIG)?
         }
-        None => Scenario::start(CONFIG)?,
+        (None, true) => Scenario::start_with_env(
+            release_wm_binary()?,
+            LaboratoryOptions::default(),
+            CONFIG,
+            &variables,
+        )?,
+        (None, false) => Scenario::start(CONFIG)?,
     };
     let root = scenario.root();
     let mut windows = Vec::with_capacity(count);
@@ -555,6 +590,12 @@ fn run_count(
             metrics: metrics(scenario.wm().id(), cpu_start)?,
             wall: started.elapsed(),
         });
+    }
+    // Terminating the owned WM gracefully (SIGTERM) is what makes it write the
+    // accounting report; the file is read only after the process is gone.
+    drop(scenario);
+    if let Some(path) = accounting_path {
+        println!("accounting report: {}", path.display());
     }
     Ok(measurements)
 }
