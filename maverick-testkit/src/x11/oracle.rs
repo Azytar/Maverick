@@ -78,6 +78,133 @@ pub fn wm_present(connection: &Connection, root: Window) -> TestResult<bool> {
     Ok(!property_windows(connection, root, b"_NET_SUPPORTING_WM_CHECK")?.is_empty())
 }
 
+/// Per-window facts that a restart, reload or differential run must preserve.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct WindowFacts {
+    /// The client window.
+    pub id: Window,
+    /// `_NET_WM_DESKTOP`, when published.
+    pub desktop: Option<u32>,
+    /// `_NET_WM_STATE` atoms, sorted for a stable comparison.
+    pub state: Vec<Atom>,
+    /// `(x, y, width, height, border_width)` from `GetGeometry`.
+    pub geometry: (i16, i16, u16, u16, u16),
+}
+
+/// The session state an external observer can see: membership, order, focus
+/// and per-window presentation. Internal caches are deliberately excluded.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SessionSnapshot {
+    /// `_NET_CLIENT_LIST`.
+    pub clients: Vec<Window>,
+    /// `_NET_CLIENT_LIST_STACKING`.
+    pub stacking: Vec<Window>,
+    /// `_NET_ACTIVE_WINDOW`.
+    pub active: Option<Window>,
+    /// `GetInputFocus`.
+    pub focus: Window,
+    /// `_NET_CURRENT_DESKTOP`.
+    pub current_desktop: Option<u32>,
+    /// `_NET_NUMBER_OF_DESKTOPS`.
+    pub desktop_count: Option<u32>,
+    /// Facts for each window in client-list order.
+    pub windows: Vec<WindowFacts>,
+}
+
+impl SessionSnapshot {
+    /// Human-readable differences against an earlier snapshot.
+    ///
+    /// Returns one line per divergence so a failure names the observable that
+    /// changed instead of only "snapshots differ".
+    pub fn differences(&self, other: &Self) -> Vec<String> {
+        let mut differences = Vec::new();
+        if self.clients != other.clients {
+            differences.push(format!(
+                "client list: {:?} -> {:?}",
+                self.clients, other.clients
+            ));
+        }
+        if self.stacking != other.stacking {
+            differences.push(format!(
+                "stacking: {:?} -> {:?}",
+                self.stacking, other.stacking
+            ));
+        }
+        if self.active != other.active {
+            differences.push(format!("active: {:?} -> {:?}", self.active, other.active));
+        }
+        if self.focus != other.focus {
+            differences.push(format!("focus: {:?} -> {:?}", self.focus, other.focus));
+        }
+        if self.current_desktop != other.current_desktop {
+            differences.push(format!(
+                "current desktop: {:?} -> {:?}",
+                self.current_desktop, other.current_desktop
+            ));
+        }
+        if self.desktop_count != other.desktop_count {
+            differences.push(format!(
+                "desktop count: {:?} -> {:?}",
+                self.desktop_count, other.desktop_count
+            ));
+        }
+        for (before, after) in self.windows.iter().zip(&other.windows) {
+            if before != after {
+                differences.push(format!("window {before:?} -> {after:?}"));
+            }
+        }
+        if self.windows.len() != other.windows.len() {
+            differences.push(format!(
+                "window count: {} -> {}",
+                self.windows.len(),
+                other.windows.len()
+            ));
+        }
+        differences
+    }
+}
+
+/// Capture the observable session state.
+pub fn session_snapshot(connection: &Connection, root: Window) -> TestResult<SessionSnapshot> {
+    let clients = property_windows(connection, root, b"_NET_CLIENT_LIST")?;
+    let stacking = property_windows(connection, root, b"_NET_CLIENT_LIST_STACKING")?;
+    let active = property_windows(connection, root, b"_NET_ACTIVE_WINDOW")?
+        .into_iter()
+        .next();
+    let desktop = current_desktop(connection, root)?;
+    let desktop_count = property_cardinals(connection, root, b"_NET_NUMBER_OF_DESKTOPS")?
+        .into_iter()
+        .next();
+    let focus = connection.get_input_focus()?.reply()?.focus;
+    let mut windows = Vec::with_capacity(clients.len());
+    for id in &clients {
+        let mut state = state_atoms(connection, *id)?;
+        state.sort_unstable();
+        let reply = geometry(connection, *id)?;
+        windows.push(WindowFacts {
+            id: *id,
+            desktop: window_desktop(connection, *id)?,
+            state,
+            geometry: (
+                reply.x,
+                reply.y,
+                reply.width,
+                reply.height,
+                reply.border_width,
+            ),
+        });
+    }
+    Ok(SessionSnapshot {
+        clients,
+        stacking,
+        active,
+        focus,
+        current_desktop: desktop,
+        desktop_count,
+        windows,
+    })
+}
+
 /// A window's geometry.
 pub fn geometry(connection: &Connection, window: Window) -> TestResult<GetGeometryReply> {
     Ok(connection.get_geometry(window)?.reply()?)

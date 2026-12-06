@@ -87,6 +87,77 @@ impl Scenario {
         &self.config
     }
 
+    /// Replace the configuration file the running instance reads on reload.
+    ///
+    /// The file is written before any reload request, so a reload either sees
+    /// the complete new contents or (on a torn write) the old ones; callers
+    /// that need atomicity should write a temporary file and rename it.
+    pub fn write_config(&self, config: &str) -> TestResult<()> {
+        fs::write(&self.config, config)?;
+        Ok(())
+    }
+
+    /// The root's `_NET_SUPPORTING_WM_CHECK` window, when published.
+    ///
+    /// The value changes when a new window-manager instance takes over, which
+    /// is how a restart is observed without trusting a log line.
+    pub fn supporting_check(&self) -> TestResult<Option<Window>> {
+        Ok(
+            oracle::property_windows(&self.connection, self.root, b"_NET_SUPPORTING_WM_CHECK")?
+                .into_iter()
+                .next(),
+        )
+    }
+
+    /// Press and release a keysym chord through XTEST on the observing client.
+    pub fn chord(&self, keysyms: &[u32]) -> TestResult<()> {
+        client::chord(&self.connection, keysyms)
+    }
+
+    /// One consistent snapshot of the session observable through EWMH.
+    pub fn session(&self) -> TestResult<oracle::SessionSnapshot> {
+        oracle::session_snapshot(&self.connection, self.root)
+    }
+
+    /// Restart through the bound `restart` action and wait for the replacement.
+    ///
+    /// The restart is a re-exec, so the PID is deliberately not a marker, and
+    /// X resource IDs can be reused by the replacement connection. The
+    /// instance's own readiness record is counted instead, then EWMH state is
+    /// required to be republished before the caller snapshots the session.
+    pub fn restart(&mut self, restart_chord: &[u32]) -> TestResult<()> {
+        let ready_before = self.ready_records();
+        self.chord(restart_chord)?;
+        self.wait("replacement instance becomes ready", |_| {
+            Ok(if self.ready_records() > ready_before {
+                Some(())
+            } else {
+                None
+            })
+        })?;
+        self.wait("replacement republishes EWMH state", |c| {
+            Ok(if oracle::current_desktop(c, self.root)?.is_some() {
+                Some(())
+            } else {
+                None
+            })
+        })?;
+        Ok(())
+    }
+
+    /// Count the `maverick ready` records the owned process has written.
+    ///
+    /// The logs are regular files inherited across `exec`, so the count grows
+    /// once per instance and cannot be forged by the old process staying up.
+    fn ready_records(&self) -> usize {
+        self.wm
+            .log_paths()
+            .iter()
+            .filter_map(|path| fs::read_to_string(path).ok())
+            .map(|contents| contents.matches("maverick ready").count())
+            .sum()
+    }
+
     /// The observing connection (never the window manager's own).
     pub fn connection(&self) -> &super::Connection {
         &self.connection

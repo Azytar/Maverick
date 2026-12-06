@@ -26,6 +26,7 @@ enum TestGroup {
     Input,
     Floating,
     Ipc,
+    Restart,
     All,
 }
 
@@ -40,6 +41,7 @@ impl TestGroup {
             Some("input") => Ok(Self::Input),
             Some("floating") => Ok(Self::Floating),
             Some("ipc") => Ok(Self::Ipc),
+            Some("restart") => Ok(Self::Restart),
             Some("all") => Ok(Self::All),
             Some(other) => Err(format!("unknown test group '{other}'")),
         }
@@ -267,6 +269,22 @@ const TESTKIT_CONTROL: Step = Step {
         "maverick-testkit",
         "--test",
         "control",
+        "--locked",
+        "--",
+        "--ignored",
+        "--test-threads=1",
+    ],
+};
+
+const TESTKIT_RESTART: Step = Step {
+    label: "native restart and reload regressions",
+    program: "cargo",
+    args: &[
+        "test",
+        "-p",
+        "maverick-testkit",
+        "--test",
+        "restart",
         "--locked",
         "--",
         "--ignored",
@@ -1089,6 +1107,18 @@ fn run_floating(report: &mut Report) {
     report.run_step(&TESTKIT_FLOATING);
 }
 
+fn run_restart(report: &mut Report) {
+    if !require_xvfb(report) {
+        report.not_run("native restart regressions", "Xvfb unavailable");
+        return;
+    }
+    if !report.run_step(&RELEASE_DEFAULT) {
+        report.not_run("native restart regressions", "release build failed");
+        return;
+    }
+    report.run_step(&TESTKIT_RESTART);
+}
+
 fn run_ipc(report: &mut Report) {
     if !require_xvfb(report) {
         report.not_run("native control regressions", "Xvfb unavailable");
@@ -1117,6 +1147,7 @@ fn run_test_group(group: Option<TestGroup>) -> ExitCode {
         TestGroup::Input => run_input(&mut report),
         TestGroup::Floating => run_floating(&mut report),
         TestGroup::Ipc => run_ipc(&mut report),
+        TestGroup::Restart => run_restart(&mut report),
         TestGroup::All => {
             run_offline(&mut report);
             report.run_step(&CORE_TEST);
@@ -1126,6 +1157,7 @@ fn run_test_group(group: Option<TestGroup>) -> ExitCode {
             run_input(&mut report);
             run_floating(&mut report);
             run_ipc(&mut report);
+            run_restart(&mut report);
         }
     }
     report.finish()
@@ -1262,7 +1294,8 @@ Test groups:
   input              Native input, focus and WM_HINTS scenarios
   floating           Native floating, transient, dock and presentation scenarios
   ipc                Control socket protocol, limits, restart handoff and quit
-  all                offline + core + x11 + lifecycle + input + floating + ipc
+  restart            Native restart/reload preservation and rejection contracts
+  all                offline + core + x11 + lifecycle + input + floating + ipc + restart
                      (the X11 groups include the testkit hardening suite)
 
 A missing Xvfb is reported BLOCKED and exits 2. A missing maverickctl is
@@ -1310,6 +1343,7 @@ mod tests {
             ("input", TestGroup::Input),
             ("floating", TestGroup::Floating),
             ("ipc", TestGroup::Ipc),
+            ("restart", TestGroup::Restart),
             ("all", TestGroup::All),
         ] {
             assert_eq!(
