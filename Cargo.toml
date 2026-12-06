@@ -4,6 +4,7 @@ members = [
     "maverick-sys",
     "maverick-x11",
     "maverick-toml",
+    "maverick-testkit",
     "xtask",
 ]
 exclude = ["maverickctl"]

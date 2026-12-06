@@ -1,0 +1,19 @@
+[package]
+name = "maverick-testkit"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+authors.workspace = true
+license.workspace = true
+repository.workspace = true
+publish = false
+description = "Private process, environment and X11 fixtures for Maverick's native test suite"
+
+[dependencies]
+tempfile.workspace = true
+x11rb = { version = "0.13", default-features = false, features = ["xtest"] }
+rustix = { version = "1", default-features = false, features = [
+    "std",
+    "event",
+    "process",
+] }
