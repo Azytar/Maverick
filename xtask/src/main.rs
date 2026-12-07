@@ -7,6 +7,7 @@ use maverick_testkit::X11Laboratory;
 
 mod bench;
 mod compare;
+mod manifest;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Task {
@@ -962,7 +963,7 @@ fn slug(label: &str) -> String {
 
 /// Best-effort metadata: an unavailable command yields a labelled placeholder
 /// rather than failing the report.
-fn command_output(program: &str, args: &[&str]) -> String {
+pub(crate) fn command_output(program: &str, args: &[&str]) -> String {
     match Command::new(program).args(args).output() {
         Ok(output) if output.status.success() => {
             String::from_utf8_lossy(&output.stdout).trim().to_string()
@@ -1254,6 +1255,9 @@ fn run() -> Result<ExitCode, String> {
     if args.first().map(String::as_str) == Some("compare") {
         return Ok(compare::run(&args[1..]));
     }
+    if args.first().map(String::as_str) == Some("manifest") {
+        return Ok(manifest::run(&args[1..]));
+    }
     let task = Task::parse(&args)?;
 
     match task {
@@ -1358,6 +1362,9 @@ Tasks:
   compare --baseline PATH --candidate PATH [--suite stacking|focus|floating]
                      Run one client script against two binaries and diff the
                      normalized, server-observed session
+  manifest [BINARY] [--features F] [--profile P] [--target T] [--linker L]
+                     Emit the reproducible build manifest of a binary used in
+                     a comparison (default target/release/maverick)
   release            Build Minimal, default and control-ipc release binaries
   x11                Legacy isolated X11 campaign (transitional equivalence)
   help               Show this help
