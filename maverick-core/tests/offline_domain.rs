@@ -5,11 +5,16 @@
 //! `layout::arrange`, `present::present_into`) rather than a parallel model, so
 //! the pure domain path is demonstrated by consumers, not asserted by name.
 
-use maverick_core::config::LayoutConfig;
+use maverick_core::commands::{
+    Command, FocusDirection, GrowColumn, SetLayout, ToggleFloat, ToggleFullscreen,
+};
+use maverick_core::config::{DomainConfig, LayoutConfig};
 use maverick_core::desired::DesiredState;
 use maverick_core::layout::{arrange, Placements, RibbonScratch};
 use maverick_core::present::present_into;
-use maverick_core::types::{Client, Focus, LayoutKind, Monitor, Rect, State, WinFlags, WindowId};
+use maverick_core::types::{
+    Client, Dir, Focus, LayoutKind, Monitor, Rect, State, WinFlags, WindowId,
+};
 
 const SCREEN: Rect = Rect {
     x: 0,
@@ -202,4 +207,36 @@ fn empty_and_stale_monitors_project_nothing_instead_of_panicking() {
         &mut RibbonScratch::default(),
     );
     assert!(out.is_empty());
+}
+
+#[test]
+fn command_transitions_run_offline_through_the_domain_api() {
+    let cfg = DomainConfig::default();
+    let mut state = state();
+    add_tiled(&mut state, 1);
+    add_tiled(&mut state, 2);
+    add_tiled(&mut state, 3);
+    state.monitors[0].focused = Some(3);
+    check(&state);
+
+    // Focus navigation is a pure state transition.
+    let _ = FocusDirection(Dir::Left).execute(&mut state, &cfg);
+    assert_eq!(state.monitors[0].workspaces[0].focus.column_idx, 1);
+    check(&state);
+
+    // Layout commands rewrite structural state, not X11.
+    let _ = SetLayout(LayoutKind::Column).execute(&mut state, &cfg);
+    let _ = GrowColumn(1).execute(&mut state, &cfg);
+    check(&state);
+
+    // Float and fullscreen are described as state plus Effects; the domain
+    // never performs the external operation itself.
+    let focused = state.monitors[0].focused;
+    let _ = ToggleFloat(focused).execute(&mut state, &cfg);
+    check(&state);
+    let _ = ToggleFullscreen(focused).execute(&mut state, &cfg);
+    check(&state);
+
+    let placements = arrange_state(&state);
+    assert!(!placements.is_empty());
 }

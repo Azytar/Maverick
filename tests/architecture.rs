@@ -281,3 +281,13 @@ fn the_pure_layout_and_presentation_engines_live_in_the_core() {
     assert!(!app_layout.contains("fn arrange_columns("));
     assert!(!app_present.contains("fn maximized_rect("));
 }
+
+#[test]
+fn the_pure_command_transitions_live_in_the_core() {
+    let core = read("maverick-core/src/commands.rs");
+    assert!(core.contains("pub trait Command"));
+    assert!(core.contains("fn execute(&mut self, state: &mut State, cfg: &DomainConfig)"));
+    let app = read("src/core/commands.rs");
+    assert!(app.contains("pub use maverick_core::commands::*;"));
+    assert!(!app.contains("pub struct FocusDirection("));
+}
