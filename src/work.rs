@@ -159,7 +159,6 @@ pub(crate) fn effect_label(effect: &Effect) -> &'static str {
         Effect::Quit => "effect:Quit",
         Effect::Restart => "effect:Restart",
         Effect::Reload => "effect:Reload",
-        #[cfg(any(feature = "control-ipc", test))]
         Effect::PublishIpcState => "effect:PublishIpcState",
     }
 }
