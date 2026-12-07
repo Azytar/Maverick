@@ -11,7 +11,7 @@ Statuses: **NATIVE COMPLETE**, **NATIVE PARTIAL**, **LEGACY REQUIRED**,
 
 | Artifact | Contracts verified | Native equivalent | Status | Dual-run | Remaining dependencies | Notes / retirement |
 | --- | --- | --- | --- | --- | --- | --- |
-| `tests/xvfb-stacking.py` + `stacking-probe.c` | 56 stacking/view/dock/fullscreen checks | `maverick-testkit/tests/stacking.rs` | RETIREMENT CANDIDATE | Native 56 PASS; legacy not re-run this campaign | python3, cc, Xlib | Native uses EWMH view changes where XTEST is unresolved. Do not retire until the XTEST path is settled and legacy is re-run on the same commit. |
+| `tests/xvfb-stacking.py` + `stacking-probe.c` | 56 stacking/view/dock/fullscreen checks | `maverick-testkit/tests/stacking.rs` | RETIREMENT CANDIDATE | Native 56 PASS and legacy 56 PASS on the same commit (mission 10) | python3, cc, Xlib | Native uses EWMH view changes; the XTEST variant repeats a chord inside the WM's 60 ms debounce (see the investigation in `native-suite.md`). Do not retire until the remaining XTEST/legacy equivalence decision is made. |
 | `tests/xvfb-floats.py` | floating focus, transients, metadata, vertical, urgency, profile | `tests/floating.rs`, `tests/input.rs` (subset) | NATIVE PARTIAL | Not run dual | python3, cc, maverickctl, xdotool, xprop | Migrated: transient ordering, dock/workarea, configure isolation, map/unmap, floating destruction. Missing: urgency, vertical, peek, profile. |
 | `tests/xvfb-restore.py` | restore_layout, maximize/fullscreen restoration, axes, workarea, view create/remove | `tests/floating.rs` (presentation subset) | NATIVE PARTIAL | Not run dual | python3, cc, maverickctl, xprop, xdotool | `restore_layout` and View create/remove need the control socket. |
 | `tests/xvfb-reload.py` | valid/invalid config, camera, aliases, random gaps | `tests/restart.rs` (`reload_applies_a_valid_config_and_rejects_an_invalid_one`) | NATIVE PARTIAL | Not run dual | python3, cc, maverickctl, xdotool | Native covers a valid View-count change, rejection of unparseable TOML, and continued keyboard service. Missing: camera retarget, aliases, random gap changes. |
@@ -79,3 +79,32 @@ unchanged.
 
 The legacy Python, Bash and C harnesses were not re-run this campaign, so no
 row above moves to a stronger status on the strength of this record alone.
+
+## Mission 10 release-gate record
+
+Baseline: `engineering/native-rust-suite` at `35d0cd4`. No legacy harness was
+retired; the inventory above is unchanged.
+
+| Area | Result | Evidence |
+| --- | --- | --- |
+| Fault injection | VERIFIED | Oracle corrected to require an existing, self-referencing `_NET_SUPPORTING_WM_CHECK` child. Before: 8/20 and 7/20 failures in the two post-release cases. After: 20/20 for each of the four cases |
+| `maverickctl` 1.1.1 (`68f27c0`) | VERIFIED core / PARTIAL wrappers | Discovery, identify, protocol negotiation, queries, `window list/focus/close`, `msg view`/`focus-left`, subscribe, restart + reconnect, isolation, quit against a private Xvfb; `view`/`resize`/`send-view` wrapper positionals were not exercised |
+| Differential | VERIFIED | `xtask compare` A/A equivalent for `1fde912` and `35d0cd4`, `1fde912` vs candidate and `8dee57e` vs candidate equivalent; the negative control was detected |
+| Work accounting | VERIFIED | Mission-06 reference reproduced at 500 windows: 278999 requests, 125750 ConfigureWindow, 13500 GrabButton, 125250 geometries; baseline and candidate identical at 10/50/100/250/500 (re-run with the verified baseline `26aa2c94…`) |
+| Five full campaigns | VERIFIED | Five consecutive `cargo xtask test all`, each 19 PASS / 0 FAIL / 1 SKIPPED |
+| XTEST/fullscreen | HARNESS DEFECT | Root cause: the intentional 60 ms repeat suppression. The XTEST variant of the stacking matrix sent the same View chord 25.7 ms apart; the trace shows it received, resolved and handled `Ok`, but the action was rate-limited. A focused A/B: a repeated View 2 after 10 ms leaves the desktop at 0; after the window expires it becomes 1. I09 20/20 and the input suite 12/12 pass. Policy unchanged |
+
+### SEAL correction
+
+The mission-10 baseline artifact for `8dee57e` was stale: its target directory
+was reused without being emptied, so Cargo's mtime freshness returned HEAD's
+artifacts. The verified hashes are `8dee57e` Minimal `26aa2c94…` (matching the
+mission-06 record), `1fde912` Minimal `9a94a9ca…` and `35d0cd4` Minimal
+`870df6e9…`. The corrected baseline reproduces the same work counters, so the
+Gate D conclusion stands; the identity claim did not. The comparison was
+re-run with the verified binary and the negative provenance control was
+detected.
+
+The `maverickctl` work exercised the independent client from its authorized
+checkout without modifying that repository. It is not a runtime dependency and
+was not added to the workspace.

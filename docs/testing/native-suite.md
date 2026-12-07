@@ -273,7 +273,8 @@ compatibility. Those remain distinct contracts.
 
 ## XTEST and fullscreen investigation
 
-Status: **UNRESOLVED**, with the failure stages separated by observation.
+Status: **HARNESS DEFECT (intentional repeat suppression)**, root cause
+identified in the mission-10 SEAL campaign.
 
 Reproduction: run the stacking matrix with `switch_view` changed from the EWMH
 client message to `client::chord([SUPER_L, '1'..'3'])`. It fails deterministically
@@ -289,15 +290,23 @@ Observed stages:
    `key_raw keycode=10 state=0x0040 group=0`.
 3. **Resolved:** the following `key_binding` record says
    `outcome=matched action=View(0) required=0x0 mods=0x40`.
-4. **Observed:** `_NET_CURRENT_DESKTOP` nevertheless remains at the previous
-   value in the failing runs, and no modifier is stuck (`QueryPointer` mask is
-   zero afterwards).
+4. **Handled:** `key_handler_end ... result=Ok(())`.
+5. **Observed:** `_NET_CURRENT_DESKTOP` nevertheless remains at the previous
+   value, and no modifier is stuck (`QueryPointer` mask is zero).
 
-The WM therefore receives and resolves the chord. The undetermined part is why
-the view transition is not observable in that window: in-flight fullscreen
-arrangement, event ordering and the oracle's sampling are not yet separated.
-This is not evidence that XTEST itself is broken: the independent XTEST tests
-I07-I09 pass deterministically. Until this is resolved, the stacking matrix
+Root cause: key dispatch rate-limits the same resolved binding to one action
+per 60 ms (`src/backend/x11/events.rs`, the deliberate repeat suppression). The
+XTEST variant switched to the same View twice inside that window: the trace
+shows the two View-1 presses at `t_us=4049465` and `t_us=4075146`, 25.7 ms
+apart. The second press is received and resolved but `do_action` is skipped, so
+the handler still returns `Ok`. A focused A/B run shows the same: View 2 -> 1,
+a repeated View 2 after 10 ms leaves `_NET_CURRENT_DESKTOP` at 0, and the same
+View 2 after the window expires moves it to 1. The 200 ms settle and the trace
+made the historical runs pass by moving the second press out of the window.
+
+This is neither a window-manager defect nor an XTEST delivery failure: I09
+(`xtest_after_fullscreen_keeps_reaching_the_wm`) passes 20/20 and the input
+suite passes 12/12. The suppression policy was not changed. The stacking matrix
 keeps the EWMH path for view changes, and `input.rs` verifies the XTEST route
 separately so neither path hides the other.
 
@@ -335,21 +344,26 @@ branch.
 6. Floating: urgency, vertical navigation, peek layers, per-view geometry.
 7. IPC control: raw protocol, operation correlation, malformed input, limits,
    stale sockets, multiple clients, Minimal exclusion.
-8. The XTEST/fullscreen ordering anomaly above.
 
 ## Known limitations and uncertainties
 
 - **UNVERIFIED:** the CI workflow was added but not executed on GitHub.
-- **UNRESOLVED:** the XTEST/fullscreen ordering anomaly. See the investigation
-  section: the chord is generated, delivered and resolved, but the view change
-  is not always observable without a settle.
+- **HARNESS DEFECT, root cause identified:** the XTEST/fullscreen ordering
+  anomaly was the deliberate 60 ms repeat suppression: the XTEST variant of
+  the stacking matrix sent the same View chord twice inside the window. The
+  investigation section records the trace timestamps and the focused A/B run.
+  No window-manager change was made.
 - **VERIFIED:** Rust 1.85 checks the all-features workspace and runs the core
-  and WM binary tests. The full 1.85 workspace test matrix was not re-run.
-- **UNRESOLVED:** the opt-in fault-injection Xvfb cases
-  (`--features fault-injection`) intermittently time out while waiting for the
-  released instance's `_NET_SUPPORTING_WM_CHECK` to disappear, even though the
-  WM has already exited with the injected status. The same case passes on
-  rerun. They stay `#[ignore]` and are not a gate.
+  and WM binary tests, plus the native lifecycle group with a 1.85 release.
+- **VERIFIED (mission 10):** the opt-in fault-injection Xvfb cases
+  (`--features fault-injection`) no longer time out. The root cause was the
+  oracle: `_NET_SUPPORTING_WM_CHECK` on the root can outlive its child window
+  after an abrupt exit, and `oracle::wm_present` treated any non-empty value as
+  a live window manager. It now requires the named child to exist and
+  self-reference, as EWMH 1.4 §WM Attributes specifies. Before the correction
+  the two post-release cases failed 8/20 and 7/20; afterwards all four cases
+  passed 20/20. They stay `#[ignore]` (they need Xvfb and a fault-enabled
+  release binary) and are not a gate.
 - **BLOCKED:** `maverickctl` compatibility. An authorized checkout exists
   outside this workspace, but the WM suite is independent and no cross-repo
   compatibility campaign was run here.
