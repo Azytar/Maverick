@@ -66,16 +66,62 @@ fn send(stream: &mut UnixStream, text: &str) -> TestResult<()> {
     Ok(())
 }
 
-fn connect(socket: &Path) -> TestResult<(UnixStream, BufReader<UnixStream>)> {
-    let stream = Deadline::new(Duration::from_secs(10))
-        .poll("control socket accepts a connection", || {
-            Ok::<_, std::io::Error>(UnixStream::connect(socket).ok())
-        })
-        .map_err(|error| format!("{error:?}"))?;
+/// Errors that mean "the socket is between generations", not a broken test.
+///
+/// During a restart the old instance closes its socket and the replacement
+/// binds a new one; a connection made in that window can be refused, reset, or
+/// accepted and then closed before a reply. The caller's deadline still bounds
+/// the retries, and the generation check decides success.
+fn is_transient(error: &std::io::Error) -> bool {
+    matches!(
+        error.kind(),
+        std::io::ErrorKind::NotFound
+            | std::io::ErrorKind::ConnectionRefused
+            | std::io::ErrorKind::ConnectionReset
+            | std::io::ErrorKind::ConnectionAborted
+            | std::io::ErrorKind::UnexpectedEof
+            | std::io::ErrorKind::BrokenPipe
+    )
+}
+
+fn connect_once(socket: &Path) -> std::io::Result<(UnixStream, BufReader<UnixStream>)> {
+    let stream = UnixStream::connect(socket)?;
     stream.set_read_timeout(Some(READ_TIMEOUT))?;
     stream.set_write_timeout(Some(READ_TIMEOUT))?;
     let writer = stream.try_clone()?;
     Ok((writer, BufReader::new(stream)))
+}
+
+fn connect(socket: &Path) -> TestResult<(UnixStream, BufReader<UnixStream>)> {
+    Deadline::new(Duration::from_secs(10))
+        .poll("control socket accepts a connection", || {
+            match connect_once(socket) {
+                Ok(pair) => Ok(Some(pair)),
+                // Restart deliberately closes and rebinds the socket; those
+                // errors mean "not yet", and the deadline still bounds them.
+                Err(error) if is_transient(&error) => Ok(None),
+                Err(error) => Err(error),
+            }
+        })
+        .map_err(|error| format!("{error:?}").into())
+}
+
+/// One `identify` exchange on a fresh connection.
+///
+/// Unlike the main [`connect`] path this returns the raw IO error, so the
+/// restart wait can distinguish a socket being rebound from a real failure.
+fn identify_once(socket: &Path) -> std::io::Result<String> {
+    let (mut writer, mut reader) = connect_once(socket)?;
+    writer.write_all(b"identify\n")?;
+    writer.flush()?;
+    let mut line = String::new();
+    if reader.read_line(&mut line)? == 0 {
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::ConnectionAborted,
+            "control socket closed before identify",
+        ));
+    }
+    Ok(line.trim_end().to_string())
 }
 
 #[test]
@@ -171,9 +217,11 @@ fn control_socket_answers_limits_restarts_and_shuts_down() -> TestResult<()> {
         .poll(
             "restart publishes a new generation",
             || -> TestResult<Option<String>> {
-                let (mut probe_writer, mut probe_reader) = connect(&socket)?;
-                send(&mut probe_writer, "identify\n")?;
-                let identity = read_line(&mut probe_reader)?;
+                let identity = match identify_once(&socket) {
+                    Ok(identity) => identity,
+                    Err(error) if is_transient(&error) => return Ok(None),
+                    Err(error) => return Err(error.into()),
+                };
                 if identity == before_restart {
                     Ok(None)
                 } else {
