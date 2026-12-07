@@ -35,6 +35,7 @@
 mod backend;
 mod config;
 pub mod core;
+mod fault;
 mod log;
 mod types;
 mod userconfig;

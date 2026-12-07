@@ -624,7 +624,9 @@ impl WindowManager {
 
         // Release X11 resources + IPC + ficha so the new instance starts clean
         // and can reclaim the screen.
+        crate::fault::inject(crate::fault::FaultPoint::BeforeX11Release);
         let _ = self.cleanup();
+        crate::fault::inject(crate::fault::FaultPoint::AfterX11Release);
 
         // Close the X connection fd on exec (explicit, not assumed): the new
         // process must open its own connection, not inherit this one's identity.
@@ -641,6 +643,7 @@ impl WindowManager {
             }
         }
 
+        crate::fault::inject(crate::fault::FaultPoint::BeforeExec);
         let err = std::process::Command::new(exe)
             .args(&args)
             .env(super::restart::HANDOFF_ENV, std::process::id().to_string())

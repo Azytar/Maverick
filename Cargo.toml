@@ -78,6 +78,9 @@ work-accounting = ["maverick-x11/request-accounting"]
 # (`cargo build --features input-trace,window-trace`); neither is on by default.
 input-trace = []
 window-trace = []
+# Test-only lifecycle fault injection (`MAVERICK_FAULT`). Off by default and
+# empty at the call sites when disabled; see `src/fault.rs`.
+fault-injection = []
 
 [profile.release]
 opt-level = 3

@@ -65,6 +65,7 @@ impl WindowManager {
         if words.len() > MAX_WORDS {
             return Err("layout exceeds restart handoff limit".into());
         }
+        crate::fault::inject(crate::fault::FaultPoint::BeforeSnapshotPersist);
         self.conn
             .change_property32(
                 PropMode::REPLACE,
@@ -74,6 +75,7 @@ impl WindowManager {
                 &words,
             )?
             .check()?;
+        crate::fault::inject(crate::fault::FaultPoint::AfterSnapshotPersist);
         Ok(())
     }
 

@@ -25,6 +25,7 @@
 
 mod deadline;
 mod environment;
+pub mod fault;
 mod process;
 pub mod x11;
 
