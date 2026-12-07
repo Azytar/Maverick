@@ -61,7 +61,7 @@ never invokes them.
 | `cargo xtask test ipc` | Native control-socket protocol, limits, restart handoff and quit | Yes |
 | `cargo xtask test restart` | Native restart/reload preservation and rejection contracts through the bound XTEST chord | Yes |
 | `cargo xtask test all` | `offline` + `core` + `x11` + `lifecycle` + `input` + `floating` + `ipc` + `restart`, with the testkit hardening suite | For the X11 groups |
-| `cargo xtask bench [workload]` | Native latency and resource campaign (`manage`, `focus`, `fullscreen`, `unmanage`, `idle`) | Yes |
+| `cargo xtask bench [workload]` | Native latency and resource campaign (`manage`, `focus`, `fullscreen`, `unmanage`, `idle`, plus the opt-in `restart` lifecycle workload) | Yes |
 | `cargo xtask compare --baseline A --candidate B` | The same client script against two binaries, diffing normalized server observations | Yes |
 | `cargo xtask x11` | Legacy Python/C campaign (transitional equivalence only) | Yes |
 

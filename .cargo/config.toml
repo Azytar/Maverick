@@ -1,0 +1,4 @@
+# Make the documented `cargo xtask ...` interface real without installing a
+# global binary: the alias runs the workspace's own `maverick-xtask` package.
+[alias]
+xtask = "run -p maverick-xtask --"

@@ -1346,7 +1346,8 @@ fn print_help() {
         "maverick-xtask
 
 Usage:
-  cargo run -p maverick-xtask -- <task> [argument]
+  cargo xtask <task> [argument]
+  (equivalently: cargo run -p maverick-xtask -- <task> [argument])
 
 Tasks:
   check              Format, check, clippy and the offline test configurations
@@ -1376,6 +1377,8 @@ Test groups:
 
 Benchmark workloads:
   manage  focus  fullscreen  unmanage  idle
+  restart            Opt-in lifecycle workload: re-exec and wait for the
+                     replacement to republish EWMH state
   Window counts default to 1,10,50,100; MAVERICK_BENCH_COUNTS=...,250,500
   overrides them. Benchmarks are never part of `test all`.
 
