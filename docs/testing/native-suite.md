@@ -343,9 +343,16 @@ branch.
 - **UNRESOLVED:** the XTEST/fullscreen ordering anomaly. See the investigation
   section: the chord is generated, delivered and resolved, but the view change
   is not always observable without a settle.
-- **UNVERIFIED:** Rust 1.85 builds and tests were run locally for the new
-  testkit targets; the full all-features workspace matrix with 1.85 was not
-  re-run in this campaign.
+- **VERIFIED:** Rust 1.85 checks the all-features workspace and runs the core
+  and WM binary tests. The full 1.85 workspace test matrix was not re-run.
+- **UNRESOLVED:** the opt-in fault-injection Xvfb cases
+  (`--features fault-injection`) intermittently time out while waiting for the
+  released instance's `_NET_SUPPORTING_WM_CHECK` to disappear, even though the
+  WM has already exited with the injected status. The same case passes on
+  rerun. They stay `#[ignore]` and are not a gate.
+- **BLOCKED:** `maverickctl` compatibility. An authorized checkout exists
+  outside this workspace, but the WM suite is independent and no cross-repo
+  compatibility campaign was run here.
 - **INFERRED:** the Wine-focused contracts are simulated by plain Xlib clients;
   no real Wine or Proton process was executed.
 - Xvfb logs a harmless `_XSERVTransSocketUNIXCreateListener` warning in this

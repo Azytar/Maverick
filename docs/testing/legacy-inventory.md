@@ -61,3 +61,21 @@ consumer above is migrated. The native suite compiles no C and links no Xlib.
   control protocol. One cannot stand in for the other.
 - Xvfb has no Composite overlay; pixel sampling through the overlay needs
   Xephyr.
+
+## Mission 09 campaign record
+
+Baseline: `engineering/native-rust-suite` at `1fde912`, plus the recovered
+lifecycle changes. Nothing below retired an artifact; the inventory above is
+unchanged.
+
+| Area | Result | Evidence |
+| --- | --- | --- |
+| Offline workspace | PASS | `cargo test --workspace --locked`: 577 WM unit tests, 78 core-crate tests, all integration and doc tests |
+| MSRV 1.85 | PASS | `cargo +1.85.0 check --workspace --all-targets --all-features --locked`; core tests and the WM binary tests |
+| Native X11 groups | PASS | `cargo xtask test restart`, `test lifecycle`, `test ipc` |
+| Benchmarks | PASS (observations, not gates) | release binary at 10/50/100/250/500 windows; see the mission report |
+| Fault injection | UNRESOLVED | `maverick-testkit/tests/fault_injection.rs` (opt-in, `--features fault-injection`): intermittent 10 s timeout in the post-exit `wait_without_wm` observation; the same case passes on rerun |
+| Independent client | BLOCKED for compatibility | An authorized `maverickctl` checkout exists outside this workspace (`engineering/control-automation-v2`, v1.1.1). The WM suite does not depend on it, and cross-repo compatibility was not run here |
+
+The legacy Python, Bash and C harnesses were not re-run this campaign, so no
+row above moves to a stronger status on the strength of this record alone.
