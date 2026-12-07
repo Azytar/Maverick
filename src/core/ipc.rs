@@ -2,6 +2,15 @@
 // parse the action names sent via `dispatch`. No X11, no side effects — this is
 // the vocabulary the outside world (maverickctl, bars, scripts) speaks.
 //
+// # Boundary
+//
+// The domain side is `State`/`Event`/`Action` (owned by `maverick-core`). This
+// module is the *protocol projection*: it chooses field names and the JSON
+// shape of the public control contract, which is why it lives in the
+// application next to `Cfg` rather than in the core. Framing, sockets,
+// authentication, deadlines and read/write loops are transport and live in
+// `maverick-sys::control`. The core produces no JSON and never sees a socket.
+//
 // Hand-rolled JSON serializer: `write!` onto the buffer avoids serde and the
 // per-field `String` temporaries `format!` would allocate, consistent with the
 // project's zero-extra-deps stance. Writing to a `String` is infallible (its
