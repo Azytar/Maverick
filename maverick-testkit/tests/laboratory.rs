@@ -126,6 +126,68 @@ fn dropping_a_laboratory_removes_its_server_and_socket() -> TestResult<()> {
     Ok(())
 }
 
+/// A root property that names a destroyed window is stale, not a WM.
+///
+/// The property is not a resource of the client that set it, so it can outlive
+/// both the window and the process. EWMH 1.4 §WM Attributes makes the child's
+/// own property the proof of liveness; the numeric XID alone proves nothing,
+/// because the server reuses ids.
+#[test]
+#[ignore = "requires Xvfb"]
+fn a_stale_supporting_check_is_not_a_window_manager() -> TestResult<()> {
+    use x11rb::protocol::xproto::{AtomEnum, ConnectionExt, PropMode};
+    use x11rb::wrapper::ConnectionExt as _;
+
+    let laboratory = X11Laboratory::start()?;
+    let connection = laboratory.connect()?;
+    let root = connection.setup().roots[laboratory.screen()].root;
+    let check = connection
+        .intern_atom(false, b"_NET_SUPPORTING_WM_CHECK")?
+        .reply()?
+        .atom;
+
+    // Nothing was ever created with this id.
+    let stale = connection.generate_id()?;
+    connection
+        .change_property32(PropMode::REPLACE, root, check, AtomEnum::WINDOW, &[stale])?
+        .check()?;
+    assert!(
+        !oracle::wm_present(&connection, root)?,
+        "a root property naming a nonexistent window was reported as a WM"
+    );
+
+    // A live child that points at itself is a WM by the EWMH contract.
+    let live = client::create_client(&connection, root, &ClientSpec::default())?;
+    connection
+        .change_property32(PropMode::REPLACE, root, check, AtomEnum::WINDOW, &[live])?
+        .check()?;
+    connection
+        .change_property32(PropMode::REPLACE, live, check, AtomEnum::WINDOW, &[live])?
+        .check()?;
+    assert!(oracle::wm_present(&connection, root)?);
+
+    // A live child that does not self-reference is not a WM.
+    connection
+        .change_property32(PropMode::REPLACE, live, check, AtomEnum::WINDOW, &[root])?
+        .check()?;
+    assert!(
+        !oracle::wm_present(&connection, root)?,
+        "a child without the self-reference was reported as a WM"
+    );
+
+    // Destroying the child makes the root property stale again, even though
+    // the numeric value is unchanged.
+    connection.destroy_window(live)?.check()?;
+    connection
+        .change_property32(PropMode::REPLACE, root, check, AtomEnum::WINDOW, &[live])?
+        .check()?;
+    assert!(
+        !oracle::wm_present(&connection, root)?,
+        "a destroyed check window was reported as a WM"
+    );
+    Ok(())
+}
+
 #[test]
 #[ignore = "requires Xvfb"]
 fn a_window_manager_that_exits_is_reported_as_missing() -> TestResult<()> {

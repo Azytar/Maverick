@@ -73,9 +73,24 @@ pub fn snapshot(
     })
 }
 
-/// Whether the root publishes a supporting window manager.
+/// Whether the root publishes a live supporting window manager.
+///
+/// EWMH 1.4 §WM Attributes requires the root's `_NET_SUPPORTING_WM_CHECK` to
+/// name a child window that carries the same property pointing at itself.
+/// The root property can outlive its window: a window manager that exits just
+/// after flushing its teardown leaves the property set while the server has
+/// already destroyed the child, so a non-empty value alone does not prove a
+/// window manager is running. The child must exist *and* self-reference.
 pub fn wm_present(connection: &Connection, root: Window) -> TestResult<bool> {
-    Ok(!property_windows(connection, root, b"_NET_SUPPORTING_WM_CHECK")?.is_empty())
+    for check in property_windows(connection, root, b"_NET_SUPPORTING_WM_CHECK")? {
+        if !exists(connection, check)? {
+            continue;
+        }
+        if property_windows(connection, check, b"_NET_SUPPORTING_WM_CHECK")?.contains(&check) {
+            return Ok(true);
+        }
+    }
+    Ok(false)
 }
 
 /// Per-window facts that a restart, reload or differential run must preserve.
