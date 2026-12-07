@@ -41,28 +41,17 @@ pub struct LayoutConfig {
 /// decide layout and window policy, but do not parse TOML, know keybindings, or
 /// see appearance/backend settings. The application projects its own `Cfg` into
 /// this value at the boundary.
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
 pub struct DomainConfig {
-    /// Geometry and presentation policy.
+    /// Geometry and presentation policy. Column width is
+    /// [`LayoutConfig::column_width`] and is not duplicated here.
     pub layout: LayoutConfig,
-    /// Width of a freshly created column as a fraction of the workarea.
-    pub column_width: f32,
 }
 
 impl DomainConfig {
     /// The layout policy carried by this domain configuration.
     pub fn layout(&self) -> LayoutConfig {
         self.layout
-    }
-}
-
-impl Default for DomainConfig {
-    fn default() -> Self {
-        let layout = LayoutConfig::default();
-        Self {
-            layout,
-            column_width: layout.column_width,
-        }
     }
 }
 

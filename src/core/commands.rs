@@ -211,7 +211,7 @@ pub fn apply_fullscreen_topology(
             return false;
         }
         state.monitors[mi].workspaces[ws_i].remove_window(win);
-        state.monitors[mi].workspaces[ws_i].add_tiled(win, cfg.column_width);
+        state.monitors[mi].workspaces[ws_i].add_tiled(win, cfg.layout.column_width);
         if let Some(c) = state.clients.get_mut(&win) {
             // Snapshot the *float* rect here, while it is still the live
             // geometry. `arrange` overwrites `geom` with the tile rect as soon
@@ -1217,7 +1217,7 @@ impl Command for ToggleFloat {
         }
         if is_float {
             state.monitors[mi].workspaces[ws_i].remove_window(win);
-            state.monitors[mi].workspaces[ws_i].add_tiled(win, cfg.column_width);
+            state.monitors[mi].workspaces[ws_i].add_tiled(win, cfg.layout.column_width);
             if let Some(c) = state.clients.get_mut(&win) {
                 c.flags.clear(WinFlags::FLOAT);
                 // `STICKY` modifies a float, not a window: a sticky float rides
@@ -2137,7 +2137,7 @@ impl Command for NewColumn {
         // sole one and fills the whole workarea (weight 1.0) instead of a
         // sub-0.1 sliver of the default width.
         let new_w = match survivor_w {
-            Some(_) => cfg.column_width,
+            Some(_) => cfg.layout.column_width,
             None => 1.0,
         };
 
@@ -2315,7 +2315,7 @@ impl Command for MoveWindowToMonitor {
             // Single helper, see `layout::settle_float_in_workarea`.
             crate::core::layout::settle_float_in_workarea(state, new_mi, win);
         } else {
-            state.monitors[new_mi].workspaces[dst_ws].add_tiled(win, cfg.column_width);
+            state.monitors[new_mi].workspaces[dst_ws].add_tiled(win, cfg.layout.column_width);
         }
         state.monitors[mi].focus_stack.retain(|&w| w != win);
         if state.monitors[mi].focused == Some(win) {

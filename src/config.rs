@@ -128,7 +128,6 @@ impl Cfg {
     pub fn domain(&self) -> DomainConfig {
         DomainConfig {
             layout: self.layout(),
-            column_width: self.column_width,
         }
     }
 
@@ -367,7 +366,7 @@ pub fn load_config(path: Option<&Path>) -> Cfg {
 #[cfg(test)]
 mod rule_tests {
     use super::compiled_config;
-    use super::{Action, Rule};
+    use super::{Action, Cfg, Rule};
 
     /// Builder sugar for the tests: criterion helpers on a default Rule.
     trait RuleEx {
@@ -504,6 +503,16 @@ mod rule_tests {
                 .any(|(_, _, a)| matches!(a, Action::Spawn(cmd) if cmd.first().is_some_and(|b| b == "maverickctl"))),
             "compiled config must not spawn maverickctl for the quit binding"
         );
+    }
+
+    #[test]
+    fn domain_column_width_has_a_single_authority() {
+        let cfg = Cfg {
+            column_width: 0.42,
+            ..Cfg::default()
+        };
+        assert_eq!(cfg.domain().layout.column_width, cfg.column_width);
+        assert_eq!(cfg.domain(), cfg.domain());
     }
 
     #[test]
