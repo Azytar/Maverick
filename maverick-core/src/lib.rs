@@ -58,7 +58,9 @@ pub mod config;
 pub mod desired;
 pub mod effect;
 pub mod event;
+pub mod layout;
 pub mod navigation;
+pub mod present;
 pub mod types;
 
 pub use config::{DomainConfig, LayoutConfig};
