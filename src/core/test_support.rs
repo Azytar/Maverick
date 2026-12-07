@@ -2,6 +2,25 @@
 
 use proptest::prelude::*;
 
+use crate::config::Cfg;
+use crate::core::commands::Command;
+use crate::core::event::CommandReport;
+use crate::types::State;
+
+/// Run a command with the application config, projecting the domain view.
+///
+/// Production code never passes `Cfg` to a command; tests keep using the full
+/// fixture config because they also inspect its unrelated fields.
+pub(crate) trait ExecuteWithCfg {
+    fn execute_with_cfg(&mut self, state: &mut State, cfg: &Cfg) -> CommandReport;
+}
+
+impl<C: Command> ExecuteWithCfg for C {
+    fn execute_with_cfg(&mut self, state: &mut State, cfg: &Cfg) -> CommandReport {
+        self.execute(state, &cfg.domain())
+    }
+}
+
 /// Every representable value in a finite, strictly positive f32 interval.
 /// Positive IEEE-754 encodings are ordered, so sampling their integer encodings
 /// preserves the complete domain and endpoints without floating arithmetic.

@@ -35,6 +35,37 @@ pub struct LayoutConfig {
     pub overview_scale: f32,
 }
 
+/// Configuration the pure command/domain layer may read.
+///
+/// This is deliberately smaller than the application configuration: commands
+/// decide layout and window policy, but do not parse TOML, know keybindings, or
+/// see appearance/backend settings. The application projects its own `Cfg` into
+/// this value at the boundary.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct DomainConfig {
+    /// Geometry and presentation policy.
+    pub layout: LayoutConfig,
+    /// Width of a freshly created column as a fraction of the workarea.
+    pub column_width: f32,
+}
+
+impl DomainConfig {
+    /// The layout policy carried by this domain configuration.
+    pub fn layout(&self) -> LayoutConfig {
+        self.layout
+    }
+}
+
+impl Default for DomainConfig {
+    fn default() -> Self {
+        let layout = LayoutConfig::default();
+        Self {
+            layout,
+            column_width: layout.column_width,
+        }
+    }
+}
+
 impl Default for LayoutConfig {
     fn default() -> Self {
         Self {

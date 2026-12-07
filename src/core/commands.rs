@@ -1,6 +1,6 @@
 //! Typed command surface for Maverick.
 //!
-//! What owns: the `Command` trait (`&mut State, &mut Cfg` → `CommandReport`)
+//! What owns: the `Command` trait (`&mut State, &DomainConfig` → `CommandReport`)
 //! plus every typed command (`FocusDirection`, `MoveWindow`, `ToggleFullscreen`,
 //! `ToggleMaximize`, `RestoreLayout`, `GrowColumn`, `ViewportZoom`, `PageSnap`, …) and the pure
 //! helpers they share (`apply_fullscreen_topology`, `apply_maximize`,
@@ -16,7 +16,7 @@
 //!
 //! # The purity contract
 //!
-//! Every command is a pure transformation over `State`/`Cfg`:
+//! Every command is a pure transformation over `State`/`DomainConfig`:
 //!
 //! - It performs no I/O, makes no X11 round trip, and never reads the wall
 //!   clock. Anything that must happen outside the process is *returned* as an
@@ -38,12 +38,12 @@
 //! `execute_batch` run after every command, before the debug-only
 //! `assert_invariants`.
 
-use crate::config::Cfg;
 use crate::core::effect::Effect;
 use crate::core::event::{CommandReport, Event};
 use crate::core::layout::{
     effective_gaps, fs_ctx, ideal_scroll, inset_workarea, overview_scroll, ribbon_geom, FsCtx,
 };
+use maverick_core::config::DomainConfig;
 use maverick_core::navigation::{clamp_index, next_index, previous_index};
 
 use crate::types::{
@@ -75,7 +75,7 @@ pub struct ToggleMaximize(pub Option<WindowId>);
 /// already visible ([`overview_scroll`]): a structural change must adjust
 /// *visibility*, never the stored entry scale, and a re-centering on every
 /// change would scroll the viewport under a selection that had not moved.
-fn scroll_to_focused(state: &mut State, cfg: &Cfg, mi: usize, ws_i: usize) {
+fn scroll_to_focused(state: &mut State, cfg: &DomainConfig, mi: usize, ws_i: usize) {
     let Some(mon) = state.monitors.get(mi) else {
         return;
     };
@@ -101,7 +101,7 @@ fn scroll_to_focused(state: &mut State, cfg: &Cfg, mi: usize, ws_i: usize) {
 /// through here, while a View *switch* still snaps to `ideal_scroll` (the
 /// camera of the View switched to may be stale, and there is no viewport to
 /// preserve yet).
-fn follow_scroll(ws: &Workspace, cfg: &Cfg, wa: Rect, fs: FsCtx) -> f32 {
+fn follow_scroll(ws: &Workspace, cfg: &DomainConfig, wa: Rect, fs: FsCtx) -> f32 {
     if ws.overview {
         overview_scroll(ws, &cfg.layout(), wa, fs)
     } else {
@@ -126,7 +126,11 @@ fn follow_scroll(ws: &Workspace, cfg: &Cfg, wa: Rect, fs: FsCtx) -> f32 {
 /// Returns `None` when `win` is unknown or its monitor/workspace indices are
 /// stale (e.g. after a hotplug), in which case nothing was mutated.
 #[must_use = "retargeting the camera without re-projecting leaves client.geom stale"]
-pub fn retarget_focus_to_window(state: &mut State, cfg: &Cfg, win: WindowId) -> Option<usize> {
+pub fn retarget_focus_to_window(
+    state: &mut State,
+    cfg: &DomainConfig,
+    win: WindowId,
+) -> Option<usize> {
     // Resolved through the client's own `ViewId`, never through the monitor's
     // active View: a focus slot can name a window placed on another View.
     let mi = state.clients.get(&win)?.monitor;
@@ -187,7 +191,7 @@ fn fs_of(state: &State, mi: usize, ws_i: usize) -> FsCtx {
 /// same transition is a no-op. Returns true when the topology actually changed.
 pub fn apply_fullscreen_topology(
     state: &mut State,
-    cfg: &Cfg,
+    cfg: &DomainConfig,
     win: WindowId,
     entering: bool,
 ) -> bool {
@@ -282,7 +286,7 @@ pub fn apply_fullscreen_geom_restore(
 }
 
 /// Shared fullscreen transition for toggling and explicit layout restoration.
-fn apply_fullscreen(state: &mut State, cfg: &Cfg, win: WindowId, on: bool) {
+fn apply_fullscreen(state: &mut State, cfg: &DomainConfig, win: WindowId, on: bool) {
     // Topology: float⇄tiled membership plus `FS_WAS_FLOAT`.
     apply_fullscreen_topology(state, cfg, win, on);
 
@@ -649,7 +653,7 @@ const VIEWPORT_ZOOM_MAX: f32 = 4.0;
 pub struct ViewportZoom(pub f32);
 
 impl Command for ViewportZoom {
-    fn execute(&mut self, state: &mut State, cfg: &mut Cfg) -> CommandReport {
+    fn execute(&mut self, state: &mut State, cfg: &DomainConfig) -> CommandReport {
         let mut cmds = Vec::new();
         let mi = state.sel_mon;
         let Some(mon) = state.monitors.get(mi) else {
@@ -724,7 +728,7 @@ impl Command for ViewportZoom {
 pub struct PageSnap(pub Dir);
 
 impl Command for PageSnap {
-    fn execute(&mut self, state: &mut State, cfg: &mut Cfg) -> CommandReport {
+    fn execute(&mut self, state: &mut State, cfg: &DomainConfig) -> CommandReport {
         let mut cmds = Vec::new();
         let mi = state.sel_mon;
         if mi >= state.monitors.len() {
@@ -770,21 +774,21 @@ impl Command for PageSnap {
     }
 }
 
-/// Pure mutation of `State`/`Cfg` into `Effect`s and an optional `Event`.
+/// Pure mutation of `State`/`DomainConfig` into `Effect`s and an optional `Event`.
 ///
 /// The single entry point `Engine::execute`/`execute_batch` call. Implementors
 /// never touch X11/GL — they decide *what* (`Effect` vocabulary) and *which
 /// domain fact* (`Event`), leaving *how* to the backend. Every `Engine` mutation
 /// funnels through this trait so effects and events stay auditable.
 pub trait Command {
-    fn execute(&mut self, state: &mut State, cfg: &mut Cfg) -> CommandReport;
+    fn execute(&mut self, state: &mut State, cfg: &DomainConfig) -> CommandReport;
 }
 
 #[derive(Debug, Clone, Copy)]
 pub struct FocusWindow(pub Option<WindowId>);
 
 impl Command for FocusWindow {
-    fn execute(&mut self, state: &mut State, _cfg: &mut Cfg) -> CommandReport {
+    fn execute(&mut self, state: &mut State, _cfg: &DomainConfig) -> CommandReport {
         let before = state.sel_mon;
         let from = state.monitors.get(before).and_then(|m| m.focused);
         if let Some(win) = self.0 {
@@ -814,7 +818,7 @@ impl Command for FocusWindow {
 pub struct FocusDirection(pub Dir);
 
 impl Command for FocusDirection {
-    fn execute(&mut self, state: &mut State, cfg: &mut Cfg) -> CommandReport {
+    fn execute(&mut self, state: &mut State, cfg: &DomainConfig) -> CommandReport {
         let mut cmds = Vec::new();
         let mi = state.sel_mon;
         if mi >= state.monitors.len() {
@@ -1049,7 +1053,7 @@ impl Command for FocusDirection {
 pub struct MoveWindow(pub WindowId, pub Dir);
 
 impl Command for MoveWindow {
-    fn execute(&mut self, state: &mut State, cfg: &mut Cfg) -> CommandReport {
+    fn execute(&mut self, state: &mut State, cfg: &DomainConfig) -> CommandReport {
         let mut cmds = Vec::new();
         // The window's *own* monitor and workspace, not `sel_mon` +
         // `active_ws`: a named window can be tiled somewhere else entirely, and
@@ -1103,7 +1107,7 @@ impl Command for MoveWindow {
 pub struct KillWindow(pub WindowId);
 
 impl Command for KillWindow {
-    fn execute(&mut self, state: &mut State, _cfg: &mut Cfg) -> CommandReport {
+    fn execute(&mut self, state: &mut State, _cfg: &DomainConfig) -> CommandReport {
         let mut cmds = Vec::new();
         if !state.clients.contains_key(&self.0) {
             return CommandReport::new(cmds);
@@ -1130,7 +1134,7 @@ impl Command for KillWindow {
 pub struct ToggleFloat(pub Option<WindowId>);
 
 impl Command for ToggleFloat {
-    fn execute(&mut self, state: &mut State, cfg: &mut Cfg) -> CommandReport {
+    fn execute(&mut self, state: &mut State, cfg: &DomainConfig) -> CommandReport {
         let mut cmds = Vec::new();
         let mi = match self.0 {
             Some(win) => match state.clients.get(&win) {
@@ -1261,7 +1265,7 @@ impl Command for ToggleFloat {
 pub struct ToggleFullscreen(pub Option<WindowId>);
 
 impl Command for ToggleFullscreen {
-    fn execute(&mut self, state: &mut State, cfg: &mut Cfg) -> CommandReport {
+    fn execute(&mut self, state: &mut State, cfg: &DomainConfig) -> CommandReport {
         let mut cmds = Vec::new();
         // A targeted window's own monitor, not `sel_mon`: the camera recentre,
         // the pending-focus consumption and the arrange below are all
@@ -1311,7 +1315,7 @@ impl Command for ToggleFullscreen {
 pub struct SetFullscreen(pub WindowId, pub bool);
 
 impl Command for SetFullscreen {
-    fn execute(&mut self, state: &mut State, cfg: &mut Cfg) -> CommandReport {
+    fn execute(&mut self, state: &mut State, cfg: &DomainConfig) -> CommandReport {
         let (win, on) = (self.0, self.1);
         let Some(client) = state.clients.get(&win) else {
             return CommandReport::new(Vec::new());
@@ -1330,7 +1334,7 @@ impl Command for SetFullscreen {
 pub struct RestoreLayout(pub Option<WindowId>);
 
 impl Command for RestoreLayout {
-    fn execute(&mut self, state: &mut State, cfg: &mut Cfg) -> CommandReport {
+    fn execute(&mut self, state: &mut State, cfg: &DomainConfig) -> CommandReport {
         let Some(win) = self.0.or_else(|| {
             state
                 .monitors
@@ -1372,7 +1376,7 @@ impl Command for RestoreLayout {
 }
 
 impl Command for ToggleMaximize {
-    fn execute(&mut self, state: &mut State, _cfg: &mut Cfg) -> CommandReport {
+    fn execute(&mut self, state: &mut State, _cfg: &DomainConfig) -> CommandReport {
         let mut cmds = Vec::new();
         let mi = state.sel_mon;
         let Some(mon) = state.monitors.get(mi) else {
@@ -1429,7 +1433,7 @@ impl Command for ToggleMaximize {
 pub struct MoveResize(pub WindowId, pub Rect);
 
 impl Command for MoveResize {
-    fn execute(&mut self, state: &mut State, _cfg: &mut Cfg) -> CommandReport {
+    fn execute(&mut self, state: &mut State, _cfg: &DomainConfig) -> CommandReport {
         let mut cmds = Vec::new();
         let win = self.0;
         let mut rect = self.1;
@@ -1472,7 +1476,7 @@ impl Command for MoveResize {
 pub struct SetLayout(pub LayoutKind);
 
 impl Command for SetLayout {
-    fn execute(&mut self, state: &mut State, cfg: &mut Cfg) -> CommandReport {
+    fn execute(&mut self, state: &mut State, cfg: &DomainConfig) -> CommandReport {
         let mut cmds = Vec::new();
         let mi = state.sel_mon;
         if mi < state.monitors.len() {
@@ -1518,7 +1522,7 @@ impl Command for SetLayout {
 pub struct ViewWorkspace(pub usize);
 
 impl Command for ViewWorkspace {
-    fn execute(&mut self, state: &mut State, cfg: &mut Cfg) -> CommandReport {
+    fn execute(&mut self, state: &mut State, cfg: &DomainConfig) -> CommandReport {
         let mut cmds = Vec::new();
         let mi = state.sel_mon;
         let mon = match state.monitors.get(mi) {
@@ -1584,7 +1588,7 @@ impl Command for ViewWorkspace {
 pub struct NextView;
 
 impl Command for NextView {
-    fn execute(&mut self, state: &mut State, cfg: &mut Cfg) -> CommandReport {
+    fn execute(&mut self, state: &mut State, cfg: &DomainConfig) -> CommandReport {
         select_relative_view(state, cfg, ViewStep::Next)
     }
 }
@@ -1595,7 +1599,7 @@ impl Command for NextView {
 pub struct PreviousView;
 
 impl Command for PreviousView {
-    fn execute(&mut self, state: &mut State, cfg: &mut Cfg) -> CommandReport {
+    fn execute(&mut self, state: &mut State, cfg: &DomainConfig) -> CommandReport {
         select_relative_view(state, cfg, ViewStep::Prev)
     }
 }
@@ -1606,7 +1610,7 @@ impl Command for PreviousView {
 pub struct ReturnToOriginView;
 
 impl Command for ReturnToOriginView {
-    fn execute(&mut self, state: &mut State, cfg: &mut Cfg) -> CommandReport {
+    fn execute(&mut self, state: &mut State, cfg: &DomainConfig) -> CommandReport {
         let mi = state.sel_mon;
         let Some(mon) = state.monitors.get(mi) else {
             return CommandReport::new(Vec::new());
@@ -1632,7 +1636,7 @@ enum ViewStep {
 ///
 /// Shared by [`NextView`] and [`PreviousView`] so the two cannot drift: both
 /// take exactly the same post-switch path, and neither inspects `LayoutKind`.
-fn select_relative_view(state: &mut State, cfg: &mut Cfg, step: ViewStep) -> CommandReport {
+fn select_relative_view(state: &mut State, cfg: &DomainConfig, step: ViewStep) -> CommandReport {
     let mi = state.sel_mon;
     let Some(mon) = state.monitors.get(mi) else {
         return CommandReport::new(Vec::new());
@@ -1657,7 +1661,12 @@ fn select_relative_view(state: &mut State, cfg: &mut Cfg, step: ViewStep) -> Com
 /// Extracted so goto / next / previous / return cannot diverge: the only thing
 /// that distinguishes them is *which* View they selected, never what they do
 /// afterwards.
-fn finish_view_switch(state: &mut State, cfg: &Cfg, mi: usize, from: usize) -> CommandReport {
+fn finish_view_switch(
+    state: &mut State,
+    cfg: &DomainConfig,
+    mi: usize,
+    from: usize,
+) -> CommandReport {
     let mut cmds = Vec::new();
     let to = state.monitors[mi].active_index();
     let focus = state.best_focus(mi);
@@ -1698,7 +1707,7 @@ fn finish_view_switch(state: &mut State, cfg: &Cfg, mi: usize, from: usize) -> C
 pub struct CreateView;
 
 impl Command for CreateView {
-    fn execute(&mut self, state: &mut State, _cfg: &mut Cfg) -> CommandReport {
+    fn execute(&mut self, state: &mut State, _cfg: &DomainConfig) -> CommandReport {
         let mi = state.sel_mon;
         let Some(mon) = state.monitors.get_mut(mi) else {
             return CommandReport::new(Vec::new());
@@ -1725,7 +1734,7 @@ impl Command for CreateView {
 pub struct RemoveView(pub usize);
 
 impl Command for RemoveView {
-    fn execute(&mut self, state: &mut State, cfg: &mut Cfg) -> CommandReport {
+    fn execute(&mut self, state: &mut State, cfg: &DomainConfig) -> CommandReport {
         let mi = state.sel_mon;
         let Some(mon) = state.monitors.get(mi) else {
             return CommandReport::new(Vec::new());
@@ -1781,7 +1790,7 @@ impl Command for RemoveView {
 pub struct MoveToWorkspace(pub usize);
 
 impl Command for MoveToWorkspace {
-    fn execute(&mut self, state: &mut State, cfg: &mut Cfg) -> CommandReport {
+    fn execute(&mut self, state: &mut State, cfg: &DomainConfig) -> CommandReport {
         move_window_to_workspace(state, cfg, self.0, None)
     }
 }
@@ -1790,14 +1799,14 @@ impl Command for MoveToWorkspace {
 pub struct MoveWindowToWorkspace(pub WindowId, pub usize);
 
 impl Command for MoveWindowToWorkspace {
-    fn execute(&mut self, state: &mut State, cfg: &mut Cfg) -> CommandReport {
+    fn execute(&mut self, state: &mut State, cfg: &DomainConfig) -> CommandReport {
         move_window_to_workspace(state, cfg, self.1, Some(self.0))
     }
 }
 
 fn move_window_to_workspace(
     state: &mut State,
-    cfg: &mut Cfg,
+    cfg: &DomainConfig,
     ws_idx: usize,
     target: Option<WindowId>,
 ) -> CommandReport {
@@ -1947,7 +1956,7 @@ fn move_window_to_workspace(
 pub struct GrowColumn(pub i32);
 
 impl Command for GrowColumn {
-    fn execute(&mut self, state: &mut State, cfg: &mut Cfg) -> CommandReport {
+    fn execute(&mut self, state: &mut State, cfg: &DomainConfig) -> CommandReport {
         let mut cmds = Vec::new();
         let mi = state.sel_mon;
         if mi >= state.monitors.len() {
@@ -2005,7 +2014,7 @@ impl Command for GrowColumn {
 pub struct GrowColumnForWindow(pub WindowId, pub i32);
 
 impl Command for GrowColumnForWindow {
-    fn execute(&mut self, state: &mut State, cfg: &mut Cfg) -> CommandReport {
+    fn execute(&mut self, state: &mut State, cfg: &DomainConfig) -> CommandReport {
         let (win, delta) = (self.0, self.1);
         let Some(client) = state.clients.get(&win) else {
             return CommandReport::new(Vec::new());
@@ -2065,7 +2074,7 @@ impl Command for GrowColumnForWindow {
 pub struct NewColumn;
 
 impl Command for NewColumn {
-    fn execute(&mut self, state: &mut State, cfg: &mut Cfg) -> CommandReport {
+    fn execute(&mut self, state: &mut State, cfg: &DomainConfig) -> CommandReport {
         let mut cmds = Vec::new();
         let mi = state.sel_mon;
         if mi >= state.monitors.len() {
@@ -2160,7 +2169,7 @@ impl Command for NewColumn {
 pub struct CollapseColumn;
 
 impl Command for CollapseColumn {
-    fn execute(&mut self, state: &mut State, cfg: &mut Cfg) -> CommandReport {
+    fn execute(&mut self, state: &mut State, cfg: &DomainConfig) -> CommandReport {
         let mut cmds = Vec::new();
         let mi = state.sel_mon;
         if mi >= state.monitors.len() {
@@ -2208,7 +2217,7 @@ impl Command for CollapseColumn {
 pub struct FocusMonitor(pub Dir);
 
 impl Command for FocusMonitor {
-    fn execute(&mut self, state: &mut State, _cfg: &mut Cfg) -> CommandReport {
+    fn execute(&mut self, state: &mut State, _cfg: &DomainConfig) -> CommandReport {
         let mut cmds = Vec::new();
         let n = state.monitors.len();
         if n <= 1 {
@@ -2242,7 +2251,7 @@ impl Command for FocusMonitor {
 pub struct MoveWindowToMonitor(pub WindowId, pub Dir);
 
 impl Command for MoveWindowToMonitor {
-    fn execute(&mut self, state: &mut State, cfg: &mut Cfg) -> CommandReport {
+    fn execute(&mut self, state: &mut State, cfg: &DomainConfig) -> CommandReport {
         let mut cmds = Vec::new();
         let n = state.monitors.len();
         if n <= 1 {
@@ -2386,7 +2395,7 @@ impl Command for MoveWindowToMonitor {
 pub struct Spawn(pub Vec<String>);
 
 impl Command for Spawn {
-    fn execute(&mut self, _state: &mut State, _cfg: &mut Cfg) -> CommandReport {
+    fn execute(&mut self, _state: &mut State, _cfg: &DomainConfig) -> CommandReport {
         CommandReport::new(vec![Effect::Spawn(std::mem::take(&mut self.0))])
     }
 }
@@ -2395,7 +2404,7 @@ impl Command for Spawn {
 pub struct Quit;
 
 impl Command for Quit {
-    fn execute(&mut self, _state: &mut State, _cfg: &mut Cfg) -> CommandReport {
+    fn execute(&mut self, _state: &mut State, _cfg: &DomainConfig) -> CommandReport {
         CommandReport::with_event(vec![Effect::Quit], Event::SessionQuit)
     }
 }
@@ -2404,7 +2413,7 @@ impl Command for Quit {
 pub struct Restart;
 
 impl Command for Restart {
-    fn execute(&mut self, _state: &mut State, _cfg: &mut Cfg) -> CommandReport {
+    fn execute(&mut self, _state: &mut State, _cfg: &DomainConfig) -> CommandReport {
         CommandReport::with_event(vec![Effect::Restart], Event::SessionRestart)
     }
 }
@@ -2413,12 +2422,12 @@ impl Command for Restart {
 pub struct Reload;
 
 impl Command for Reload {
-    fn execute(&mut self, _state: &mut State, _cfg: &mut Cfg) -> CommandReport {
+    fn execute(&mut self, _state: &mut State, _cfg: &DomainConfig) -> CommandReport {
         CommandReport::new(vec![Effect::Reload])
     }
 }
 
-fn enter_overview(state: &mut State, cfg: &Cfg, mi: usize) {
+fn enter_overview(state: &mut State, cfg: &DomainConfig, mi: usize) {
     if state.monitors[mi].ws().overview {
         return;
     }
@@ -2467,7 +2476,7 @@ fn enter_overview(state: &mut State, cfg: &Cfg, mi: usize) {
 pub struct ToggleOverview;
 
 impl Command for ToggleOverview {
-    fn execute(&mut self, state: &mut State, cfg: &mut Cfg) -> CommandReport {
+    fn execute(&mut self, state: &mut State, cfg: &DomainConfig) -> CommandReport {
         let mut cmds = Vec::new();
         let mi = state.sel_mon;
         if mi >= state.monitors.len() {
@@ -2520,7 +2529,7 @@ impl Command for ToggleOverview {
 pub struct OverviewNav(pub Dir);
 
 impl Command for OverviewNav {
-    fn execute(&mut self, state: &mut State, cfg: &mut Cfg) -> CommandReport {
+    fn execute(&mut self, state: &mut State, cfg: &DomainConfig) -> CommandReport {
         let mut cmds = Vec::new();
         let mi = state.sel_mon;
         if mi >= state.monitors.len() {
@@ -2597,7 +2606,7 @@ impl Command for OverviewNav {
 pub struct OverviewEnter;
 
 impl Command for OverviewEnter {
-    fn execute(&mut self, state: &mut State, cfg: &mut Cfg) -> CommandReport {
+    fn execute(&mut self, state: &mut State, cfg: &DomainConfig) -> CommandReport {
         let mut cmds = Vec::new();
         let mi = state.sel_mon;
         if mi >= state.monitors.len() {
@@ -2649,21 +2658,21 @@ mod view_removal_tests {
     use super::*;
     use crate::types::Monitor;
 
-    fn state_with_views(count: usize) -> (State, Cfg) {
+    fn state_with_views(count: usize) -> (State, DomainConfig) {
         let mut state = State::new();
         state
             .monitors
             .push(Monitor::new(Rect::new(0, 0, 1280, 720), count));
-        (state, Cfg::default())
+        (state, DomainConfig::default())
     }
 
     #[test]
     fn removing_a_view_before_the_active_one_only_updates_ewmh_position() {
-        let (mut state, mut cfg) = state_with_views(3);
+        let (mut state, cfg) = state_with_views(3);
         let active = state.monitors[0].workspaces[1].id;
         assert!(state.monitors[0].goto_view(active));
 
-        let report = RemoveView(0).execute(&mut state, &mut cfg);
+        let report = RemoveView(0).execute(&mut state, &cfg);
 
         assert_eq!(state.monitors[0].workspaces.len(), 2);
         assert_eq!(state.monitors[0].carousel.current(), Some(active));
@@ -2683,10 +2692,10 @@ mod view_removal_tests {
 
     #[test]
     fn removing_a_view_after_the_active_one_only_refreshes_desktop_metadata() {
-        let (mut state, mut cfg) = state_with_views(3);
+        let (mut state, cfg) = state_with_views(3);
         let active = state.monitors[0].workspaces[0].id;
 
-        let report = RemoveView(2).execute(&mut state, &mut cfg);
+        let report = RemoveView(2).execute(&mut state, &cfg);
 
         assert_eq!(state.monitors[0].workspaces.len(), 2);
         assert_eq!(state.monitors[0].carousel.current(), Some(active));
@@ -2698,10 +2707,10 @@ mod view_removal_tests {
 
     #[test]
     fn removing_the_last_view_is_a_noop() {
-        let (mut state, mut cfg) = state_with_views(1);
+        let (mut state, cfg) = state_with_views(1);
         let only = state.monitors[0].workspaces[0].id;
 
-        let report = RemoveView(0).execute(&mut state, &mut cfg);
+        let report = RemoveView(0).execute(&mut state, &cfg);
 
         assert!(report.effects.is_empty(), "{:?}", report.effects);
         assert!(report.event.is_none());

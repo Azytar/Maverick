@@ -1229,7 +1229,7 @@ impl WindowManager {
             // Restoring X11 focus after exec is not navigation: retain the
             // camera and column selection recovered from the handoff.
             let retargeted = if retarget_camera {
-                retarget_focus_to_window(&mut self.engine.state, &self.engine.cfg, w)
+                retarget_focus_to_window(&mut self.engine.state, &self.engine.cfg.domain(), w)
             } else {
                 None
             };
@@ -1432,7 +1432,8 @@ impl WindowManager {
             &ChangeWindowAttributesAux::new().border_pixel(self.engine.cfg.col_focused),
         )?;
         self.publish_active_window(Some(to));
-        let retargeted = retarget_focus_to_window(&mut self.engine.state, &self.engine.cfg, to);
+        let retargeted =
+            retarget_focus_to_window(&mut self.engine.state, &self.engine.cfg.domain(), to);
         self.pending.mark(retargeted.unwrap_or(mi), Some(to));
         self.engine.notify(crate::core::event::Event::FocusChanged {
             from: Some(from),

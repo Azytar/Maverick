@@ -20,7 +20,7 @@
 
 use std::path::Path;
 
-use maverick_core::config::LayoutConfig;
+use maverick_core::config::{DomainConfig, LayoutConfig};
 
 use crate::types::{Action, Dir, LayoutKind};
 
@@ -120,6 +120,18 @@ impl Cfg {
     ///
     /// The geometry engine receives this value, never `Cfg` itself, so a new
     /// application option cannot silently become a layout input.
+    /// Project the fields the pure command layer may read.
+    ///
+    /// The command engine receives this value, never `Cfg` itself, so a new
+    /// application option cannot silently become a domain input. The projection
+    /// is cheap and derived on demand; it is not a second authoritative config.
+    pub fn domain(&self) -> DomainConfig {
+        DomainConfig {
+            layout: self.layout(),
+            column_width: self.column_width,
+        }
+    }
+
     pub fn layout(&self) -> LayoutConfig {
         LayoutConfig {
             border_w: self.border_w,

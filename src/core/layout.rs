@@ -1727,7 +1727,7 @@ mod tests {
         crate::core::commands::Command::execute(
             &mut crate::core::commands::SetLayout(LayoutKind::Column),
             &mut state,
-            &mut crate::config::Cfg::default(),
+            &crate::config::Cfg::default().domain(),
         );
 
         let after = (
@@ -3723,7 +3723,7 @@ mod cross_monitor_float {
         assert_eq!(state.clients[&7].monitor, 0);
 
         let report = MoveWindowToMonitor(7, Dir::Right)
-            .execute(&mut state, &mut crate::config::Cfg::default());
+            .execute(&mut state, &crate::config::Cfg::default().domain());
         assert!(
             !report.effects.is_empty(),
             "the move must be reported as work done"

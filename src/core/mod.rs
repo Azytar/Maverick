@@ -12,7 +12,7 @@
 //!     → Backend::execute → DesiredState → Reconciler → AppliedState → X11
 //! ```
 //!
-//! - **Command** — a pure mutation of `State` + `Cfg`. The core decides
+//! - **Command** — a pure mutation of `State` + `DomainConfig`. The core decides
 //!   *what* should happen; commands never touch X11 or GPU handles.
 //! - **Effect** — the semantic vocabulary the core uses to tell the
 //!   backend what to do. The backend decides *how* (which X11 calls).

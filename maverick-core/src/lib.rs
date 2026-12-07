@@ -61,7 +61,7 @@ pub mod event;
 pub mod navigation;
 pub mod types;
 
-pub use config::LayoutConfig;
+pub use config::{DomainConfig, LayoutConfig};
 pub use effect::Effect;
 pub use event::{CommandReport, Event, EventBus, EventHandler};
 

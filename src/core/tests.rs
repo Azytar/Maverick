@@ -1,9 +1,9 @@
 #[cfg(test)]
 mod unit_tests {
     use crate::config::Cfg;
-    use crate::core::commands::Command as CommandTrait;
     use crate::core::desired::DesiredState;
     use crate::core::layout::{ribbon_geom, FsCtx, RibbonScratch, DEFAULT_OVERVIEW_SCALE};
+    use crate::core::test_support::ExecuteWithCfg;
     use crate::core::Engine;
     use crate::types::{
         Action, Client, FullscreenPolicy, LayoutKind, Monitor, Rect, State, ViewId, WinFlags,
@@ -136,7 +136,7 @@ mod unit_tests {
     /// neighbour's stale rect.
     #[test]
     fn navigation_arranges_the_monitor_whose_camera_it_retargeted() {
-        use crate::core::commands::{Command as _, FocusDirection};
+        use crate::core::commands::FocusDirection;
         use crate::types::Dir;
 
         let mut engine = setup_engine_multi();
@@ -160,7 +160,7 @@ mod unit_tests {
         engine.state.monitors[1].focused = Some(6);
 
         let cam_before = engine.state.monitors[0].workspaces[ws0].camera.position;
-        let report = FocusDirection(Dir::Left).execute(&mut engine.state, &mut engine.cfg);
+        let report = FocusDirection(Dir::Left).execute_with_cfg(&mut engine.state, &engine.cfg);
         let cam_after = engine.state.monitors[0].workspaces[ws0].camera.position;
 
         assert!(
@@ -190,7 +190,7 @@ mod unit_tests {
     /// navigated, and nothing extra.
     #[test]
     fn navigation_on_the_current_monitor_arranges_it_once() {
-        use crate::core::commands::{Command as _, FocusDirection};
+        use crate::core::commands::FocusDirection;
         use crate::types::Dir;
 
         let mut engine = setup_engine_multi();
@@ -204,7 +204,7 @@ mod unit_tests {
         engine.state.sel_mon = 1;
         engine.state.monitors[1].focused = Some(20);
 
-        let report = FocusDirection(Dir::Left).execute(&mut engine.state, &mut engine.cfg);
+        let report = FocusDirection(Dir::Left).execute_with_cfg(&mut engine.state, &engine.cfg);
         let arranged: Vec<usize> = report
             .effects
             .iter()
@@ -224,14 +224,14 @@ mod unit_tests {
     /// skipped, so there is no monitor to arrange.
     #[test]
     fn navigation_from_a_stale_focus_slot_does_nothing() {
-        use crate::core::commands::{Command as _, FocusDirection};
+        use crate::core::commands::FocusDirection;
         use crate::types::Dir;
 
         let mut engine = setup_engine_multi();
         engine.state.sel_mon = 1;
         engine.state.monitors[1].focused = Some(0xdead);
 
-        let report = FocusDirection(Dir::Left).execute(&mut engine.state, &mut engine.cfg);
+        let report = FocusDirection(Dir::Left).execute_with_cfg(&mut engine.state, &engine.cfg);
         assert!(
             report.effects.is_empty(),
             "a stale slot names no window to navigate from, got {:?}",
@@ -1753,7 +1753,7 @@ mod unit_tests {
         let target = engine.state.monitors[engine.state.sel_mon].workspaces[0].columns[1]
             .focused_win()
             .expect("column 1 has a window");
-        let ret = retarget_focus_to_window(&mut engine.state, &engine.cfg, target);
+        let ret = retarget_focus_to_window(&mut engine.state, &engine.cfg.domain(), target);
         assert!(ret.is_some());
         let ws = &engine.state.monitors[engine.state.sel_mon].workspaces[0];
         assert_eq!(ws.focus.column_idx, 1);
@@ -1767,7 +1767,7 @@ mod unit_tests {
         let far = engine.state.monitors[engine.state.sel_mon].workspaces[0].columns[5]
             .focused_win()
             .expect("column 5 has a window");
-        let _ = retarget_focus_to_window(&mut engine.state, &engine.cfg, far);
+        let _ = retarget_focus_to_window(&mut engine.state, &engine.cfg.domain(), far);
         assert_eq!(
             engine.state.monitors[engine.state.sel_mon].workspaces[0]
                 .focus
@@ -2539,7 +2539,7 @@ mod unit_tests {
     fn test_new_column_single_window_keeps_full_width() {
         // The sole column must keep a full-area weight; a sub-0.1 sliver here is
         // what a stale column-width fallback would produce.
-        use crate::core::commands::{Command, NewColumn};
+        use crate::core::commands::NewColumn;
         use crate::types::Client;
         let mut engine = setup_engine();
         let mi = engine.state.sel_mon;
@@ -2551,7 +2551,7 @@ mod unit_tests {
         c.border_w = engine.cfg.border_w;
         engine.state.add_client(c);
 
-        NewColumn.execute(&mut engine.state, &mut engine.cfg);
+        NewColumn.execute_with_cfg(&mut engine.state, &engine.cfg);
 
         let ws = &engine.state.monitors[mi].workspaces[ws_i];
         assert_eq!(ws.columns.len(), 1, "single window stays in its own column");
@@ -3515,7 +3515,7 @@ mod unit_tests {
     /// pass every "moves to the next View" assertion — only the wrap proves it.
     #[test]
     fn next_wraps_from_the_last_view_to_the_first() {
-        use crate::core::commands::{Command as _, NextView, PreviousView, ViewWorkspace};
+        use crate::core::commands::{NextView, PreviousView, ViewWorkspace};
         let mut engine = setup_engine();
         let mi = engine.state.sel_mon;
         // Four Views: enough for a ring whose ends are distinguishable, and below
@@ -3524,12 +3524,12 @@ mod unit_tests {
         let n = engine.state.monitors[mi].workspaces.len();
         assert!(n >= 3, "the fixture needs at least three Views");
 
-        ViewWorkspace(n - 1).execute(&mut engine.state, &mut engine.cfg);
+        ViewWorkspace(n - 1).execute_with_cfg(&mut engine.state, &engine.cfg);
         assert_eq!(engine.state.monitors[mi].active_index(), n - 1);
 
         // next of the last wraps to the first.
         assert!(!NextView
-            .execute(&mut engine.state, &mut engine.cfg)
+            .execute_with_cfg(&mut engine.state, &engine.cfg)
             .effects
             .is_empty());
         assert_eq!(
@@ -3540,7 +3540,7 @@ mod unit_tests {
 
         // previous of the first wraps to the last.
         assert!(!PreviousView
-            .execute(&mut engine.state, &mut engine.cfg)
+            .execute_with_cfg(&mut engine.state, &engine.cfg)
             .effects
             .is_empty());
         assert_eq!(
@@ -3558,7 +3558,7 @@ mod unit_tests {
     /// and the commands must behave identically whichever layout is installed.
     #[test]
     fn navigation_is_instantaneous_and_layout_independent() {
-        use crate::core::commands::{Command as _, NextView, PreviousView};
+        use crate::core::commands::{NextView, PreviousView};
         let mut engine = setup_engine();
         let mi = engine.state.sel_mon;
 
@@ -3569,7 +3569,7 @@ mod unit_tests {
         let layout = |e: &Engine| e.state.monitors[mi].ws().layout;
         let _before = layout(&engine);
 
-        NextView.execute(&mut engine.state, &mut engine.cfg);
+        NextView.execute_with_cfg(&mut engine.state, &engine.cfg);
         let after_next = engine.state.monitors[mi].active_index();
         assert_ne!(after_next, 0, "next must actually move");
         assert_eq!(
@@ -3583,7 +3583,7 @@ mod unit_tests {
         // is no interpolation, no partial transition and no frame to wait for.
         let mut twin = setup_engine();
         twin.state.sel_mon = mi;
-        NextView.execute(&mut twin.state, &mut twin.cfg);
+        NextView.execute_with_cfg(&mut twin.state, &twin.cfg);
         assert_eq!(
             twin.state.monitors[mi].active_index(),
             after_next,
@@ -3597,7 +3597,7 @@ mod unit_tests {
         // And a full lap in the other direction is the identity too.
         let n = engine.state.monitors[mi].workspaces.len();
         for _ in 0..n {
-            PreviousView.execute(&mut engine.state, &mut engine.cfg);
+            PreviousView.execute_with_cfg(&mut engine.state, &engine.cfg);
         }
         assert_eq!(
             engine.state.monitors[mi].active_index(),
@@ -3612,7 +3612,7 @@ mod unit_tests {
     /// never select a deleted View.
     #[test]
     fn origin_is_pinned_and_return_never_selects_a_deleted_view() {
-        use crate::core::commands::{Command as _, NextView, ReturnToOriginView, ViewWorkspace};
+        use crate::core::commands::{NextView, ReturnToOriginView, ViewWorkspace};
         let mut engine = setup_engine();
         let mi = engine.state.sel_mon;
         engine.state.monitors[mi].reconcile_workspaces(4);
@@ -3626,7 +3626,7 @@ mod unit_tests {
 
         // Walking the whole carousel leaves origin untouched.
         for _ in 0..n {
-            NextView.execute(&mut engine.state, &mut engine.cfg);
+            NextView.execute_with_cfg(&mut engine.state, &engine.cfg);
         }
         assert_eq!(
             engine.state.monitors[mi].carousel.origin(),
@@ -3636,10 +3636,10 @@ mod unit_tests {
 
         // A full lap lands back on the origin, so move off it before returning —
         // otherwise the return is correctly absorbed and the test proves nothing.
-        NextView.execute(&mut engine.state, &mut engine.cfg);
+        NextView.execute_with_cfg(&mut engine.state, &engine.cfg);
         assert_ne!(engine.state.monitors[mi].active_index(), 0);
         assert!(!ReturnToOriginView
-            .execute(&mut engine.state, &mut engine.cfg)
+            .execute_with_cfg(&mut engine.state, &engine.cfg)
             .effects
             .is_empty());
         assert_eq!(engine.state.monitors[mi].active_index(), 0);
@@ -3647,10 +3647,10 @@ mod unit_tests {
         // Deleting the origin must not leave it naming a dead View, and returning
         // must then land on whatever inherited the position. The fixture Views are
         // empty, so `RemoveView` accepts this one.
-        ViewWorkspace(n - 1).execute(&mut engine.state, &mut engine.cfg);
+        ViewWorkspace(n - 1).execute_with_cfg(&mut engine.state, &engine.cfg);
         let mut cmd = crate::core::commands::RemoveView(0);
         assert!(
-            !cmd.execute(&mut engine.state, &mut engine.cfg)
+            !cmd.execute_with_cfg(&mut engine.state, &engine.cfg)
                 .effects
                 .is_empty(),
             "removing an empty View must succeed"
@@ -3726,7 +3726,7 @@ mod unit_tests {
     /// membership — same floating state, same geometry, same identity.
     #[test]
     fn moving_a_client_changes_membership_and_nothing_else() {
-        use crate::core::commands::{Command as _, MoveToWorkspace, MoveWindowToWorkspace};
+        use crate::core::commands::{MoveToWorkspace, MoveWindowToWorkspace};
         use crate::core::effect::Effect;
         let mut engine = setup_engine();
         let mi = engine.state.sel_mon;
@@ -3757,7 +3757,7 @@ mod unit_tests {
             .collect();
 
         engine.state.monitors[mi].focused = Some(2);
-        let report = MoveWindowToWorkspace(1, 1).execute(&mut engine.state, &mut engine.cfg);
+        let report = MoveWindowToWorkspace(1, 1).execute_with_cfg(&mut engine.state, &engine.cfg);
         assert!(!report.effects.is_empty(), "the move must do something");
         assert!(
             !report
@@ -3797,7 +3797,7 @@ mod unit_tests {
 
         // Floating survives a View move, geometry included.
         engine.state.monitors[mi].focused = Some(2);
-        MoveToWorkspace(1).execute(&mut engine.state, &mut engine.cfg);
+        MoveToWorkspace(1).execute_with_cfg(&mut engine.state, &engine.cfg);
         assert_eq!(engine.state.clients[&2].workspace, dst);
         assert!(
             engine.state.clients[&2].is_float(),
@@ -3834,7 +3834,7 @@ mod unit_tests {
     /// current View, and a removal of the *current* View re-points the carousel.
     #[test]
     fn view_creation_and_removal_respect_the_carousel() {
-        use crate::core::commands::{Command as _, CreateView, RemoveView};
+        use crate::core::commands::{CreateView, RemoveView};
         let mut engine = setup_engine();
         let mi = engine.state.sel_mon;
         // Below the View ceiling, so `CreateView` has room; the default fixture has
@@ -3843,7 +3843,7 @@ mod unit_tests {
         let before = engine.state.monitors[mi].workspaces.len();
         let current = engine.state.monitors[mi].carousel.current().unwrap();
 
-        CreateView.execute(&mut engine.state, &mut engine.cfg);
+        CreateView.execute_with_cfg(&mut engine.state, &engine.cfg);
         assert_eq!(
             engine.state.monitors[mi].workspaces.len(),
             before + 1,
@@ -3858,7 +3858,7 @@ mod unit_tests {
         assert!(engine.state.monitors[mi].view_index(new).is_some());
 
         // Removing that (empty, non-current) View leaves the current one alone.
-        let r = RemoveView(before).execute(&mut engine.state, &mut engine.cfg);
+        let r = RemoveView(before).execute_with_cfg(&mut engine.state, &engine.cfg);
         assert!(!r.effects.is_empty(), "removing an empty View must succeed");
         assert_eq!(engine.state.monitors[mi].workspaces.len(), before);
         assert_eq!(engine.state.monitors[mi].carousel.current(), Some(current));
@@ -4631,7 +4631,7 @@ mod unit_tests {
 
     #[test]
     fn float_fullscreen_moves_to_tiling_and_back() {
-        use crate::core::commands::{Command, ToggleFullscreen};
+        use crate::core::commands::ToggleFullscreen;
         use crate::types::{Client, WinFlags};
         let mut engine = setup_engine();
         let mi = engine.state.sel_mon;
@@ -4650,7 +4650,7 @@ mod unit_tests {
         engine.state.monitors[mi].focus_stack = vec![win];
 
         // Enter fullscreen: float → tiled column, remembers FS_WAS_FLOAT.
-        ToggleFullscreen(Some(win)).execute(&mut engine.state, &mut engine.cfg);
+        ToggleFullscreen(Some(win)).execute_with_cfg(&mut engine.state, &engine.cfg);
         {
             let c = engine.state.clients.get(&win).unwrap();
             assert!(
@@ -4680,7 +4680,7 @@ mod unit_tests {
         // leave) — no backend simulation needed here.
 
         // Leave fullscreen: tiled → float, restores FLOAT, clears FS_WAS_FLOAT.
-        ToggleFullscreen(Some(win)).execute(&mut engine.state, &mut engine.cfg);
+        ToggleFullscreen(Some(win)).execute_with_cfg(&mut engine.state, &engine.cfg);
         {
             let c = engine.state.clients.get(&win).unwrap();
             assert!(c.is_float(), "client must return to being a float");
@@ -4725,7 +4725,7 @@ mod unit_tests {
 
     #[test]
     fn toggle_fullscreen_targets_new_tiled_window_not_overlay() {
-        use crate::core::commands::{Command, ToggleFullscreen};
+        use crate::core::commands::ToggleFullscreen;
         use crate::types::{Client, WinFlags};
         let mut engine = setup_engine();
         let mi = engine.state.sel_mon;
@@ -4755,7 +4755,7 @@ mod unit_tests {
         engine.state.monitors[mi].focus_stack.push(b);
 
         // The user hits Mod4+F intending to fullscreen B.
-        let report = ToggleFullscreen(None).execute(&mut engine.state, &mut engine.cfg);
+        let report = ToggleFullscreen(None).execute_with_cfg(&mut engine.state, &engine.cfg);
         let target = fs_target(&report).expect("a SetFullscreen effect must be emitted");
 
         assert_eq!(
@@ -4786,7 +4786,7 @@ mod unit_tests {
     fn toggle_fullscreen_explicit_focus_resolves_to_b() {
         // Control: an explicit focus move to B must behave identically — the
         // command resolves from `mon.focused`, so A stays and B fullscreens.
-        use crate::core::commands::{Command, ToggleFullscreen};
+        use crate::core::commands::ToggleFullscreen;
         use crate::types::{Client, WinFlags};
         let mut engine = setup_engine();
         let mi = engine.state.sel_mon;
@@ -4808,7 +4808,7 @@ mod unit_tests {
         engine.state.monitors[mi].focused = Some(b);
         engine.state.monitors[mi].focus_stack = vec![b];
 
-        let report = ToggleFullscreen(None).execute(&mut engine.state, &mut engine.cfg);
+        let report = ToggleFullscreen(None).execute_with_cfg(&mut engine.state, &engine.cfg);
         let target = fs_target(&report).expect("a SetFullscreen effect must be emitted");
 
         assert_eq!(target, (b, true), "B must be the fullscreen target");
@@ -4826,7 +4826,7 @@ mod unit_tests {
         // `ToggleFullscreen(None)` resolves from `mon.focused` and un-fullscreens
         // the overlay. The managed-window policy exists to keep that state
         // unreachable, and this test keeps the coupling visible if it ever does.
-        use crate::core::commands::{Command, ToggleFullscreen};
+        use crate::core::commands::ToggleFullscreen;
         use crate::types::{Client, WinFlags};
         let mut engine = setup_engine();
         let mi = engine.state.sel_mon;
@@ -4850,7 +4850,7 @@ mod unit_tests {
         // has already moved to B by `add_tiled`.
         engine.state.monitors[mi].focused = Some(a);
 
-        let report = ToggleFullscreen(None).execute(&mut engine.state, &mut engine.cfg);
+        let report = ToggleFullscreen(None).execute_with_cfg(&mut engine.state, &engine.cfg);
         let target = fs_target(&report).expect("a SetFullscreen effect must be emitted");
 
         assert_eq!(
@@ -4890,7 +4890,7 @@ mod unit_tests {
         // The `ToggleFullscreen` Command runs this (shared with the EWMH path)
         // before setting the flag it now owns.
         assert!(
-            apply_fullscreen_topology(&mut engine.state, &cfg, win, true),
+            apply_fullscreen_topology(&mut engine.state, &cfg.domain(), win, true),
             "entering fullscreen must promote the float into the tiling"
         );
         {
@@ -4953,7 +4953,7 @@ mod unit_tests {
         // Leaving fullscreen returns it to the float set at its remembered rect.
         assert!(apply_fullscreen_topology(
             &mut engine.state,
-            &cfg,
+            &cfg.domain(),
             win,
             false
         ));
@@ -4976,7 +4976,7 @@ mod unit_tests {
     // only state the restore path is allowed to read.
     #[test]
     fn fullscreen_restore_exact_after_intervening_maximize() {
-        use crate::core::commands::{Command, ToggleFullscreen};
+        use crate::core::commands::ToggleFullscreen;
         use crate::types::{Client, WinFlags};
         let mut engine = setup_engine();
         let mi = engine.state.sel_mon;
@@ -4993,7 +4993,7 @@ mod unit_tests {
         engine.state.monitors[mi].focused = Some(win);
 
         // Enter fullscreen: topology promotes the float and snapshots it.
-        ToggleFullscreen(Some(win)).execute(&mut engine.state, &mut engine.cfg);
+        ToggleFullscreen(Some(win)).execute_with_cfg(&mut engine.state, &engine.cfg);
         {
             let c = engine.state.clients.get(&win).unwrap();
             assert_eq!(
@@ -5014,7 +5014,7 @@ mod unit_tests {
 
         // Leave fullscreen: clear the flag and restore geometry from the
         // snapshot — both owned by the Command now.
-        ToggleFullscreen(Some(win)).execute(&mut engine.state, &mut engine.cfg);
+        ToggleFullscreen(Some(win)).execute_with_cfg(&mut engine.state, &engine.cfg);
 
         let c = engine.state.clients.get(&win).unwrap();
         assert_eq!(
@@ -5032,7 +5032,7 @@ mod unit_tests {
         // Two snapshots must not interfere: A fullscreen, then B fullscreen, then
         // B leaves and A leaves. Each must normalize to its own exact
         // pre-fullscreen rect and topology.
-        use crate::core::commands::{Command, ToggleFullscreen};
+        use crate::core::commands::ToggleFullscreen;
         use crate::types::{Client, WinFlags};
         let mut engine = setup_engine();
         let mi = engine.state.sel_mon;
@@ -5052,14 +5052,14 @@ mod unit_tests {
         engine.state.monitors[mi].focus_stack = vec![1, 2];
 
         // A fullscreen (Command owns the flag).
-        ToggleFullscreen(Some(1)).execute(&mut engine.state, &mut engine.cfg);
+        ToggleFullscreen(Some(1)).execute_with_cfg(&mut engine.state, &engine.cfg);
 
         // B fullscreen (focus B first).
         engine.state.monitors[mi].focused = Some(2);
-        ToggleFullscreen(Some(2)).execute(&mut engine.state, &mut engine.cfg);
+        ToggleFullscreen(Some(2)).execute_with_cfg(&mut engine.state, &engine.cfg);
 
         // B leaves fullscreen → Command clears B's flag and restores B exactly.
-        ToggleFullscreen(Some(2)).execute(&mut engine.state, &mut engine.cfg);
+        ToggleFullscreen(Some(2)).execute_with_cfg(&mut engine.state, &engine.cfg);
         assert_eq!(
             engine.state.clients.get(&2).unwrap().geom,
             b_rect,
@@ -5069,7 +5069,7 @@ mod unit_tests {
 
         // A leaves fullscreen → Command clears A's flag and restores A exactly
         // (independent of B).
-        ToggleFullscreen(Some(1)).execute(&mut engine.state, &mut engine.cfg);
+        ToggleFullscreen(Some(1)).execute_with_cfg(&mut engine.state, &engine.cfg);
         let a = engine.state.clients.get(&1).unwrap();
         assert_eq!(
             a.geom, a_rect,
@@ -5086,7 +5086,7 @@ mod unit_tests {
         // `present` pins it, `manage` defers behind it, bypass can step aside).
         // Leaving restores the snapshotted prior policy so a `Deny`/`True` rule
         // is never clobbered by one toggle cycle.
-        use crate::core::commands::{Command, ToggleFullscreen};
+        use crate::core::commands::ToggleFullscreen;
         use crate::types::{Client, FullscreenPolicy, WinFlags};
         let mut engine = setup_engine();
         let mi = engine.state.sel_mon;
@@ -5103,7 +5103,7 @@ mod unit_tests {
         engine.state.monitors[mi].workspaces[ws_i].floats.push(1);
         engine.state.monitors[mi].focused = Some(1);
 
-        ToggleFullscreen(Some(1)).execute(&mut engine.state, &mut engine.cfg);
+        ToggleFullscreen(Some(1)).execute_with_cfg(&mut engine.state, &engine.cfg);
         assert_eq!(
             engine.state.clients.get(&1).unwrap().fullscreen_policy,
             FullscreenPolicy::True,
@@ -5119,7 +5119,7 @@ mod unit_tests {
             "promoted window must count as the overlay owner"
         );
 
-        ToggleFullscreen(Some(1)).execute(&mut engine.state, &mut engine.cfg);
+        ToggleFullscreen(Some(1)).execute_with_cfg(&mut engine.state, &engine.cfg);
         let c = engine.state.clients.get(&1).unwrap();
         assert!(!c.is_fullscreen());
         assert_eq!(
@@ -5149,13 +5149,13 @@ mod unit_tests {
         // must change nothing.
         assert!(apply_fullscreen_topology(
             &mut engine.state,
-            &cfg,
+            &cfg.domain(),
             win,
             true
         ));
         let cols_after_first = engine.state.monitors[mi].workspaces[ws_i].columns.clone();
         assert!(
-            !apply_fullscreen_topology(&mut engine.state, &cfg, win, true),
+            !apply_fullscreen_topology(&mut engine.state, &cfg.domain(), win, true),
             "a second 'entering' pass must be a no-op"
         );
         assert_eq!(
@@ -5166,12 +5166,12 @@ mod unit_tests {
 
         assert!(apply_fullscreen_topology(
             &mut engine.state,
-            &cfg,
+            &cfg.domain(),
             win,
             false
         ));
         assert!(
-            !apply_fullscreen_topology(&mut engine.state, &cfg, win, false),
+            !apply_fullscreen_topology(&mut engine.state, &cfg.domain(), win, false),
             "a second 'leaving' pass must be a no-op"
         );
         assert_eq!(
@@ -7013,7 +7013,7 @@ mod unit_tests {
     // window that is *not* an exclusive overlay must be a column.
     #[test]
     fn only_an_exclusive_overlay_may_be_a_floating_fullscreen() {
-        use crate::core::commands::{Command, FocusDirection, ToggleFloat, ToggleFullscreen};
+        use crate::core::commands::{FocusDirection, ToggleFloat, ToggleFullscreen};
         use crate::types::{Client, Dir, FullscreenPolicy, Rect};
 
         for policy in [FullscreenPolicy::True, FullscreenPolicy::Normal] {
@@ -7032,13 +7032,13 @@ mod unit_tests {
             engine.state.monitors[mi].focus_stack = vec![1, 2];
 
             // Fullscreen window 1, then navigate to its sibling.
-            ToggleFullscreen(Some(1)).execute(&mut engine.state, &mut engine.cfg);
+            ToggleFullscreen(Some(1)).execute_with_cfg(&mut engine.state, &engine.cfg);
             {
                 let c = engine.state.clients.get_mut(&1).expect("client 1");
                 assert!(c.is_fullscreen(), "the window must be fullscreen");
                 c.fullscreen_policy = policy;
             }
-            FocusDirection(Dir::Right).execute(&mut engine.state, &mut engine.cfg);
+            FocusDirection(Dir::Right).execute_with_cfg(&mut engine.state, &engine.cfg);
             {
                 let c = engine.state.clients.get(&1).expect("client 1");
                 assert_eq!(
@@ -7049,7 +7049,7 @@ mod unit_tests {
             }
 
             // Now float it.
-            ToggleFloat(Some(1)).execute(&mut engine.state, &mut engine.cfg);
+            ToggleFloat(Some(1)).execute_with_cfg(&mut engine.state, &engine.cfg);
             let c = engine.state.clients.get(&1).expect("client 1");
             if c.is_float() {
                 assert!(
@@ -7086,7 +7086,7 @@ mod unit_tests {
     // looking at, and nothing brings it back.
     #[test]
     fn a_window_that_stops_floating_stops_being_sticky() {
-        use crate::core::commands::{Command, ToggleFloat, ToggleFullscreen};
+        use crate::core::commands::{ToggleFloat, ToggleFullscreen};
         use crate::types::{Client, WinFlags};
 
         let sticky_float = |engine: &Engine, win: u32| -> bool {
@@ -7113,7 +7113,7 @@ mod unit_tests {
             sticky_float(&engine, 1),
             "fixture must start as a sticky float"
         );
-        ToggleFloat(Some(1)).execute(&mut engine.state, &mut engine.cfg);
+        ToggleFloat(Some(1)).execute_with_cfg(&mut engine.state, &engine.cfg);
         let c = engine.state.clients.get(&1).unwrap();
         assert!(!c.is_float(), "ToggleFloat must tile the window");
         assert!(
@@ -7141,7 +7141,7 @@ mod unit_tests {
             sticky_float(&engine, 1),
             "fixture must start as a sticky float"
         );
-        ToggleFullscreen(Some(1)).execute(&mut engine.state, &mut engine.cfg);
+        ToggleFullscreen(Some(1)).execute_with_cfg(&mut engine.state, &engine.cfg);
         let c = engine.state.clients.get(&1).unwrap();
         assert!(c.is_fullscreen(), "the window must be fullscreen");
         assert!(!c.is_float(), "fullscreen promotes the float into a column");
@@ -7160,7 +7160,7 @@ mod unit_tests {
     // the tree it started in.
     #[test]
     fn toggle_float_round_trips_through_the_ribbon() {
-        use crate::core::commands::{Command, ToggleFloat};
+        use crate::core::commands::ToggleFloat;
         use crate::types::{Client, WinFlags};
 
         let in_floats = |engine: &Engine, ws_i: usize, win: u32| {
@@ -7187,13 +7187,13 @@ mod unit_tests {
             .add_client(Client::new(1, mi, view_of(&engine.state, mi, ws_i)));
         engine.state.monitors[mi].workspaces[ws_i].add_tiled(1, engine.cfg.column_width);
         engine.state.monitors[mi].focused = Some(1);
-        ToggleFloat(None).execute(&mut engine.state, &mut engine.cfg);
+        ToggleFloat(None).execute_with_cfg(&mut engine.state, &engine.cfg);
         assert!(engine.state.clients.get(&1).unwrap().is_float());
         assert!(
             in_floats(&engine, ws_i, 1) && !in_ribbon(&engine, ws_i, 1),
             "a torn-off tile leaves the ribbon for the float list"
         );
-        ToggleFloat(None).execute(&mut engine.state, &mut engine.cfg);
+        ToggleFloat(None).execute_with_cfg(&mut engine.state, &engine.cfg);
         assert!(!engine.state.clients.get(&1).unwrap().is_float());
         assert!(
             in_ribbon(&engine, ws_i, 1) && !in_floats(&engine, ws_i, 1),
@@ -7207,13 +7207,13 @@ mod unit_tests {
         engine.state.add_client(f);
         engine.state.monitors[mi].workspaces[ws_i].floats.push(2);
         engine.state.monitors[mi].focused = Some(2);
-        ToggleFloat(None).execute(&mut engine.state, &mut engine.cfg);
+        ToggleFloat(None).execute_with_cfg(&mut engine.state, &engine.cfg);
         assert!(!engine.state.clients.get(&2).unwrap().is_float());
         assert!(
             in_ribbon(&engine, ws_i, 2) && !in_floats(&engine, ws_i, 2),
             "a float the user tiles joins the ribbon"
         );
-        ToggleFloat(None).execute(&mut engine.state, &mut engine.cfg);
+        ToggleFloat(None).execute_with_cfg(&mut engine.state, &engine.cfg);
         assert!(engine.state.clients.get(&2).unwrap().is_float());
         assert!(
             in_floats(&engine, ws_i, 2) && !in_ribbon(&engine, ws_i, 2),
@@ -7392,7 +7392,7 @@ mod unit_tests {
             .expect("tiled window in Desired")
             .rect;
         engine.state.clients.get_mut(&1).unwrap().geom = tile;
-        crate::core::commands::ToggleFloat(None).execute(&mut engine.state, &mut engine.cfg);
+        crate::core::commands::ToggleFloat(None).execute_with_cfg(&mut engine.state, &engine.cfg);
         {
             let c = engine.state.clients.get(&1).unwrap();
             assert!(c.is_float(), "toggle made it float");
@@ -7423,7 +7423,7 @@ mod unit_tests {
         engine.state.add_client(f);
         engine.state.monitors[mi].workspaces[ws_i].floats.push(2);
         crate::core::commands::MoveWindowToMonitor(2, crate::types::Dir::Right)
-            .execute(&mut engine.state, &mut engine.cfg);
+            .execute_with_cfg(&mut engine.state, &engine.cfg);
         let new_mi = (mi + 1) % engine.state.monitors.len();
         let wa1 = engine.state.monitors[new_mi].workarea;
         let c2 = engine.state.clients.get(&2).unwrap();
@@ -10296,7 +10296,7 @@ mod unit_tests {
                     // projection) — mirrors the real backend's focus retarget.
                     let _ = crate::core::commands::retarget_focus_to_window(
                         &mut engine.state,
-                        &engine.cfg,
+                        &engine.cfg.domain(),
                         w,
                     );
                     // The camera has to sit where `ideal_scroll` would put it:
@@ -10871,13 +10871,13 @@ mod unit_tests {
     /// command, not only after the backend applies the `FocusWindow` effect.
     #[test]
     fn view_workspace_fixes_focus_immediately() {
-        use crate::core::commands::{Command, ViewWorkspace};
+        use crate::core::commands::ViewWorkspace;
         // Case A: view the *empty* workspace 2 → stale focus on window 1 must be
         // dropped in the command itself (before any effect application).
         {
             let mut state = build_view_fixture();
             let mut cmd = ViewWorkspace(2);
-            let _ = cmd.execute(&mut state, &mut default_cfg());
+            let _ = cmd.execute_with_cfg(&mut state, &default_cfg());
             let m = &state.monitors[state.sel_mon];
             assert_eq!(m.active_index(), 2);
             assert_eq!(
@@ -10891,7 +10891,7 @@ mod unit_tests {
         {
             let mut state = build_view_fixture();
             let mut cmd = ViewWorkspace(1);
-            let _ = cmd.execute(&mut state, &mut default_cfg());
+            let _ = cmd.execute_with_cfg(&mut state, &default_cfg());
             let m = &state.monitors[state.sel_mon];
             assert_eq!(m.active_index(), 1);
             assert!(m.focused.is_none_or(|w| {
@@ -11083,7 +11083,7 @@ mod unit_tests {
     /// at a window this WM does not own.
     #[test]
     fn a_window_id_that_names_nothing_emits_no_effect_and_no_event() {
-        use crate::core::commands::{Command as _, FocusWindow, KillWindow, ToggleMaximize};
+        use crate::core::commands::{FocusWindow, KillWindow, ToggleMaximize};
         use crate::core::effect::Effect;
         use crate::types::Action;
         use crate::types::Dir;
@@ -11102,15 +11102,15 @@ mod unit_tests {
         for (name, report) in [
             (
                 "KillWindow(0xdead)",
-                KillWindow(0xdead).execute(&mut engine.state, &mut engine.cfg),
+                KillWindow(0xdead).execute_with_cfg(&mut engine.state, &engine.cfg),
             ),
             (
                 "FocusWindow(Some(0xdead))",
-                FocusWindow(Some(0xdead)).execute(&mut engine.state, &mut engine.cfg),
+                FocusWindow(Some(0xdead)).execute_with_cfg(&mut engine.state, &engine.cfg),
             ),
             (
                 "ToggleMaximize(Some(0xdead))",
-                ToggleMaximize(Some(0xdead)).execute(&mut engine.state, &mut engine.cfg),
+                ToggleMaximize(Some(0xdead)).execute_with_cfg(&mut engine.state, &engine.cfg),
             ),
         ] {
             assert!(
@@ -11166,7 +11166,7 @@ mod unit_tests {
     /// fix could have broken the live path.
     #[test]
     fn killing_a_managed_window_still_emits_the_kill_and_the_unmap() {
-        use crate::core::commands::{Command as _, KillWindow};
+        use crate::core::commands::KillWindow;
         use crate::core::effect::Effect;
         use crate::core::event::Event;
 
@@ -11178,7 +11178,7 @@ mod unit_tests {
             .add_client(Client::new(0x42, mi, view_of(&engine.state, mi, ws_i)));
         engine.state.monitors[mi].workspaces[ws_i].add_tiled(0x42, 1.0);
 
-        let report = KillWindow(0x42).execute(&mut engine.state, &mut engine.cfg);
+        let report = KillWindow(0x42).execute_with_cfg(&mut engine.state, &engine.cfg);
         assert_eq!(
             report.effects.len(),
             1,
@@ -11203,7 +11203,7 @@ mod unit_tests {
     /// so maximize it".
     #[test]
     fn a_stale_focus_slot_cannot_claim_a_maximize_transition() {
-        use crate::core::commands::{Command as _, ToggleMaximize};
+        use crate::core::commands::ToggleMaximize;
         use crate::core::event::Event;
 
         let mut engine = setup_engine();
@@ -11216,7 +11216,7 @@ mod unit_tests {
         // The slot names a window that was never a client.
         engine.state.monitors[mi].focused = Some(0xdead);
 
-        let report = ToggleMaximize(None).execute(&mut engine.state, &mut engine.cfg);
+        let report = ToggleMaximize(None).execute_with_cfg(&mut engine.state, &engine.cfg);
         assert!(
             report.effects.is_empty(),
             "a stale slot must emit no effects, got {:?}",
@@ -11241,7 +11241,7 @@ mod unit_tests {
     /// focused window flips its flags and announces the transition.
     #[test]
     fn toggling_maximize_on_the_focused_window_still_works() {
-        use crate::core::commands::{Command as _, ToggleMaximize};
+        use crate::core::commands::ToggleMaximize;
         use crate::core::event::Event;
         use crate::types::Client;
 
@@ -11255,7 +11255,7 @@ mod unit_tests {
         engine.state.monitors[mi].focused = Some(7);
         assert!(!engine.state.clients[&7].is_maximized());
 
-        let report = ToggleMaximize(None).execute(&mut engine.state, &mut engine.cfg);
+        let report = ToggleMaximize(None).execute_with_cfg(&mut engine.state, &engine.cfg);
         assert!(
             engine.state.clients[&7].is_maximized(),
             "the valid path must still set the flags"
@@ -11275,7 +11275,7 @@ mod unit_tests {
         );
 
         // Idempotent in the other direction: a second toggle turns it back off.
-        let report = ToggleMaximize(None).execute(&mut engine.state, &mut engine.cfg);
+        let report = ToggleMaximize(None).execute_with_cfg(&mut engine.state, &engine.cfg);
         assert!(!engine.state.clients[&7].is_maximized());
         assert_eq!(
             report.event,
@@ -11470,7 +11470,6 @@ mod unit_tests {
     // `Client::new`, `add_client`, `add_tiled`, `Engine::execute`), because a
     // fabricated inconsistent state would make an invariant property vacuous.
     mod props {
-        use crate::config::Cfg;
         use crate::core::action::{name as action_name, parse as parse_action};
         use crate::core::commands::{
             apply_fullscreen_geom_restore, apply_fullscreen_topology, apply_maximize,
@@ -11484,6 +11483,7 @@ mod unit_tests {
         use crate::core::effect::Effect;
         use crate::core::event::CommandReport;
         use crate::core::ipc::{query_json, state_json};
+        use crate::core::test_support::ExecuteWithCfg;
         use crate::core::Engine;
         use crate::types::{
             Action, Client, Dir, LayoutKind, PendingFocus, Rect, State, ViewId, WinFlags, WindowId,
@@ -11500,7 +11500,11 @@ mod unit_tests {
         struct Boxed(Box<dyn Command>);
 
         impl Command for Boxed {
-            fn execute(&mut self, state: &mut State, cfg: &mut Cfg) -> CommandReport {
+            fn execute(
+                &mut self,
+                state: &mut State,
+                cfg: &maverick_core::config::DomainConfig,
+            ) -> CommandReport {
                 self.0.execute(state, cfg)
             }
         }
@@ -12522,7 +12526,7 @@ mod unit_tests {
             assert_eq!(engine.state.monitors[1].focused, Some(1));
             assert!(!engine.state.clients.contains_key(&1));
             ToggleFloat(None)
-                .execute(&mut engine.state, &mut engine.cfg)
+                .execute_with_cfg(&mut engine.state, &engine.cfg)
                 .effects
                 .is_empty();
             for (mi, mon) in engine.state.monitors.iter().enumerate() {
@@ -12824,7 +12828,12 @@ mod unit_tests {
                 }
                 Absorb::FullscreenTopology { pick, entering } => {
                     out.changed = target(*pick).map(|w| {
-                        apply_fullscreen_topology(&mut engine.state, &engine.cfg, w, *entering)
+                        apply_fullscreen_topology(
+                            &mut engine.state,
+                            &engine.cfg.domain(),
+                            w,
+                            *entering,
+                        )
                     });
                 }
                 Absorb::Maximize { pick, vert, horiz } => {

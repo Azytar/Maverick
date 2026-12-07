@@ -25,6 +25,7 @@ use crate::core::layout::{
     arrange, column_screen_extents, fs_ctx, ideal_scroll, ribbon_geom, RibbonScratch,
 };
 use crate::core::present::present;
+use crate::core::test_support::ExecuteWithCfg;
 use crate::core::Engine;
 use crate::types::{Client, Column, Dir, Monitor, Rect, ViewId, WinFlags, WindowId};
 
@@ -142,7 +143,7 @@ fn focus_step(
 ) -> std::collections::HashMap<WindowId, (Rect, u32)> {
     // Mirror `Engine::execute` but keep the `CommandReport` so we can apply the
     // focus the command announced (the backend's event handler does this).
-    let report = cmd.execute(&mut engine.state, &mut engine.cfg);
+    let report = cmd.execute_with_cfg(&mut engine.state, &engine.cfg);
     // Apply the focus the command announced BEFORE retargeting the camera, so
     // the accordion boost `ideal_scroll` / `snap_all` read matches the newly
     // focused column.

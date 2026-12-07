@@ -2,7 +2,7 @@
 //!
 //! Flow: `Command → Domain Event → Effect`.
 //!
-//! - A `Command` mutates `State`/`Cfg`, produces the `Effect`s the backend will
+//! - A `Command` mutates `State`/`DomainConfig`, produces the `Effect`s the backend will
 //!   execute, and *declares* (optionally) the domain event that represents what
 //!   it did. The command knows its own event, never its consumers.
 //! - The `Engine` publishes that event on the `EventBus`.
