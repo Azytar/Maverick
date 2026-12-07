@@ -91,7 +91,7 @@ use std::path::Path;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::Arc;
 use std::thread;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use crate::hub::{ControlCommand, ControlHub};
 use crate::identity::{
@@ -101,6 +101,12 @@ use crate::identity::{
 
 const ORD: Ordering = Ordering::SeqCst;
 const READ_TIMEOUT: Duration = Duration::from_millis(500);
+/// Wall-clock budget for consuming the remainder of a rejected frame.
+///
+/// The byte bound alone is not a time bound: a peer that trickles one byte per
+/// read timeout could otherwise keep a handler for hours. Each read is still
+/// bounded by [`READ_TIMEOUT`]; this bounds the whole drain.
+const DRAIN_BUDGET: Duration = Duration::from_millis(500);
 /// Maximum concurrent connection handler threads (short commands + subscribers).
 const MAX_CONCURRENT: usize = 32;
 const SET_FULLSCREEN_V2_CMD: &str = "set_fullscreen2";
@@ -378,6 +384,37 @@ impl Drop for HandlerSlot {
     }
 }
 
+/// Consume the unread remainder of a rejected frame, bounded in both bytes
+/// (`MAX_LINE_LEN`) and wall time (`budget`).
+///
+/// Returns the number of bytes drained. A peer that keeps the connection open
+/// cannot extend this past the deadline, and a peer that sends more than one
+/// frame's worth cannot make this consume unbounded input. Errors (including
+/// the read timeout) end the drain: the reply is best-effort, and the
+/// connection is closed immediately afterwards anyway.
+fn drain_rejected_frame(reader: &mut impl Read, budget: Duration) -> u64 {
+    let deadline = Instant::now() + budget;
+    let mut remaining = MAX_LINE_LEN as u64;
+    let mut drained = 0;
+    let mut buf = [0u8; 4096];
+    while remaining > 0 {
+        if Instant::now() >= deadline {
+            break;
+        }
+        let want = remaining.min(buf.len() as u64);
+        match (&mut *reader).take(want).read(&mut buf) {
+            Ok(0) => break,
+            Ok(n) => {
+                remaining -= n as u64;
+                drained += n as u64;
+            }
+            Err(ref e) if e.kind() == io::ErrorKind::Interrupted => continue,
+            Err(_) => break,
+        }
+    }
+    drained
+}
+
 /// Handle a single client connection on its own thread. Reads line-delimited
 /// commands, dispatches them via [`dispatch_line`], and hijacks the connection
 /// for [`stream_events`] on `subscribe`.
@@ -414,12 +451,9 @@ fn handle_conn(
             Err(_) => {
                 // The frame was rejected after a bounded read, but the client
                 // may still be writing the rest of it. Consume that remainder
-                // (again bounded) before closing so the error reply can be
-                // read instead of racing a broken pipe.
-                let _ = io::copy(
-                    &mut (&mut reader).take(MAX_LINE_LEN as u64),
-                    &mut io::sink(),
-                );
+                // (bounded in bytes *and* time) before closing so the error
+                // reply can be read instead of racing a broken pipe.
+                drain_rejected_frame(&mut reader, DRAIN_BUDGET);
                 let _ = writer.write_all(b"error invalid or oversized line\n");
                 break;
             }
@@ -1662,6 +1696,47 @@ pub fn identity_json_with_generation(info: &InstanceInfo, generation: &str) -> S
 
 #[cfg(test)]
 mod tests {
+
+    /// Reader that yields one byte per call after a delay, like a peer that
+    /// trickles a rejected frame instead of finishing it.
+    struct Trickle {
+        remaining: usize,
+        delay: Duration,
+    }
+
+    impl std::io::Read for Trickle {
+        fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+            if self.remaining == 0 || buf.is_empty() {
+                return Ok(0);
+            }
+            std::thread::sleep(self.delay);
+            self.remaining -= 1;
+            buf[0] = b'x';
+            Ok(1)
+        }
+    }
+
+    #[test]
+    fn rejected_frame_drain_is_bounded_in_bytes_and_time() {
+        use super::*;
+
+        // An endless stream is cut at one frame's worth of bytes.
+        let mut endless = std::io::repeat(b'x');
+        assert_eq!(
+            drain_rejected_frame(&mut endless, Duration::from_secs(30)),
+            MAX_LINE_LEN as u64
+        );
+
+        // A trickling peer is cut by the deadline, not by the byte bound.
+        let mut trickle = Trickle {
+            remaining: MAX_LINE_LEN * 2,
+            delay: Duration::from_millis(5),
+        };
+        let started = Instant::now();
+        let drained = drain_rejected_frame(&mut trickle, Duration::from_millis(20));
+        assert!(started.elapsed() < Duration::from_secs(1));
+        assert!(drained < MAX_LINE_LEN as u64);
+    }
 
     #[test]
     fn result_reports_queued_and_running_permit_states_without_waiting_for_the_wm() {
