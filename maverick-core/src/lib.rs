@@ -54,6 +54,7 @@
 
 pub mod action;
 pub mod capability;
+pub mod commands;
 pub mod config;
 pub mod desired;
 pub mod effect;
