@@ -102,6 +102,10 @@ fn the_core_stays_free_of_platform_and_io() {
         "std::process",
         "std::net",
         "std::env",
+        "std::thread",
+        "std::os::unix",
+        "serde",
+        "UnixStream",
         "unsafe",
     ];
     for path in files {
@@ -258,4 +262,22 @@ fn authoritative_state_is_defined_once() {
         "State belongs to the core domain, found at {}",
         hits[0]
     );
+}
+
+#[test]
+fn the_pure_layout_and_presentation_engines_live_in_the_core() {
+    let core_layout = read("maverick-core/src/layout.rs");
+    let core_present = read("maverick-core/src/present.rs");
+    assert!(core_layout.contains("pub fn arrange("));
+    assert!(core_layout.contains("pub fn ideal_scroll("));
+    assert!(core_present.contains("pub fn present_into("));
+
+    // The application modules keep the historical paths as re-exports; they
+    // must not grow a second implementation.
+    let app_layout = read("src/core/layout.rs");
+    let app_present = read("src/core/present.rs");
+    assert!(app_layout.contains("pub use maverick_core::layout::*;"));
+    assert!(app_present.contains("pub use maverick_core::present::present_into;"));
+    assert!(!app_layout.contains("fn arrange_columns("));
+    assert!(!app_present.contains("fn maximized_rect("));
 }
