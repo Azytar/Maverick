@@ -59,6 +59,11 @@ pub enum Workload {
     Unmanage,
     /// A server round trip with no window operation.
     Idle,
+    /// Restart the window manager and wait for the replacement to republish.
+    ///
+    /// Opt-in: a restart changes the process, so it is not part of the default
+    /// campaign that measures steady-state work.
+    Restart,
 }
 
 impl Workload {
@@ -69,6 +74,7 @@ impl Workload {
             "fullscreen" => Ok(Self::Fullscreen),
             "unmanage" => Ok(Self::Unmanage),
             "idle" => Ok(Self::Idle),
+            "restart" => Ok(Self::Restart),
             other => Err(format!("unknown benchmark workload '{other}'")),
         }
     }
@@ -80,6 +86,7 @@ impl Workload {
             Self::Fullscreen => "fullscreen",
             Self::Unmanage => "unmanage",
             Self::Idle => "idle",
+            Self::Restart => "restart",
         }
     }
 
@@ -257,6 +264,12 @@ fn micros(duration: Duration) -> String {
     format!("{:.1}us", duration.as_secs_f64() * 1_000_000.0)
 }
 
+/// Chord the benchmark config binds to the restart action.
+const RESTART_CHORD: &[u32] = &[0xffeb, 0xffe1, b'r' as u32];
+/// Added only for a restart campaign, so steady-state campaigns keep the
+/// configuration they were measured with.
+const RESTART_BINDING: &str = "\n[[keybindings]]\nkey = \"Mod4+Shift+r\"\naction = \"restart\"\n";
+
 const CONFIG: &str = "\
 [general]
 focus_mouse = false
@@ -400,23 +413,28 @@ fn run_count(
         .as_deref()
         .map(|path| vec![("MAVERICK_ACCOUNTING_PATH", path)])
         .unwrap_or_default();
-    let scenario = match (binary, accounting_path.is_some()) {
+    let config = if options.workloads.contains(&Workload::Restart) {
+        format!("{CONFIG}{RESTART_BINDING}")
+    } else {
+        CONFIG.to_string()
+    };
+    let mut scenario = match (binary, accounting_path.is_some()) {
         (Some(binary), true) => Scenario::start_with_env(
             binary.to_path_buf(),
             LaboratoryOptions::default(),
-            CONFIG,
+            &config,
             &variables,
         )?,
         (Some(binary), false) => {
-            Scenario::start_with(binary.to_path_buf(), LaboratoryOptions::default(), CONFIG)?
+            Scenario::start_with(binary.to_path_buf(), LaboratoryOptions::default(), &config)?
         }
         (None, true) => Scenario::start_with_env(
             release_wm_binary()?,
             LaboratoryOptions::default(),
-            CONFIG,
+            &config,
             &variables,
         )?,
-        (None, false) => Scenario::start(CONFIG)?,
+        (None, false) => Scenario::start(&config)?,
     };
     let root = scenario.root();
     let mut windows = Vec::with_capacity(count);
@@ -613,6 +631,25 @@ fn run_count(
             windows: count,
             variant,
             samples: drop_warmup(samples, options.warmup),
+            metrics: metrics(scenario.wm().id(), cpu_start)?,
+            wall: started.elapsed(),
+        });
+    }
+    if options.workloads.contains(&Workload::Restart) {
+        for _ in 0..options.warmup {
+            scenario.restart(RESTART_CHORD)?;
+        }
+        let mut samples = Vec::with_capacity(options.samples);
+        for _ in 0..options.samples {
+            let sample_started = Instant::now();
+            scenario.restart(RESTART_CHORD)?;
+            samples.push(sample_started.elapsed());
+        }
+        measurements.push(Measurement {
+            workload: Workload::Restart,
+            windows: count,
+            variant,
+            samples,
             metrics: metrics(scenario.wm().id(), cpu_start)?,
             wall: started.elapsed(),
         });
