@@ -83,7 +83,7 @@
 
 #[cfg(test)]
 use std::io::BufRead;
-use std::io::{self, BufReader, Write};
+use std::io::{self, BufReader, Read, Write};
 use std::os::unix::fs::FileTypeExt;
 use std::os::unix::io::AsRawFd;
 use std::os::unix::net::{UnixListener, UnixStream};
@@ -412,6 +412,14 @@ fn handle_conn(
             Ok(Some(line)) => line,
             Ok(None) => break,
             Err(_) => {
+                // The frame was rejected after a bounded read, but the client
+                // may still be writing the rest of it. Consume that remainder
+                // (again bounded) before closing so the error reply can be
+                // read instead of racing a broken pipe.
+                let _ = io::copy(
+                    &mut (&mut reader).take(MAX_LINE_LEN as u64),
+                    &mut io::sink(),
+                );
                 let _ = writer.write_all(b"error invalid or oversized line\n");
                 break;
             }
