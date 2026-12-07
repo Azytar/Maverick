@@ -588,6 +588,29 @@ impl WindowManager {
             return;
         }
 
+        // Resolve everything the exec needs while the session is still ours.
+        // `current_exe` and the argv are fallible only in theory, but doing
+        // this after `cleanup` would turn such a failure into a session that
+        // has already lost X11 ownership, its control socket and its identity
+        // record with nothing left to restart. A failure here cancels cleanly.
+        let exe = match std::env::current_exe() {
+            Ok(exe) => exe,
+            Err(error) => {
+                log::error!("restart cancelled: cannot resolve the executable: {error}");
+                let _ = self
+                    .conn
+                    .delete_property(self.root, self.atoms.maverick_restart);
+                return;
+            }
+        };
+        // `launch_args` excludes argv[0] (the program name), which
+        // `Command::new(exe)` already supplies, so the new argv matches the
+        // original launch exactly.
+        #[cfg(feature = "control-ipc")]
+        let args = restart_args(&self.launch_args, &self.session_id);
+        #[cfg(not(feature = "control-ipc"))]
+        let args = self.launch_args.clone();
+
         // Stop answering as the instance *before* the socket is unbound. The
         // window in which the socket simply does not exist lasts only as long as
         // the replacement takes to start, which can be shorter than a client
@@ -618,20 +641,11 @@ impl WindowManager {
             }
         }
 
-        if let Ok(exe) = std::env::current_exe() {
-            // `launch_args` excludes argv[0] (the program name), which
-            // `Command::new(exe)` already supplies, so the new argv matches the
-            // original launch exactly.
-            #[cfg(feature = "control-ipc")]
-            let args = restart_args(&self.launch_args, &self.session_id);
-            #[cfg(not(feature = "control-ipc"))]
-            let args = self.launch_args.clone();
-            let err = std::process::Command::new(exe)
-                .args(&args)
-                .env(super::restart::HANDOFF_ENV, std::process::id().to_string())
-                .exec();
-            log::error!("restart exec failed: {err}");
-        }
+        let err = std::process::Command::new(exe)
+            .args(&args)
+            .env(super::restart::HANDOFF_ENV, std::process::id().to_string())
+            .exec();
+        log::error!("restart exec failed: {err}");
         let _ = self
             .conn
             .delete_property(self.root, self.atoms.maverick_restart);
