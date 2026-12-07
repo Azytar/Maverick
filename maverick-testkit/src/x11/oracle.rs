@@ -261,6 +261,15 @@ pub fn current_desktop(connection: &Connection, root: Window) -> TestResult<Opti
     )
 }
 
+/// `_NET_NUMBER_OF_DESKTOPS`, when published.
+pub fn desktop_count(connection: &Connection, root: Window) -> TestResult<Option<u32>> {
+    Ok(
+        property_cardinals(connection, root, b"_NET_NUMBER_OF_DESKTOPS")?
+            .into_iter()
+            .next(),
+    )
+}
+
 /// Read a `WINDOW` property.
 pub fn property_windows(
     connection: &Connection,

@@ -101,6 +101,20 @@ impl Scenario {
                 })
             },
         )?;
+        // The supporting check is published before the rest of the EWMH
+        // setup. A caller's first snapshot must not see a half-initialised
+        // desktop, so readiness includes the desktop properties too.
+        scenario.wait("window manager publishes its desktops", |connection| {
+            Ok(
+                if oracle::current_desktop(connection, root)?.is_some()
+                    && oracle::desktop_count(connection, root)?.is_some()
+                {
+                    Some(())
+                } else {
+                    None
+                },
+            )
+        })?;
         Ok(scenario)
     }
 
@@ -137,8 +151,26 @@ impl Scenario {
     }
 
     /// One consistent snapshot of the session observable through EWMH.
+    ///
+    /// The snapshot spans several `GetProperty` requests, and the window
+    /// manager may update those properties between them, so a single pass can
+    /// observe a torn state (a client already in `_NET_CLIENT_LIST` but not yet
+    /// in `_NET_CLIENT_LIST_STACKING`). Two consecutive identical reads are
+    /// taken as evidence that the session was not changing while it was read;
+    /// the wait is bounded and a session that never settles is a failure, not
+    /// an arbitrary pick of one of the torn reads.
     pub fn session(&self) -> TestResult<oracle::SessionSnapshot> {
-        oracle::session_snapshot(&self.connection, self.root)
+        let mut previous = None;
+        Deadline::new(WAIT_BUDGET)
+            .poll("EWMH session snapshot settles", || -> TestResult<_> {
+                let next = oracle::session_snapshot(&self.connection, self.root)?;
+                if previous.as_ref() == Some(&next) {
+                    return Ok(Some(next));
+                }
+                previous = Some(next);
+                Ok(None)
+            })
+            .map_err(|error| format!("{error}").into())
     }
 
     /// Restart through the bound `restart` action and wait for the replacement.
