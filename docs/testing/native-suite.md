@@ -21,9 +21,10 @@ never invokes them.
 - **Private environment.** `PrivateEnvironment` creates a `0700` HOME and
   `XDG_RUNTIME_DIR`/`CONFIG`/`STATE`/`CACHE`/`TMPDIR` tree. It is applied to one
   `Command`; the test process's own environment is never mutated.
-- **Private server.** `X11Laboratory` starts Xvfb with `-displayfd 1`, so the
-  display number is allocated by the server rather than guessed. TCP is
-  disabled with `-nolisten tcp`.
+- **Private server.** `X11Laboratory` starts Xvfb on a fresh display number
+  from a per-process counter (starting at `:90`, away from real sessions) with
+  `-noreset`, so the server never resets and recreates its socket or forgets
+  state when the last client disconnects. TCP is disabled with `-nolisten tcp`.
 - **Private authority.** A random 16-byte `MIT-MAGIC-COOKIE-1` is written to a
   `0600` Xauthority file covering the display numbers Xvfb may choose. Clients
   receive `XAUTHORITY`; in-process x11rb connections pass the cookie
@@ -37,11 +38,13 @@ never invokes them.
   signals use a `pidfd` when the kernel provides one.
 - **No socket deletion.** The laboratory never removes X sockets or lock files
   it did not create; Xvfb tears down its own on graceful termination.
-- **Concurrency.** `-displayfd` plus a per-laboratory authority file and
-  temporary tree make concurrent laboratories independent. Xvfb allocates a
-  display by racing on lock files, so startup is serialized within one process
-  and retried up to three times on a transient reset; the laboratories then run
-  concurrently.
+- **Concurrency.** A per-process monotonic display counter (numbers are not
+  reused until the range wraps), a per-laboratory authority file and a
+  temporary tree make concurrent laboratories independent. Startup is
+  serialized within one process only across spawn and readiness; the
+  laboratories then run concurrently. Readiness is bounded polling of a real
+  connection, and the socket's kernel-reported peer must be the Xvfb this
+  laboratory spawned.
 
 ## xtask interface
 

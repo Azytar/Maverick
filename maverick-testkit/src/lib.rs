@@ -13,8 +13,9 @@
 //!   command instead of mutating this process's environment.
 //! * [`Deadline`] bounds every wait with a monotonic budget and reports timeouts
 //!   with the operation that did not complete.
-//! * [`X11Laboratory`] starts an isolated Xvfb selected by `-displayfd`, with a
-//!   private cookie, no TCP listener, and a real X11 handshake as readiness.
+//! * [`X11Laboratory`] starts an isolated Xvfb on a private display with
+//!   `-noreset`, a private cookie, no TCP listener, and a real X11 handshake as
+//!   readiness.
 //!
 //! The X11 client and oracle helpers live in [`client`] and [`oracle`]. The
 //! oracle observes only the X server (query tree, geometry, focus, properties);

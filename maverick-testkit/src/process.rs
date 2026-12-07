@@ -4,7 +4,7 @@ use std::fs::File;
 use std::io::{self, Read, Seek, SeekFrom};
 use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
-use std::process::{Child, ChildStdout, Command, ExitStatus, Stdio};
+use std::process::{Child, Command, ExitStatus, Stdio};
 use std::time::Duration;
 
 use rustix::event::{poll, PollFd, PollFlags, Timespec};
@@ -95,11 +95,6 @@ impl ProcessGuard {
     /// Log files captured by [`spawn_logged`](Self::spawn_logged).
     pub fn log_paths(&self) -> &[PathBuf] {
         &self.log_paths
-    }
-
-    /// Take the child's stdout, for a protocol such as Xvfb's `-displayfd`.
-    pub fn take_stdout(&mut self) -> Option<ChildStdout> {
-        self.child.stdout.take()
     }
 
     /// The exit status if the child has already been observed.

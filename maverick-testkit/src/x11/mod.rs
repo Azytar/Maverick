@@ -1,8 +1,8 @@
 //! An isolated X11 server for one test, plus native client and oracle helpers.
 //!
-//! [`X11Laboratory`] never falls back to the developer's `DISPLAY`. Xvfb picks
-//! its own display number through `-displayfd`, the server listens only on the
-//! Unix socket, and a private `MIT-MAGIC-COOKIE-1` file is the sole authority.
+//! [`X11Laboratory`] never falls back to the developer's `DISPLAY`. Each
+//! laboratory takes a fresh display number, the server listens only on the Unix
+//! socket, and a private `MIT-MAGIC-COOKIE-1` file is the sole authority.
 //! Readiness means a completed X11 handshake and a round trip, not "the process
 //! is still alive".
 
@@ -13,6 +13,7 @@ use std::os::unix::fs::PermissionsExt;
 use std::os::unix::net::UnixStream;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
+use std::sync::atomic::{AtomicU16, Ordering};
 use std::sync::mpsc;
 use std::sync::Mutex;
 use std::thread;
@@ -21,31 +22,37 @@ use std::time::Duration;
 use x11rb::rust_connection::{DefaultStream, PollMode, RustConnection, Stream};
 use x11rb::utils::RawFdContainer;
 
-use crate::{PrivateEnvironment, ProcessGuard};
+use crate::{Deadline, PrivateEnvironment, ProcessGuard};
 
 pub mod client;
 pub mod oracle;
 pub mod scenario;
 
-/// Serialises server startup within this process.
+/// Serialises display selection and server startup within this process.
 ///
-/// `Xvfb -displayfd` allocates a display by finding a free lock file, but two
-/// servers starting at the same instant can both see the same number free
-/// before either binds. Holding this only across spawn+readiness (not for the
-/// laboratory's lifetime) makes concurrent laboratories in one test process
-/// reliable while still letting them run independently afterwards.
+/// Holding this only across spawn+readiness (not for the laboratory's
+/// lifetime) makes concurrent laboratories in one test process reliable while
+/// still letting them run independently afterwards.
 static STARTUP: Mutex<()> = Mutex::new(());
+
+/// Next candidate display number. Numbers are not reused until the range wraps,
+/// so a socket left by a previous laboratory cannot capture a new server.
+static NEXT_DISPLAY: AtomicU16 = AtomicU16::new(DISPLAY_START);
+
+/// First display number used by the suite. Real developer sessions own the low
+/// numbers (`:0`, `:1`); the suite stays well clear of them.
+const DISPLAY_START: u16 = 90;
+/// How many display numbers the suite may use (the authority file covers the
+/// same range).
+const DISPLAY_SPAN: u16 = AUTHORITY_DISPLAYS - DISPLAY_START;
 
 /// The X11 authentication protocol and cookie length.
 const AUTH_NAME: &[u8] = b"MIT-MAGIC-COOKIE-1";
 const COOKIE_LEN: usize = 16;
 /// `FamilyLocal` from the Xauthority format.
 const AUTH_FAMILY_LOCAL: u16 = 256;
-/// Display numbers written into the private authority file. Xvfb chooses the
-/// actual number only after it starts, so the file covers the range it can pick.
+/// Display numbers written into the private authority file.
 const AUTHORITY_DISPLAYS: u16 = 1024;
-/// A display record is a decimal display number and a newline.
-const MAX_DISPLAY_DIGITS: usize = 16;
 
 /// Options for [`X11Laboratory::start_with`].
 #[derive(Clone, Debug)]
@@ -58,7 +65,7 @@ pub struct LaboratoryOptions {
     pub depth: u8,
     /// Screen index passed to X11 clients.
     pub screen: usize,
-    /// Time allowed for Xvfb to report its display.
+    /// Time allowed for Xvfb to accept an X11 connection.
     pub startup_timeout: Duration,
     /// Time allowed for one X11 connection to complete a request.
     pub connection_timeout: Duration,
@@ -95,8 +102,8 @@ impl X11Laboratory {
         Self::start_with(LaboratoryOptions::default())
     }
 
-    /// Start a server, select its display with `-displayfd`, and prove readiness
-    /// with a real X11 handshake.
+    /// Start a server on a fresh private display and prove readiness with a
+    /// real X11 handshake.
     pub fn start_with(options: LaboratoryOptions) -> io::Result<Self> {
         let _startup = STARTUP
             .lock()
@@ -128,53 +135,25 @@ impl X11Laboratory {
 
         let xvfb_log = environment.root().join("xvfb.log");
         let geometry = format!("{}x{}x{}", options.width, options.height, options.depth);
+        let number = next_display();
         let mut command = Command::new("Xvfb");
         command
-            .args(["-displayfd", "1", "-screen", "0", &geometry])
+            .args(["-screen", "0", &geometry])
+            .arg(format!(":{number}"))
+            // A server resets when its last client disconnects: it tears down
+            // and recreates its listening socket and forgets every property,
+            // grab and window. A test harness connects and disconnects between
+            // phases, so that reset would both race the next connect and erase
+            // the state under observation.
+            .arg("-noreset")
             .args(["-nolisten", "tcp", "-auth"])
             .arg(&authority)
             .stdin(Stdio::null())
-            .stdout(Stdio::piped())
+            .stdout(Stdio::null())
             .stderr(Stdio::from(File::create(&xvfb_log)?));
-        let mut server = ProcessGuard::spawn("Xvfb", &mut command)?;
+        let server = ProcessGuard::spawn("Xvfb", &mut command)?;
 
-        let stdout = server
-            .take_stdout()
-            .ok_or_else(|| io::Error::other("Xvfb started without a display pipe"))?;
-        let (sender, receiver) = mpsc::sync_channel(1);
-        let reader = thread::spawn(move || {
-            let _ = sender.send(read_display_record(stdout));
-        });
-        let number = match receiver.recv_timeout(options.startup_timeout) {
-            Ok(Ok(number)) => number,
-            Ok(Err(error)) => {
-                let _ = reader.join();
-                return Err(io::Error::new(
-                    error.kind(),
-                    format!(
-                        "Xvfb display record failed: {error}\n{}",
-                        log_tail(&xvfb_log)
-                    ),
-                ));
-            }
-            Err(_) => {
-                // Kill the child first so the reader's pipe reaches EOF, then
-                // join it: a blocked reader must not outlive the failure.
-                drop(server);
-                let _ = reader.join();
-                return Err(io::Error::new(
-                    io::ErrorKind::TimedOut,
-                    format!(
-                        "Xvfb did not report a display within {:?}\n{}",
-                        options.startup_timeout,
-                        log_tail(&xvfb_log)
-                    ),
-                ));
-            }
-        };
-        let _ = reader.join();
-
-        let laboratory = Self {
+        let mut laboratory = Self {
             server,
             environment,
             xvfb_log,
@@ -186,14 +165,72 @@ impl X11Laboratory {
         };
 
         // Readiness is the server answering a request, not a process existing.
+        // The display was chosen by us, so Xvfb may still be starting; poll
+        // within the startup budget and stop immediately if it exits.
+        let mut last_connect_error = None;
+        let readiness = Deadline::new(options.startup_timeout).poll(
+            "Xvfb accepts an X11 connection",
+            || -> io::Result<Option<Connection>> {
+                if let Some(status) = laboratory.server.try_wait()? {
+                    return Err(io::Error::other(format!(
+                        "Xvfb exited before accepting {}: {status}\n{}",
+                        laboratory.display,
+                        log_tail(&laboratory.xvfb_log)
+                    )));
+                }
+                match laboratory.connect() {
+                    Ok(connection) => Ok(Some(connection)),
+                    Err(error) => {
+                        last_connect_error = Some(error);
+                        Ok(None)
+                    }
+                }
+            },
+        );
+        let connection = match readiness {
+            Ok(connection) => connection,
+            Err(crate::WaitError::Timeout(timeout)) => {
+                let error = last_connect_error.map_or_else(
+                    || "no connection attempt completed".to_string(),
+                    |error| error.to_string(),
+                );
+                return Err(io::Error::new(
+                    io::ErrorKind::TimedOut,
+                    format!("{timeout}: {error}\n{}", log_tail(&laboratory.xvfb_log)),
+                ));
+            }
+            Err(crate::WaitError::Probe(error)) => return Err(error),
+        };
         {
             use x11rb::protocol::xproto::ConnectionExt as _;
-            let connection = laboratory.connect()?;
             connection
                 .get_input_focus()
                 .map_err(|error| io::Error::other(format!("Xvfb readiness request: {error}")))?
                 .reply()
                 .map_err(|error| io::Error::other(format!("Xvfb readiness round trip: {error}")))?;
+        }
+
+        // A stale socket from a server that is still tearing down can answer
+        // the readiness handshake even though the Xvfb we just spawned failed
+        // to bind the display. The socket's kernel-reported peer is the only
+        // authority on which process is actually listening.
+        if socket_peer_pid(&laboratory.display) != Some(laboratory.server.id()) {
+            let display = laboratory.display.clone();
+            // Dropping waits for the stale endpoint to disappear before the
+            // caller retries, so the retry cannot race the same teardown.
+            drop(laboratory);
+            return Err(io::Error::other(format!(
+                "Xvfb did not own display {display}"
+            )));
+        }
+
+        // Never hand out a laboratory whose own server has already exited.
+        if let Some(status) = laboratory.server.try_wait()? {
+            return Err(io::Error::other(format!(
+                "Xvfb exited after reporting {}: {status}\n{}",
+                laboratory.display,
+                log_tail(&laboratory.xvfb_log)
+            )));
         }
 
         Ok(laboratory)
@@ -245,7 +282,11 @@ impl X11Laboratory {
             self.cookie.to_vec(),
         )
         .map_err(|error| {
-            io::Error::other(format!("X11 handshake failed on {}: {error}", self.display))
+            io::Error::other(format!(
+                "X11 handshake failed on {}: {error}\n--- xvfb.log ---\n{}",
+                self.display,
+                log_tail(&self.xvfb_log)
+            ))
         })
     }
 
@@ -299,6 +340,21 @@ impl X11Laboratory {
             self.server.diagnostics(),
             log_tail(&self.xvfb_log)
         )
+    }
+}
+
+impl Drop for X11Laboratory {
+    fn drop(&mut self) {
+        // Stop our server and wait for its socket before the next laboratory
+        // can reuse the display number. Xvfb removes the lock file before the
+        // socket, so an immediate restart can otherwise name a display whose
+        // old endpoint is still live.
+        let _ = self.server.terminate(Deadline::new(Duration::from_secs(2)));
+        let number = self.display.trim_start_matches(':');
+        let socket = format!("/tmp/.X11-unix/X{number}");
+        let _ = Deadline::new(Duration::from_secs(2)).poll("Xvfb removes its socket", || {
+            Ok::<_, ()>((!Path::new(&socket).exists()).then_some(()))
+        });
     }
 }
 
@@ -376,11 +432,10 @@ fn hostname() -> io::Result<String> {
         .to_string())
 }
 
-/// Write one Xauthority entry per display number Xvfb may choose.
+/// Write one Xauthority entry per display number the suite may use.
 ///
-/// The server needs the cookie before it starts, but the display number is only
-/// known afterwards (`-displayfd`), so every possible number maps to the same
-/// private cookie. The file is `0600`.
+/// The server needs the cookie before it starts, so every possible number maps
+/// to the same private cookie. The file is `0600`.
 fn write_authority(path: &Path, cookie: &[u8; COOKIE_LEN]) -> io::Result<()> {
     let hostname = hostname()?;
     let mut file = File::create(path)?;
@@ -417,32 +472,27 @@ fn write_authority_entry(
     Ok(())
 }
 
-/// Read exactly one bounded decimal display record.
-fn read_display_record(mut input: impl Read) -> io::Result<u16> {
-    let mut digits = Vec::with_capacity(4);
-    loop {
-        let mut byte = [0_u8];
-        input.read_exact(&mut byte)?;
-        match byte[0] {
-            b'\n' if !digits.is_empty() => {
-                let text = std::str::from_utf8(&digits)
-                    .map_err(|error| io::Error::new(io::ErrorKind::InvalidData, error))?;
-                return text.parse().map_err(|error| {
-                    io::Error::new(
-                        io::ErrorKind::InvalidData,
-                        format!("invalid display number {text:?}: {error}"),
-                    )
-                });
-            }
-            b'0'..=b'9' if digits.len() < MAX_DISPLAY_DIGITS => digits.push(byte[0]),
-            _ => {
-                return Err(io::Error::new(
-                    io::ErrorKind::InvalidData,
-                    "invalid or oversized Xvfb display record",
-                ));
-            }
-        }
-    }
+/// Reserve the next display number.
+///
+/// Numbers are handed out monotonically and not reused until the range wraps,
+/// so a socket left behind by a previous server cannot answer a new server's
+/// clients: by the time the range comes round again the old endpoint has long
+/// been removed by `Drop`.
+fn next_display() -> u16 {
+    let offset = NEXT_DISPLAY.fetch_add(1, Ordering::Relaxed) % DISPLAY_SPAN;
+    DISPLAY_START + offset
+}
+
+/// The PID the kernel reports for the process listening on `display`'s socket.
+///
+/// A stale endpoint belongs to whichever server is still shutting down, not to
+/// the Xvfb just spawned, so comparing this with the child's PID distinguishes
+/// a real startup from a handshake answered by the previous instance.
+fn socket_peer_pid(display: &str) -> Option<u32> {
+    let number = display.strip_prefix(':')?;
+    let stream = UnixStream::connect(format!("/tmp/.X11-unix/X{number}")).ok()?;
+    let credentials = rustix::net::sockopt::socket_peercred(&stream).ok()?;
+    Some(credentials.pid.as_raw_pid() as u32)
 }
 
 fn log_tail(path: &Path) -> String {
@@ -498,7 +548,9 @@ pub fn release_wm_binary() -> io::Result<PathBuf> {
 
 #[cfg(test)]
 mod tests {
-    use super::{read_display_record, resolve_wm_binary, write_authority_entry};
+    use super::{
+        next_display, resolve_wm_binary, write_authority_entry, DISPLAY_SPAN, DISPLAY_START,
+    };
     use std::io::ErrorKind;
     use std::path::PathBuf;
 
@@ -529,23 +581,12 @@ mod tests {
     }
 
     #[test]
-    fn a_display_record_is_bounded_decimal_input() {
-        assert_eq!(read_display_record(&b"93\n"[..]).unwrap(), 93);
-        for bad in [
-            &b"\n"[..],
-            &b"a1\n"[..],
-            &b"93x\n"[..],
-            &b"12345678901234567\n"[..],
-        ] {
-            assert_eq!(
-                read_display_record(bad).unwrap_err().kind(),
-                ErrorKind::InvalidData
-            );
-        }
-        assert_eq!(
-            read_display_record(&b"21"[..]).unwrap_err().kind(),
-            ErrorKind::UnexpectedEof
-        );
+    fn display_numbers_stay_in_the_authority_range_and_wrap() {
+        let first = next_display();
+        let second = next_display();
+        assert_eq!(second, first.wrapping_add(1));
+        assert!((DISPLAY_START..DISPLAY_START + DISPLAY_SPAN).contains(&first));
+        assert!((DISPLAY_START..DISPLAY_START + DISPLAY_SPAN).contains(&second));
     }
 
     #[test]
