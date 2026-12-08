@@ -1,8 +1,9 @@
 //! Weighted row actions through real key bindings.
 //!
-//! The chords avoid the XKB control-key collisions: `Ctrl+H/J/M/I` resolve to
-//! `BackSpace/Linefeed/Return/Tab`, so a binding on the letter never matches.
-//! These use letters whose control level is the letter itself.
+//! Sequential steps use distinct chords and wait for the observable result
+//! before the next one: a repeated identical chord is rate-limited for
+//! discrete actions, and an action that has not been arranged yet cannot be
+//! distinguished from one that was suppressed.
 
 use maverick_testkit::client::{self, ClientSpec, TestResult};
 use maverick_testkit::oracle;

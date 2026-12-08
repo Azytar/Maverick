@@ -1,17 +1,13 @@
-# Maverick preview A: scrolling RIBBON with experimental row bindings.
+# Maverick preview A: scrolling RIBBON with the compiled default keymap.
 #
 # Run inside Xephyr (never over the active session):
 #   Xephyr -br -ac -noreset -screen 1600x900 :2 &
-#   DISPLAY=:2 cargo run --release -- --config config/preview/ribbon-scroll.toml
+#   DISPLAY=:2 target/preview/maverick-preview \
+#       --config config/preview/ribbon-scroll.toml
 #
-# A [[keybindings]] table replaces the compiled keymap, so this file repeats
-# every default binding instead of inheriting it.
-#
-# XKB resolves Control+letter through the key's control level. Control+H and
-# Control+J are BackSpace and Linefeed, so Mod4+Control+h/j below are kept as
-# the requested experiment but cannot be relied on. The same actions are also
-# bound to reliable keys (Control+u for shrink height, Control+y for grow
-# height, Control+Left/Right for column width, Control+Down for collapse).
+# No [[keybindings]] table: the compiled default keymap applies, including
+# the row, tile and column operations. This file only selects the camera
+# policy, so it cannot drift from the shipped defaults.
 
 [general]
 focus_mouse = false
@@ -21,155 +17,3 @@ ribbon_alignment = "center"
 
 [autostart]
 commands = []
-
-# --- default bindings -------------------------------------------------------
-[[keybindings]]
-key = "Mod4+Return"
-action = "spawn:alacritty"
-[[keybindings]]
-key = "Mod4+Shift+p"
-action = "spawn:rofi -show run"
-[[keybindings]]
-key = "Mod4+p"
-action = "spawn:rofi -show drun"
-[[keybindings]]
-key = "Mod4+Shift+c"
-action = "kill"
-[[keybindings]]
-key = "Mod4+Shift+Space"
-action = "toggle_float"
-[[keybindings]]
-key = "Mod4+Shift+f"
-action = "toggle_fullscreen"
-[[keybindings]]
-key = "Mod4+Shift+m"
-action = "toggle_maximize"
-[[keybindings]]
-key = "Mod4+Shift+Escape"
-action = "restore_layout"
-[[keybindings]]
-key = "Mod4+h"
-action = "focus:left"
-[[keybindings]]
-key = "Mod4+l"
-action = "focus:right"
-[[keybindings]]
-key = "Mod4+j"
-action = "focus:down"
-[[keybindings]]
-key = "Mod4+k"
-action = "focus:up"
-[[keybindings]]
-key = "Mod4+Shift+h"
-action = "move:left"
-[[keybindings]]
-key = "Mod4+Shift+l"
-action = "move:right"
-[[keybindings]]
-key = "Mod4+Shift+j"
-action = "move:down"
-[[keybindings]]
-key = "Mod4+Shift+k"
-action = "move:up"
-[[keybindings]]
-key = "Mod4+Shift+Return"
-action = "new_column"
-[[keybindings]]
-key = "Mod4+t"
-action = "set_layout:column"
-[[keybindings]]
-key = "Mod4+Shift+q"
-action = "quit"
-[[keybindings]]
-key = "Mod4+Shift+r"
-action = "restart"
-[[keybindings]]
-key = "Mod4+Control+r"
-action = "reload"
-[[keybindings]]
-key = "Mod4+F5"
-action = "restart"
-[[keybindings]]
-key = "Mod4+Tab"
-action = "focus_mon:next"
-[[keybindings]]
-key = "Mod4+Shift+Tab"
-action = "move_mon:next"
-[[keybindings]]
-key = "Mod4+o"
-action = "toggle_overview"
-[[keybindings]]
-key = "Mod4+n"
-action = "overview_nav:right"
-[[keybindings]]
-key = "Mod4+Shift+o"
-action = "overview_nav:left"
-[[keybindings]]
-key = "Mod4+e"
-action = "overview_enter"
-[[keybindings]]
-key = "Mod4+equal"
-action = "viewport_zoom:0.2"
-[[keybindings]]
-key = "Mod4+minus"
-action = "viewport_zoom:-0.2"
-[[keybindings]]
-key = "Mod4+bracketright"
-action = "page_snap:right"
-[[keybindings]]
-key = "Mod4+bracketleft"
-action = "page_snap:left"
-
-# --- experimental row / column bindings -------------------------------------
-# Requested chords. h and j collide at the XKB control level; l and k do not.
-[[keybindings]]
-key = "Mod4+Control+h"
-action = "grow_col:-50"
-[[keybindings]]
-key = "Mod4+Control+l"
-action = "grow_col:50"
-[[keybindings]]
-key = "Mod4+Control+j"
-action = "resize_row:-10"
-[[keybindings]]
-key = "Mod4+Control+k"
-action = "resize_row:10"
-
-# Reliable alternatives for the same actions.
-[[keybindings]]
-key = "Mod4+Control+Left"
-action = "grow_col:-50"
-[[keybindings]]
-key = "Mod4+Control+Right"
-action = "grow_col:50"
-[[keybindings]]
-key = "Mod4+Control+u"
-action = "resize_row:-10"
-[[keybindings]]
-key = "Mod4+Control+y"
-action = "resize_row:10"
-
-# Displaced default actions keep a home.
-[[keybindings]]
-key = "Mod4+Control+Down"
-action = "collapse_column"
-
-# Row reset / equalize and tile moves between columns.
-[[keybindings]]
-key = "Mod4+Control+e"
-action = "equalize_rows"
-[[keybindings]]
-key = "Mod4+Control+w"
-action = "reset_row_height"
-[[keybindings]]
-key = "Mod4+Control+bracketright"
-action = "consume_window:right"
-[[keybindings]]
-key = "Mod4+Control+bracketleft"
-action = "consume_window:left"
-[[keybindings]]
-key = "Mod4+Mod1+bracketright"
-action = "expel_window:right"
-[[keybindings]]
-key = "Mod4+Mod1+bracketleft"
-action = "expel_window:left"

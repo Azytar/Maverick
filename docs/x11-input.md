@@ -130,24 +130,30 @@ Xvfb/Xephyr results establish the X11 contracts checked by their probes. They do
 not certify Blood Strike, Steam overlays, a particular Proton fork, GPU input
 latency or the behavior of a physical keyboard.
 
-## Bound chords and XKB control levels
+## Bound chords and XKB levels
 
-A key binding matches the keysym XKB reports for the pressed key and modifier
-state, not the letter printed on the cap. With Control held, several letters
-resolve to control keysyms: `Ctrl+H` is `BackSpace`, `Ctrl+J` is `Linefeed`,
-`Ctrl+M` is `Return` and `Ctrl+I` is `Tab`. A binding written as
-`Mod4+Control+h` therefore never matches on a normal keymap, while the same
-chord with `K` or `L` does, because those control levels remain the letters.
+Maverick matches a binding against the keysym selected by the active XKB key
+type and modifier state, not against the string a terminal would decode. For
+ordinary alphabetic keys Control is not part of the level selector: the type is
+ALPHABETIC, Shift selects the second level, and Control stays in the modifier
+mask. `Mod4+Control+h` therefore resolves to keysym `h` with `Mod4|Control` in
+the mask and matches the configured chord. The terminal-style transformation
+(`Ctrl+H` -> `BackSpace`, `Ctrl+J` -> `Linefeed`, `Ctrl+M` -> `Return`,
+`Ctrl+I` -> `Tab`) belongs to `XLookupString` and the line discipline, not to
+this resolver.
 
-This is a keymap fact, not a grab failure: the passive grab is installed for
-the configured keycode and mask, and the event arrives, but the resolver maps
-it to a different keysym. The WM also suppresses a repeated identical chord
-until the previous one has been merged, so a test that sends the same chord
-twice without waiting may observe only one action. Experiments should prefer
-keys without a control-level collision, send distinct chords for repeated
-steps, and wait for the observable result before the next chord. XTEST-driven
-tests exercise this same path; an IPC-driven test does not, and cannot replace
-it.
+This was verified on Xvfb with the compiled defaults driving column and row
+resize through `Mod4+Control+h/j/k/l`. A layout that explicitly places a keysym
+on a Control-selected level is still honoured: the resolver reads the level XKB
+actually selected.
 
-`config/preview/` carries the experimental row and column bindings with
-reliable alternatives beside the requested chords.
+Passive grabs are installed per keycode and mask variant, including the lock
+columns (CapsLock, NumLock, ScrollLock), and the same resolver feeds the grab
+planner and `KeyPress` dispatch, so a grabbed chord cannot resolve to a
+different action.
+
+Repeated identical chords are rate-limited. Discrete actions keep a short
+window so a held key cannot toggle the same state many times; continuous
+adjustments (resize, scroll, navigation) are exempt because consecutive steps
+are the intended use. XTEST-driven tests exercise the same path as a physical
+key; an IPC-driven test does not, and cannot replace it.

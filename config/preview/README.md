@@ -1,7 +1,9 @@
 # Preview configurations
 
-Two opt-in overlays for evaluating the row and ribbon work on a nested X
-server. They are not installed and never touch the active session.
+Two opt-in overlays for evaluating the camera policies on a nested X server.
+They are not installed and never touch the active session. Both inherit the
+compiled default keymap; neither declares a `[[keybindings]]` table, so they
+cannot drift from the shipped defaults.
 
 ## Candidate
 
@@ -9,7 +11,7 @@ Release binary built from `engineering/spatial-coherence` with control IPC:
 
 ```text
 target/preview/maverick-preview
-sha256 03627a659fb85316f9992baeaf36829d96e39c21be63809911002536f488a845
+sha256 7ac44a59ecbdd30881a70ee7fca944dd5feb60f0887a3fea0b98c6b30744e9ab
 profile: control
 ```
 
@@ -31,45 +33,46 @@ DISPLAY=:2 ./target/preview/maverick-preview \
 ```
 
 Use `:3`, `:4`, … if `:2` is taken (`xdpyinfo -display :2` must fail first).
-Open a few terminals inside the nested server (`DISPLAY=:2 alacritty &`) or
-start applications from the session.
+Open a few terminals inside the nested server (`DISPLAY=:2 alacritty &`).
 
 - **A. Scroll + RIBBON**: `config/preview/ribbon-scroll.toml`
 - **B. STILLPOINT + RIBBON**: `config/preview/ribbon-stillpoint.toml`
 
-Both files repeat the compiled keymap because a `[[keybindings]]` table
-replaces it. They also enable the experimental row bindings.
+The files differ only in `stillpoint`, so any camera difference is
+attributable to that policy. Both set `ribbon_alignment = "center"`; edit it to
+`"left"` or `"right"` to compare short-ribbon placement.
 
-## Experimental bindings
+## Default bindings
 
-| chord | action | note |
-|---|---|---|
-| `Mod4+Ctrl+h` | shrink column | requested; XKB reports BackSpace |
-| `Mod4+Ctrl+l` | grow column | requested; reliable |
-| `Mod4+Ctrl+j` | shrink row height | requested; XKB reports Linefeed |
-| `Mod4+Ctrl+k` | grow row height | requested; reliable |
-| `Mod4+Ctrl+Left/Right` | shrink / grow column | reliable alternative |
-| `Mod4+Ctrl+u` | shrink row height | reliable alternative |
-| `Mod4+Ctrl+y` | grow row height | reliable alternative |
-| `Mod4+Ctrl+Down` | collapse column | displaced default kept reachable |
-| `Mod4+Ctrl+e` | equalize rows | |
-| `Mod4+Ctrl+w` | reset row height | |
-| `Mod4+Ctrl+bracketright/left` | consume tile right / left | |
-| `Mod4+Alt+bracketright/left` | expel tile right / left | |
+| binding | action |
+|---|---|
+| `Mod4+H/J/K/L` | focus left / down / up / right |
+| `Mod4+Shift+H/J/K/L` | move window left / down / up / right |
+| `Mod4+Ctrl+H` / `Mod4+Ctrl+L` | shrink / grow column width |
+| `Mod4+Ctrl+J` / `Mod4+Ctrl+K` | shrink / grow row height |
+| `Mod4+Ctrl+C` | collapse column |
+| `Mod4+Ctrl+W` | reset row height |
+| `Mod4+Ctrl+E` | equalize rows |
+| `Mod4+Ctrl+[` / `]` | consume tile left / right |
+| `Mod4+Alt+[` / `]` | expel tile left / right |
+| `Mod4+Shift+Return` | new column |
+| `Mod4+O` / `Mod4+E` | toggle Overview / enter Overview |
+| `Mod4+=` / `Mod4+-` | viewport zoom in / out |
+| `Mod4+]` / `Mod4+[` | page-snap right / left |
+| `Mod4+Shift+R` | restart |
 
-`Mod4+Ctrl+r` remains `reload`; `Mod4+Shift+r` remains `restart`.
+The complete compiled map is in the main README.
 
 ## What to evaluate
 
-- Horizontal resize (`grow_col`) and vertical resize (`resize_row`).
+- Horizontal resize (`Mod4+Ctrl+H/L`) and vertical resize (`Mod4+Ctrl+J/K`).
 - Equalize and reset.
-- Navigation (`Mod4+h/j/k/l`, Views `Mod4+1..9`).
+- Navigation (`Mod4+H/J/K/L`, Views `Mod4+1..9`).
 - Consume and expel.
-- Fullscreen (`Mod4+Shift+f`), floating (`Mod4+Shift+Space`).
-- Overview (`Mod4+o`, `Mod4+e`, `Mod4+n`/`Mod4+Shift+o`).
-- Restart (`Mod4+Shift+r`) and reload (`Mod4+Ctrl+r`).
-- Short-ribbon alignment: with one or two columns, compare
-  `ribbon_alignment = "left" | "center" | "right"`; wider ribbons must be
-  unaffected.
+- Fullscreen (`Mod4+Shift+F`), floating (`Mod4+Shift+Space`).
+- Overview (`Mod4+O`, `Mod4+E`, `Mod4+N` / `Mod4+Shift+O`).
+- Restart (`Mod4+Shift+R`) and reload (`Mod4+Ctrl+R`).
+- Short-ribbon alignment with one or two columns: `left`, `center`, `right`;
+  wider ribbons must be unaffected.
 
 Human evaluation is not complete until the owner has run the candidate.

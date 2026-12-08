@@ -2683,6 +2683,17 @@ commands = [["picom"], ["polybar", "main"]]
     }
 
     #[test]
+    fn shipped_sample_inherits_the_compiled_keymap() {
+        // The sample keeps every binding commented, so loading it must be
+        // indistinguishable from the compiled defaults. The uncommented-example
+        // test above pins the other direction: if the comments were enabled,
+        // they would still describe the same map.
+        let (cfg, diag) = load_from_path(Path::new("config/config.toml"));
+        assert!(diag.is_clean(), "{diag:?}");
+        assert_eq!(cfg.keybinds, default_config().keybinds);
+    }
+
+    #[test]
     fn shipped_autostart_examples_are_generic_and_opt_in() {
         let sample = include_str!("../config/config.toml");
         assert!(
