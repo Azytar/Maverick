@@ -103,7 +103,7 @@ fn position_assignments(src: &str) -> Vec<(usize, String)> {
     out
 }
 
-/// A workspace's scroll offset must move through `Camera::retarget` or
+/// A workspace's scroll offset must move through `Camera::set_offset` or
 /// `Camera::snap`, never through the public `position` field.
 ///
 /// Both are the only sanctioned writers, and their contract is to refuse a
@@ -118,7 +118,7 @@ fn no_production_code_writes_the_camera_position_field() {
     // `ws.camera.position`, `monitors[i].workspaces[0].camera.position`) is
     // exactly what a bypass would look like, and a check that only matches one
     // spelling of it is not a check. There are no production `.position` writes
-    // to allowlist - the only writers are `Camera::retarget` and `Camera::snap`,
+    // to allowlist - the only writers are `Camera::set_offset` and `Camera::snap`,
     // which assign through `self`, and both live in `maverick-core`, not here.
     let offenders: Vec<String> = [
         "backend/x11/manage.rs",
@@ -140,7 +140,7 @@ fn no_production_code_writes_the_camera_position_field() {
     .collect();
     assert!(
         offenders.is_empty(),
-        "camera.position must only be written by Camera::retarget/snap. Direct \
+        "camera.position must only be written by Camera::set_offset/snap. Direct \
          writes: {offenders:?}"
     );
 }

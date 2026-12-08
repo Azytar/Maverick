@@ -88,7 +88,7 @@ fn scroll_to_focused(state: &mut State, cfg: &DomainConfig, mi: usize, ws_i: usi
     // Re-borrow after the shared reads above.
     if let Some(mon) = state.monitors.get_mut(mi) {
         if let Some(ws) = mon.workspaces.get_mut(ws_i) {
-            ws.camera.retarget(scroll);
+            ws.camera.set_offset(scroll);
         }
     }
 }
@@ -155,7 +155,7 @@ pub fn retarget_focus_to_window(
             ws.columns[ci].focused = ri;
         }
         let fs = fs_ctx(clients, ws, screen);
-        ws.camera.retarget(follow_scroll(ws, cfg, wa, fs));
+        ws.camera.set_offset(follow_scroll(ws, cfg, wa, fs));
     }
     Some(mi)
 }
@@ -710,7 +710,8 @@ impl Command for ViewportZoom {
         }
         // Keep the focused column centered under the new zoom.
         if ws.layout == LayoutKind::Column {
-            ws.camera.retarget(ideal_scroll(ws, &cfg.layout(), wa, fs));
+            ws.camera
+                .set_offset(ideal_scroll(ws, &cfg.layout(), wa, fs));
         }
         cmds.push(Effect::ArrangeMonitor(mi));
         CommandReport::with_event(
@@ -765,7 +766,7 @@ impl Command for PageSnap {
             (cam_min, cam_max)
         };
         let new = (ws.camera.position + dir * step).clamp(lo, hi);
-        ws.camera.retarget(new);
+        ws.camera.set_offset(new);
         cmds.push(Effect::ArrangeMonitor(mi));
         CommandReport::with_event(
             cmds,
@@ -885,7 +886,9 @@ impl Command for FocusDirection {
                     wa,
                     fs_of(state, mi, ws_i),
                 );
-                state.monitors[mi].workspaces[ws_i].camera.retarget(scroll);
+                state.monitors[mi].workspaces[ws_i]
+                    .camera
+                    .set_offset(scroll);
                 state.monitors[mi].workspaces[ws_i].columns[new_ci].focused_win()
             }
             Dir::Up | Dir::Down => {
@@ -928,7 +931,9 @@ impl Command for FocusDirection {
                     wa,
                     fs_of(state, mi, ws_i),
                 );
-                state.monitors[mi].workspaces[ws_i].camera.retarget(scroll);
+                state.monitors[mi].workspaces[ws_i]
+                    .camera
+                    .set_offset(scroll);
                 Some(target)
             }
             Dir::Next | Dir::Prev => {
@@ -989,7 +994,9 @@ impl Command for FocusDirection {
                     wa,
                     fs_of(state, mi, ws_i),
                 );
-                state.monitors[mi].workspaces[ws_i].camera.retarget(scroll);
+                state.monitors[mi].workspaces[ws_i]
+                    .camera
+                    .set_offset(scroll);
                 Some(target)
             }
         };
@@ -1101,7 +1108,9 @@ impl Command for MoveWindow {
             wa,
             fs_of(state, mi, ws_i),
         );
-        state.monitors[mi].workspaces[ws_i].camera.retarget(scroll);
+        state.monitors[mi].workspaces[ws_i]
+            .camera
+            .set_offset(scroll);
         cmds.push(Effect::ArrangeMonitor(mi));
         // This focus is requested, not applied, so a deferral owned by the
         // overlay it takes the focus from is resolved here; see the helper.
@@ -1514,7 +1523,9 @@ impl Command for SetLayout {
                 let fs = fs_of(state, mi, ws_i);
                 let scroll =
                     ideal_scroll(&state.monitors[mi].workspaces[ws_i], &cfg.layout(), wa, fs);
-                state.monitors[mi].workspaces[ws_i].camera.retarget(scroll);
+                state.monitors[mi].workspaces[ws_i]
+                    .camera
+                    .set_offset(scroll);
             }
             cmds.push(Effect::ArrangeMonitor(mi));
             return CommandReport::with_event(
@@ -1931,7 +1942,7 @@ fn move_window_to_workspace(
             // including into an empty View.
             column.weight = weight;
         }
-        destination.rebalance_weights();
+        destination.repair_degenerate_column_widths();
     }
     if let Some(c) = state.clients.get_mut(&win) {
         // Only membership changes. Floating, geometry, metadata and identity
@@ -2024,7 +2035,7 @@ impl Command for GrowColumn {
         let fs = fs_of(state, mi, ws_i);
         let ws = &mut state.monitors[mi].workspaces[ws_i];
         let scroll = follow_scroll(ws, cfg, wa, fs);
-        ws.camera.retarget(scroll);
+        ws.camera.set_offset(scroll);
         cmds.push(Effect::ArrangeMonitor(mi));
         CommandReport::new(cmds)
     }
@@ -2086,7 +2097,7 @@ impl Command for GrowColumnForWindow {
         let fs = fs_of(state, mi, ws_i);
         let workspace = &mut state.monitors[mi].workspaces[ws_i];
         let scroll = follow_scroll(workspace, cfg, wa, fs);
-        workspace.camera.retarget(scroll);
+        workspace.camera.set_offset(scroll);
         CommandReport::new(vec![Effect::ArrangeMonitor(mi)])
     }
 }
@@ -2170,10 +2181,10 @@ impl Command for NewColumn {
         ws.columns.insert(ins_pos, new_col);
         ws.focus.column_idx = ins_pos;
 
-        ws.rebalance_weights();
+        ws.repair_degenerate_column_widths();
 
         let scroll = follow_scroll(ws, cfg, wa, fs);
-        ws.camera.retarget(scroll);
+        ws.camera.set_offset(scroll);
         cmds.push(Effect::ArrangeMonitor(mi));
         cmds.push(Effect::FocusWindow(Some(win)));
         CommandReport::with_event(
@@ -2207,7 +2218,7 @@ impl Command for CollapseColumn {
             let ws = &mut state.monitors[mi].workspaces[ws_i];
             // The collapsed column's width must be absorbed by the target, not
             // discarded. The `retain` below drops column `ci`, and
-            // `rebalance_weights` only repairs weights <= 0 — it never
+            // `repair_degenerate_column_widths` only repairs weights <= 0 — it never
             // re-normalizes — so without this transfer the total column weight
             // drops by `columns[ci].weight` and the ribbon leaves a permanent
             // empty gap on the right of the workarea.
@@ -2220,7 +2231,7 @@ impl Command for CollapseColumn {
             ws.columns[target].windows.extend(wins);
             ws.columns.retain(|c| !c.windows.is_empty());
             ws.focus.column_idx = target.min(ws.columns.len().saturating_sub(1));
-            ws.rebalance_weights();
+            ws.repair_degenerate_column_widths();
         }
         let scroll = follow_scroll(
             &state.monitors[mi].workspaces[ws_i],
@@ -2228,7 +2239,9 @@ impl Command for CollapseColumn {
             state.monitors[mi].workarea,
             fs_of(state, mi, ws_i),
         );
-        state.monitors[mi].workspaces[ws_i].camera.retarget(scroll);
+        state.monitors[mi].workspaces[ws_i]
+            .camera
+            .set_offset(scroll);
         cmds.push(Effect::ArrangeMonitor(mi));
         CommandReport::new(cmds)
     }
@@ -2383,7 +2396,7 @@ impl Command for MoveWindowToMonitor {
         );
         state.monitors[mi].workspaces[src_ws_real]
             .camera
-            .retarget(src_scroll);
+            .set_offset(src_scroll);
         let dst_wa = state.monitors[new_mi].workarea;
         let dst_scroll = ideal_scroll(
             &state.monitors[new_mi].workspaces[dst_ws],
@@ -2393,7 +2406,7 @@ impl Command for MoveWindowToMonitor {
         );
         state.monitors[new_mi].workspaces[dst_ws]
             .camera
-            .retarget(dst_scroll);
+            .set_offset(dst_scroll);
         cmds.push(Effect::ArrangeMonitor(mi));
         cmds.push(Effect::ArrangeMonitor(new_mi));
         state.sel_mon = new_mi;
@@ -2527,7 +2540,7 @@ impl Command for ToggleOverview {
         } else {
             0.0
         };
-        ws.camera.retarget(scroll);
+        ws.camera.set_offset(scroll);
         cmds.push(Effect::ArrangeMonitor(mi));
         CommandReport::with_event(
             cmds,
@@ -2597,7 +2610,7 @@ impl Command for OverviewNav {
         } else {
             0.0
         };
-        ws.camera.retarget(scroll);
+        ws.camera.set_offset(scroll);
         cmds.push(Effect::ArrangeMonitor(mi));
         // Overview navigation must also move the real input focus to the window
         // we just selected, otherwise the keyboard keeps going to the previous
@@ -2650,7 +2663,7 @@ impl Command for OverviewEnter {
         } else {
             0.0
         };
-        ws.camera.retarget(scroll);
+        ws.camera.set_offset(scroll);
         cmds.push(Effect::ArrangeMonitor(mi));
         // "Enter" drops into the selected column: move the real focus there too,
         // so the key window matches `ws.focus.column_idx`.

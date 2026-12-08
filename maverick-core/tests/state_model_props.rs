@@ -305,7 +305,7 @@ proptest! {
                     }
                 }
                 WorkspaceOp::Clean => state.monitors[0].workspaces[0].cleanup_empty_columns(),
-                WorkspaceOp::Rebalance => state.monitors[0].workspaces[0].rebalance_weights(),
+                WorkspaceOp::Rebalance => state.monitors[0].workspaces[0].repair_degenerate_column_widths(),
             }
             let ws = &state.monitors[0].workspaces[0];
             if let Some(w) = ws.focused_win() {
@@ -403,7 +403,7 @@ proptest! {
     }
 }
 
-// `rebalance_weights` is a repair, not a redistribution: a column that already
+// `repair_degenerate_column_widths` is a repair, not a redistribution: a column that already
 // has a usable width keeps it exactly and only a broken one is replaced.
 //
 // The whole point of the true-scroll model is that adding, growing or removing a
@@ -424,7 +424,7 @@ proptest! {
         }
         let before: Vec<f32> = ws.columns.iter().map(|c| c.weight).collect();
 
-        ws.rebalance_weights();
+        ws.repair_degenerate_column_widths();
 
         for (i, col) in ws.columns.iter().enumerate() {
             let healthy = before[i].is_finite() && before[i] > 0.0;

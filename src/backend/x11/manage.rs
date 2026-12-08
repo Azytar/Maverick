@@ -587,7 +587,7 @@ impl WindowManager {
                     // path below: a new window lengthens the ribbon, so the
                     // destination moves and the camera has to land on it rather
                     // than keep the offset it had.
-                    cam.retarget(scroll)
+                    cam.set_offset(scroll)
                 }
             }
         }
@@ -831,7 +831,7 @@ impl WindowManager {
                 // `retarget` ignores a destination that is not finite so a
                 // poisoned scroll keeps the last offset the server was told
                 // about instead of writing a NaN into a `ConfigureWindow`.
-                cam.retarget(scroll)
+                cam.set_offset(scroll)
             }
         }
 

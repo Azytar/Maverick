@@ -637,7 +637,7 @@ mod unit_tests {
         );
         engine.state.monitors[mi].workspaces[ws_i]
             .camera
-            .retarget(scroll);
+            .set_offset(scroll);
     }
 
     /// `n` single-window columns on the selected monitor's active View, every
@@ -3302,7 +3302,7 @@ mod unit_tests {
         assert!((s0 - 0.0).abs() < 1e-6, "empty workspace scroll must be 0");
     }
 
-    // `retain` drops the emptied column and `rebalance_weights` only repairs
+    // `retain` drops the emptied column and `repair_degenerate_column_widths` only repairs
     // weights <= 0 (it never re-normalizes), so the collapsed column's weight
     // must be handed to the target or the ribbon permanently loses that much
     // width and leaves a gap on the right of the workarea.
@@ -4038,7 +4038,7 @@ mod unit_tests {
                     1
                 );
                 assert!(matches!(effects.last(), Some(Effect::PublishIpcState)));
-                engine.state.monitors[0].ws_mut().camera.retarget(-137.5);
+                engine.state.monitors[0].ws_mut().camera.set_offset(-137.5);
                 let restored = state_json(&engine.state, &engine.cfg);
                 for _ in 0..8 {
                     assert!(engine.dispatch(Action::RestoreLayout).is_empty());
@@ -4287,7 +4287,7 @@ mod unit_tests {
         ] {
             let mut engine = column_resize_engine(2, 100, 0);
             engine.state.monitors[0].ws_mut().columns[1].weight = weight;
-            engine.state.monitors[0].ws_mut().camera.retarget(-137.5);
+            engine.state.monitors[0].ws_mut().camera.set_offset(-137.5);
             let before = state_json(&engine.state, &engine.cfg);
             for _ in 0..16 {
                 let effects = engine.dispatch(action.clone());
@@ -4323,7 +4323,7 @@ mod unit_tests {
             let original = project(&engine);
             engine.execute(ToggleFullscreen(Some(2)));
             engine.state.clients.get_mut(&2).unwrap().fullscreen_policy = policy;
-            engine.state.monitors[0].ws_mut().camera.retarget(-137.5);
+            engine.state.monitors[0].ws_mut().camera.set_offset(-137.5);
             let fullscreen = state_json(&engine.state, &engine.cfg);
             for action in [
                 Action::GrowCol(50),
@@ -11534,7 +11534,7 @@ mod unit_tests {
         }
 
         /// Any `f32` bit pattern, so NaN, ±inf and subnormals are all
-        /// reachable. `ViewportZoom` and `Camera::retarget` both document
+        /// reachable. `ViewportZoom` and `Camera::set_offset` both document
         /// refusing exactly these values.
         fn arb_f32_bits() -> impl Strategy<Value = f32> {
             any::<u32>().prop_map(f32::from_bits)

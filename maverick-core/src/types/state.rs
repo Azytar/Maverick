@@ -675,7 +675,7 @@ impl State {
                     // minimum would otherwise store 0.025 on both halves, and
                     // the `check_invariants` that runs after the next command
                     // would abort a debug build. The clamp belongs here rather
-                    // than in `rebalance_weights`, whose repair is deliberately a
+                    // than in `repair_degenerate_column_widths`, whose repair is deliberately a
                     // no-op on a healthy weight: 0.025 is a healthy positive
                     // number as far as it is concerned, so it would pass through
                     // untouched. A chain of splits can only ever push a column
@@ -686,7 +686,7 @@ impl State {
                     new_col.focused = 0;
                     ws.columns.insert(insert_pos, new_col);
                     ws.focus.column_idx = insert_pos;
-                    ws.rebalance_weights();
+                    ws.repair_degenerate_column_widths();
                 }
             }
             Dir::Up | Dir::Down => {

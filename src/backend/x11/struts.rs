@@ -229,7 +229,8 @@ impl WindowManager {
         let cfg = &self.engine.cfg;
         for ws in &mut monitors[mon_idx].workspaces {
             let fs = fs_ctx(clients, ws, screen);
-            ws.camera.retarget(ideal_scroll(ws, &cfg.layout(), wa, fs));
+            ws.camera
+                .set_offset(ideal_scroll(ws, &cfg.layout(), wa, fs));
         }
     }
 

@@ -362,12 +362,18 @@ impl Workspace {
     /// caller that never set one, or a hostile session restore). Columns are
     /// sized independently in the true-scroll model, so this never redistributes
     /// weight between them: it only gives a broken column a sane fallback width.
-    pub fn rebalance_weights(&mut self) {
+    pub fn repair_degenerate_column_widths(&mut self) {
         for col in &mut self.columns {
             if !col.weight.is_finite() || col.weight <= 0.0 {
                 col.weight = 0.5;
             }
         }
+    }
+
+    /// Deprecated alias for [`Self::repair_degenerate_column_widths`].
+    #[deprecated(note = "use Workspace::repair_degenerate_column_widths")]
+    pub fn rebalance_weights(&mut self) {
+        self.repair_degenerate_column_widths();
     }
 
     /// Locate `win` within the tiled tree and return `(column_idx, row_idx)`.
@@ -467,9 +473,9 @@ impl Workspace {
         // harmless in the true-scroll model (each column's width is independent,
         // so the total simply shrinks). A non-finite or non-positive weight
         // would break geometry, so repair those. The survivors are deliberately
-        // NOT re-normalized — see `rebalance_weights`.
+        // NOT re-normalized — see `repair_degenerate_column_widths`.
         if dropped > 0 {
-            self.rebalance_weights();
+            self.repair_degenerate_column_widths();
         }
     }
 

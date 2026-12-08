@@ -19,7 +19,7 @@ use super::*;
 /// # Invariants
 ///
 /// - `weight` is finite and within `[0.05, 1.0]`; repaired by
-///   `Workspace::rebalance_weights`, and kept inside the band by
+///   `Workspace::repair_degenerate_column_widths`, and kept inside the band by
 ///   `band_weight` on every path that derives a weight from another one.
 /// - `focused < windows.len()` when non-empty.
 #[derive(Debug, Clone)]
@@ -46,7 +46,7 @@ pub(super) const MAX_COLUMN_WEIGHT: f32 = 1.0;
 /// (a finite source weight times a finite ratio is finite), so this only has to
 /// bound the two ends; `NaN` is mapped to the floor anyway, because
 /// `f32::clamp` returns `NaN` unchanged and a poisoned width is exactly what
-/// `Workspace::rebalance_weights` and `add_tiled` exist to keep out of the tree.
+/// `Workspace::repair_degenerate_column_widths` and `add_tiled` exist to keep out of the tree.
 #[inline]
 pub(super) fn band_weight(weight: f32) -> f32 {
     if weight.is_nan() {

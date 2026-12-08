@@ -1814,7 +1814,7 @@ mod proptests {
             let mon = &mut monitors[0];
             let fs = fs_ctx(clients, mon.ws(), mon.screen);
             let want = ideal_scroll(mon.ws(), &cfg, mon.workarea, fs);
-            mon.ws_mut().camera.retarget(want);
+            mon.ws_mut().camera.set_offset(want);
         }
 
         assert!(

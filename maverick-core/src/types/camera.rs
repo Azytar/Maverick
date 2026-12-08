@@ -25,10 +25,16 @@ impl Camera {
     /// Move the ribbon to `target`. A non-finite value is refused and the
     /// current offset is kept, so one poisoned calculation cannot scroll the
     /// desktop into the void.
-    pub fn retarget(&mut self, target: f32) {
+    pub fn set_offset(&mut self, target: f32) {
         if target.is_finite() {
             self.position = target;
         }
+    }
+
+    /// Deprecated alias for [`Self::set_offset`].
+    #[deprecated(note = "use Camera::set_offset")]
+    pub fn retarget(&mut self, target: f32) {
+        self.set_offset(target);
     }
 
     /// Park the camera at `pos`, mapping a non-finite value to `0.0` rather

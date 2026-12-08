@@ -300,7 +300,7 @@ pub fn build(spec: &Spec) -> Built {
 
         // A scrolled camera, so projections that depend on the ribbon offset
         // are not all exercised at 0.0.
-        st.monitors[mi].workspaces[0].camera.retarget(120.0);
+        st.monitors[mi].workspaces[0].camera.set_offset(120.0);
     }
 
     // The maximize overlay is presented only on the active workspace of a
