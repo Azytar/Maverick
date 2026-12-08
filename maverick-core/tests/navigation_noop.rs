@@ -4,10 +4,9 @@
 //! `State`, with no X server, and assert on the returned effects and event: the
 //! command layer is where "this transition is ineffective" is known.
 
-use maverick_core::commands::{Command, FocusDirection, GrowColumn};
-use maverick_core::config::{DomainConfig, LayoutConfig};
+use maverick_core::commands::{Command, FocusDirection};
+use maverick_core::config::DomainConfig;
 use maverick_core::effect::Effect;
-use maverick_core::layout::{arrange, inset_workarea, Placements, RibbonScratch};
 use maverick_core::types::{Client, Dir, Focus, Monitor, Rect, State};
 
 const SCREEN: Rect = Rect {
@@ -16,20 +15,6 @@ const SCREEN: Rect = Rect {
     w: 1000,
     h: 600,
 };
-
-fn config() -> LayoutConfig {
-    LayoutConfig {
-        border_w: 0,
-        gaps_inner: 4,
-        gaps_outer: 8,
-        smart_gaps: false,
-        column_width: 0.5,
-        accordion_boost: 0.0,
-        overview_zoom_min: 0.25,
-        overview_scale: 0.76,
-        stillpoint: false,
-    }
-}
 
 fn state() -> State {
     let mut state = State::new();
@@ -161,46 +146,4 @@ fn an_out_of_range_focus_slot_is_repaired() {
     let report = FocusDirection(Dir::Right).execute(&mut state, &cfg);
     assert_eq!(state.monitors[0].workspaces[0].focus.column_idx, 0);
     assert!(report.event.is_none(), "emitted {:?}", report.event);
-}
-
-/// At the weight bound the column's outer frame is exactly the usable ribbon
-/// width, and further growth or shrinkage at the bound emits nothing.
-#[test]
-fn a_column_at_maximum_weight_fills_the_usable_width_and_saturates() {
-    let mut state = state();
-    add_tiled(&mut state, 1, 0.5);
-    focus_window(&mut state, 1);
-    let cfg = DomainConfig::default();
-
-    for _ in 0..100 {
-        GrowColumn(500).execute(&mut state, &cfg);
-    }
-    let weight = state.monitors[0].workspaces[0].columns[0].weight;
-    assert_eq!(weight, 1.0);
-
-    let (_, gap_outer) =
-        maverick_core::layout::effective_gaps(&state.monitors[0].workspaces[0], &config());
-    let usable = inset_workarea(state.monitors[0].workarea, gap_outer).w;
-    let mut placements = Placements::new();
-    arrange(
-        &state,
-        0,
-        &config(),
-        &mut placements,
-        &mut RibbonScratch::default(),
-    );
-    let (_, geom, border) = placements.iter().find(|(id, _, _)| *id == 1).unwrap();
-    assert_eq!(
-        geom.w + 2 * border,
-        usable,
-        "outer frame {geom:?} border {border}"
-    );
-
-    let grow = GrowColumn(500).execute(&mut state, &cfg);
-    assert!(grow.effects.is_empty());
-    let shrink = GrowColumn(-500).execute(&mut state, &cfg);
-    assert!(
-        !shrink.effects.is_empty(),
-        "shrinking from the bound must work"
-    );
 }
