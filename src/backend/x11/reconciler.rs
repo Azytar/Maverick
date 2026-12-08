@@ -103,8 +103,10 @@ pub struct AppliedState {
 pub(crate) fn wire_geometry(geom: Rect, bw: u32) -> (Rect, u32) {
     (
         Rect::new(
-            geom.x,
-            geom.y,
+            // ConfigureWindow takes an INT16 origin; saturate so a window far
+            // offscreen cannot wrap back into the visible ribbon.
+            geom.x.clamp(i32::from(i16::MIN), i32::from(i16::MAX)),
+            geom.y.clamp(i32::from(i16::MIN), i32::from(i16::MAX)),
             geom.w.clamp(1, u16::MAX as u32),
             geom.h.clamp(1, u16::MAX as u32),
         ),
@@ -1300,6 +1302,17 @@ mod tests {
                  would see a change and re-emit"
             );
         }
+    }
+
+    #[test]
+    fn distant_origins_saturate_and_reconcile_only_once() {
+        let mut applied = AppliedState::default();
+        let desired = Rect::new(-66_772, i32::MAX, 1904, 784);
+        let expected = Rect::new(i32::from(i16::MIN), i32::from(i16::MAX), 1904, 784);
+        assert_eq!(applied.diff(1, desired, 3, false), Some((expected, 3)));
+        assert_eq!(applied.windows[&1].rect, expected);
+        assert_eq!(applied.diff(1, desired, 3, false), None);
+        assert_eq!(applied.diff(1, expected, 3, false), None);
     }
 
     /// The convergence property behind the one above, stated on the cycle rather
