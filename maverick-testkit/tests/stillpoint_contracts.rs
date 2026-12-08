@@ -10,6 +10,8 @@ use maverick_testkit::client::{self, ClientSpec, TestResult};
 use maverick_testkit::oracle;
 use maverick_testkit::scenario::Scenario;
 use maverick_testkit::sentinel::{Change, Profile, SentinelClient, SentinelEvent, SentinelSpec};
+use maverick_testkit::{Deadline, WaitError};
+use std::time::Duration;
 use x11rb::protocol::xproto::{ConnectionExt as _, GetGeometryReply, Window};
 
 const SUPER_L: u32 = 0xffeb;
@@ -653,5 +655,65 @@ fn camera_campaign_records_each_transition() -> TestResult<()> {
     );
     assert!(moved > 0, "the campaign never moved the camera");
     assert!(immobile > 0, "the campaign never kept the camera still");
+    Ok(())
+}
+
+/// Send the reload chord until its observable effect lands. A passive-grab
+/// rebuild can swallow one synthetic chord; the retry is bounded and still
+/// fails when reload never applies. Human chords are far outside that window.
+fn reload_until(scenario: &Scenario, win: Window, min_y: i32) -> TestResult<()> {
+    for _ in 0..5 {
+        scenario.chord(RELOAD)?;
+        match Deadline::new(Duration::from_secs(2)).poll("reload applies", || {
+            let geometry = oracle::geometry(scenario.connection(), win)?;
+            Ok(if i32::from(geometry.y) >= min_y {
+                Some(())
+            } else {
+                None
+            })
+        }) {
+            Ok(()) => return Ok(()),
+            Err(WaitError::Timeout(_)) => continue,
+            Err(WaitError::Probe(error)) => return Err(error),
+        }
+    }
+    Err("reload did not apply after five chords".into())
+}
+
+/// S18d: two consecutive reloads in one session each apply their own file.
+/// The gap change proves which file won; the policy flip is read on the next
+/// eligible move. A chord lost to a grab rebuild is retried, not ignored.
+#[test]
+#[ignore = "requires Xvfb and a release Maverick binary"]
+fn s18d_two_consecutive_reloads_each_apply() -> TestResult<()> {
+    let (scenario, mut sentinel) = eligible(true, 0)?;
+    assert_eq!(
+        ping_pong(&mut sentinel, &scenario)?,
+        0,
+        "STILLPOINT was not active"
+    );
+
+    scenario.write_config(&config(false, 16))?;
+    scenario.chord(RELOAD)?;
+    scenario.wait("the first reload applies", |connection| {
+        let geometry = oracle::geometry(connection, sentinel.window())?;
+        Ok(if geometry.y >= 16 { Some(()) } else { None })
+    })?;
+    activate(&scenario, sentinel.window())?;
+    sentinel.checkpoint()?;
+    assert!(
+        ping_pong(&mut sentinel, &scenario)? > 0,
+        "the first reload did not switch to Scroll"
+    );
+
+    scenario.write_config(&config(true, 24))?;
+    reload_until(&scenario, sentinel.window(), 24)?;
+    activate(&scenario, sentinel.window())?;
+    sentinel.checkpoint()?;
+    assert_eq!(
+        ping_pong(&mut sentinel, &scenario)?,
+        0,
+        "the second reload did not re-enable STILLPOINT"
+    );
     Ok(())
 }
