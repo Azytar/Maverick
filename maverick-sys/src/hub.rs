@@ -296,8 +296,8 @@ struct Inner {
     wake_write: Mutex<std::os::unix::net::UnixStream>,
     /// Latest state snapshot as JSON, published by the WM.
     state: Mutex<String>,
-    /// Live `subscribe` sinks. Dead ones are pruned on the next `emit`.
-    subscribers: Mutex<Vec<SyncSender<String>>>,
+    /// Live `subscribe` sinks. Socket handlers unregister on exit.
+    subscribers: Mutex<Vec<Subscriber>>,
     /// Subscriber messages dropped because a queue was full. Control-plane
     /// observability only: incremented on drop (rare), read by tests/tools.
     /// `Relaxed` is enough — an approximate count is fine.
@@ -317,6 +317,33 @@ struct Inner {
 pub(crate) struct CommandReply<'a> {
     gate: Option<MutexGuard<'a, ()>>,
     hub: &'a ControlHub,
+}
+
+/// One `subscribe` sink. `stream` ties it to the socket handler that owns it so
+/// the registration is released when that handler exits, not only when the next
+/// event happens to notice a disconnected queue.
+struct Subscriber {
+    sender: SyncSender<String>,
+    stream: Option<Arc<()>>,
+}
+
+/// Owns a stream-backed subscriber registration for the lifetime of its handler.
+pub(crate) struct StreamRegistration<'a> {
+    stream: Arc<()>,
+    hub: &'a ControlHub,
+}
+
+impl Drop for StreamRegistration<'_> {
+    fn drop(&mut self) {
+        if let Ok(mut subscribers) = self.hub.inner.subscribers.lock() {
+            subscribers.retain(|subscriber| {
+                subscriber
+                    .stream
+                    .as_ref()
+                    .is_none_or(|stream| !Arc::ptr_eq(stream, &self.stream))
+            });
+        }
+    }
 }
 
 impl Drop for CommandReply<'_> {
@@ -541,7 +568,10 @@ impl ControlHub {
     pub fn subscribe(&self) -> Receiver<String> {
         let (tx, rx) = sync_channel(SUB_CAP);
         if let Ok(mut subs) = self.inner.subscribers.lock() {
-            subs.push(tx);
+            subs.push(Subscriber {
+                sender: tx,
+                stream: None,
+            });
         }
         rx
     }
@@ -557,13 +587,33 @@ impl ControlHub {
     /// A poisoned list counts as full — it never admits an unbounded number of
     /// sinks.
     pub fn try_subscribe(&self, max: usize) -> Option<Receiver<String>> {
-        let (tx, rx) = sync_channel(SUB_CAP);
+        self.try_register_subscriber(max, None)
+    }
+
+    /// Like [`Self::try_subscribe`], but the returned registration unregisters
+    /// the sink when dropped. A socket handler holds it for the whole stream so
+    /// an idle disconnect does not leave a stale subscriber behind.
+    pub(crate) fn try_subscribe_stream(
+        &self,
+        max: usize,
+    ) -> Option<(Receiver<String>, StreamRegistration<'_>)> {
+        let stream = Arc::new(());
+        let receiver = self.try_register_subscriber(max, Some(Arc::clone(&stream)))?;
+        Some((receiver, StreamRegistration { stream, hub: self }))
+    }
+
+    fn try_register_subscriber(
+        &self,
+        max: usize,
+        stream: Option<Arc<()>>,
+    ) -> Option<Receiver<String>> {
         let mut subs = self.inner.subscribers.lock().ok()?;
         if subs.len() >= max {
             return None;
         }
-        subs.push(tx);
-        Some(rx)
+        let (sender, receiver) = sync_channel(SUB_CAP);
+        subs.push(Subscriber { sender, stream });
+        Some(receiver)
     }
 
     /// Drain all pending commands. Called once per event-loop iteration on the
@@ -619,14 +669,16 @@ impl ControlHub {
     pub fn emit(&self, line: impl Into<String>) {
         let line = line.into();
         if let Ok(mut s) = self.inner.subscribers.lock() {
-            s.retain(|tx| match tx.try_send(line.clone()) {
-                Ok(()) => true,
-                Err(TrySendError::Full(_)) => {
-                    self.inner.dropped.fetch_add(1, Ordering::Relaxed);
-                    true
-                }
-                Err(TrySendError::Disconnected(_)) => false,
-            });
+            s.retain(
+                |subscriber| match subscriber.sender.try_send(line.clone()) {
+                    Ok(()) => true,
+                    Err(TrySendError::Full(_)) => {
+                        self.inner.dropped.fetch_add(1, Ordering::Relaxed);
+                        true
+                    }
+                    Err(TrySendError::Disconnected(_)) => false,
+                },
+            );
         }
     }
 

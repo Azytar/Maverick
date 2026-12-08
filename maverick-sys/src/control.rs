@@ -826,10 +826,11 @@ fn handle_conn(
             // registration share one critical section. Reading the count first
             // and registering afterwards would let concurrent connections each
             // pass a stale check and take more than the cap allows.
-            match hub.try_subscribe(MAX_SUBSCRIBERS) {
-                Some(rx) => {
-                    let _ = writer.write_all(b"ok subscribe\n");
-                    stream_events(&mut writer, rx, stop);
+            match hub.try_subscribe_stream(MAX_SUBSCRIBERS) {
+                Some((rx, _registration)) => {
+                    if writer.write_all(b"ok subscribe\n").is_ok() {
+                        stream_events(&mut writer, rx, stop);
+                    }
                 }
                 None => {
                     let _ = writer.write_all(b"error subscribe: too many subscribers\n");
@@ -1656,12 +1657,25 @@ fn stream_events(
                 let _ = writer.flush();
             }
             Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {
-                // Periodic wake so we can notice `stop` / a dead socket.
-                continue;
+                if subscriber_hung_up(writer) {
+                    break;
+                }
             }
             Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => break,
         }
     }
+}
+
+fn subscriber_hung_up(stream: &UnixStream) -> bool {
+    use rustix::event::{poll, PollFd, PollFlags, Timespec};
+
+    // A client may close its write half after subscribing and still receive
+    // events. Poll the hangup flags without requesting read readiness.
+    let mut fds = [PollFd::new(stream, PollFlags::empty())];
+    poll(&mut fds, Some(&Timespec::default())).is_ok()
+        && fds[0]
+            .revents()
+            .intersects(PollFlags::HUP | PollFlags::ERR | PollFlags::NVAL)
 }
 
 /// Convenience: build the identity JSON for `info` (mirrors `identity::write_meta`).
@@ -2482,6 +2496,53 @@ mod tests {
     const RACE_ATTEMPTS: usize = MAX_CONCURRENT * 2;
     // Rounds of simultaneous attempts; the cap must hold in every one.
     const RACE_ROUNDS: usize = 8;
+
+    #[test]
+    fn idle_subscriber_disconnect_releases_registration_without_events() {
+        use super::*;
+        use std::io::{BufRead, BufReader, Write};
+
+        let (mut peer, connection) = UnixStream::pair().expect("socket pair");
+        peer.set_read_timeout(Some(Duration::from_secs(2)))
+            .expect("subscriber timeout");
+        let hub = ControlHub::new();
+        let stop = Arc::new(AtomicBool::new(false));
+        let (finished, completion) = std::sync::mpsc::sync_channel(1);
+        let handler = {
+            let hub = hub.clone();
+            let stop = stop.clone();
+            thread::spawn(move || {
+                handle_conn(connection, "idle-subscription-test", "{}", &hub, &stop);
+                let _ = finished.send(());
+            })
+        };
+
+        peer.write_all(b"subscribe\n").expect("subscribe");
+        let mut peer = BufReader::new(peer);
+        let mut reply = String::new();
+        peer.read_line(&mut reply).expect("subscribe receipt");
+        assert_eq!(reply, "ok subscribe\n");
+        assert_eq!(hub.subscriber_count(), 1);
+        drop(peer);
+
+        let result = completion.recv_timeout(Duration::from_secs(2));
+        stop.store(true, ORD);
+        handler.join().expect("subscriber handler");
+        result.expect("disconnected handler exits without an event or server shutdown");
+        assert_eq!(hub.subscriber_count(), 0);
+    }
+
+    #[test]
+    fn subscriber_hangup_preserves_write_half_closed_peer() {
+        use super::*;
+
+        let (peer, connection) = UnixStream::pair().expect("socket pair");
+        peer.shutdown(std::net::Shutdown::Write)
+            .expect("close write half");
+        assert!(!subscriber_hung_up(&connection));
+        drop(peer);
+        assert!(subscriber_hung_up(&connection));
+    }
 
     #[test]
     fn subscribe_cap_holds_under_concurrent_registration() {
