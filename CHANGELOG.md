@@ -58,8 +58,18 @@ before it makes no compatibility promise.
   shrinks the tiles — and is read once, on entry, by
   `layout::overview_entry_scale_for`. `general.overview_zoom_min` keeps its
   documented meaning as the floor below which the entry scale does not go.
+- Opt-in STILLPOINT camera policy (`[general] stillpoint = true`). When the
+  focused column is already visible the camera stays still; otherwise it moves
+  by the minimum needed to bring the column into view. The default remains the
+  Scroll centering policy, and Overview, fullscreen and View switches keep
+  their own camera paths.
 
 ### Fixed
+
+- Focus navigation that lands on the already focused window (a single column,
+  a repeated focus, a one-window focus stack) no longer emits unfocus, focus,
+  arrange or a `FocusChanged` event with equal endpoints. A camera displaced by
+  another command is still settled, with only the arrange that projection owes.
 
 - The stacking regression gives Xvfb its own bounded startup deadline, handles
   partial readiness records and early exits, and preserves the original failure

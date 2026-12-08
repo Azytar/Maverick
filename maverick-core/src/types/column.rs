@@ -20,7 +20,7 @@ use super::*;
 ///
 /// - `weight` is finite and within `[0.05, 1.0]`; repaired by
 ///   `Workspace::rebalance_weights`, and kept inside the band by
-///   [`band_weight`] on every path that derives a weight from another one.
+///   `band_weight` on every path that derives a weight from another one.
 /// - `focused < windows.len()` when non-empty.
 #[derive(Debug, Clone)]
 pub struct Column {

@@ -30,12 +30,12 @@ pub type WindowId = u32;
 ///
 /// # Invariants
 ///
-/// - **Monotonic and never reused.** [`Carousel::mint`] hands out strictly
+/// - **Monotonic and never reused.** `Carousel::mint` hands out strictly
 ///   increasing values for the lifetime of a monitor and never repeats one, so a
 ///   deleted View's id can never name a later View. This is why membership can
 ///   be keyed by id: a stale `Client::workspace` is *detectable* instead of
 ///   silently re-pointing at whichever View inherited the old position.
-/// - **Per-monitor scope.** Each monitor owns a [`Carousel`] and therefore its
+/// - **Per-monitor scope.** Each monitor owns a `Carousel` and therefore its
 ///   own id space, exactly as each monitor owns its own `Vec<Workspace>`. The
 ///   composite `(monitor, ViewId)` is a client's placement coordinate, the direct
 ///   analogue of the positional `(monitor, workspace index)` pair it replaces.

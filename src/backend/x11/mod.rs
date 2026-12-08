@@ -286,7 +286,7 @@ pub struct WindowManager {
     /// override must survive a reload, not be silently replaced by the
     /// XDG default.
     config_path: Option<PathBuf>,
-    /// Original command-line arguments (excluding argv[0]) captured at startup.
+    /// Original command-line arguments (excluding `argv[0]`) captured at startup.
     /// `restart` re-execs with these EXACTLY, so the new instance reuses the
     /// same --config/--name/--replace instead of silently falling back to
     /// XDG/defaults.

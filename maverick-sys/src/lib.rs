@@ -13,21 +13,21 @@
 //!
 //! What is not owned: the X11 connection fd passed to [`wait_readable_fds`], the
 //! terminal fds touched by [`detach_from_terminal`], and the WM state itself
-//! (the control channel only queues commands via [`ControlHub`]).
+//! (the control channel only queues commands via `ControlHub`).
 //!
 //! Submodules:
-//! - [`control`] — per-session `UnixListener` at [`identity::sock_path`],
+//! - `control` — per-session `UnixListener` at `identity::sock_path`,
 //!   line-based protocol (`ping`/`identify`/`state`/`dispatch`/`quit`/
 //!   `restart`/`reload`/`subscribe`/`query`), background accept thread, talks
-//!   to the WM only through [`hub::ControlHub`].
-//! - [`hub`] — `Arc`/`Mutex`/`mpsc` bridge between the server thread and the
+//!   to the WM only through `hub::ControlHub`.
+//! - `hub` — `Arc`/`Mutex`/`mpsc` bridge between the server thread and the
 //!   single WM thread: command queue, cached state snapshot, and `subscribe`
 //!   event sinks. Cloning is cheap and shares the same queues.
-//! - [`identity`] — [`InstanceInfo`], `session_id` generation, `runtime_dir`/
+//! - `identity` — `InstanceInfo`, `session_id` generation, `runtime_dir`/
 //!   `session_dir`/`sock_path`/`meta_path` (0700, fixed `control.sock` under
 //!   `SUN_LEN`), `/proc/<pid>/stat`/`environ`/`exe` readers, and minimal JSON
 //!   ficha I/O without `serde`.
-//! - [`json`] — canonical `json_escape`/`json_quote`/`json_unescape` plus the
+//! - `json` — canonical `json_escape`/`json_quote`/`json_unescape` plus the
 //!   flat-object codec `scan_object` used by `identity`; single copy, no
 //!   `serde`.
 //!
@@ -40,8 +40,8 @@
 //! and installs `SIGCHLD` (`SIG_DFL` with `SA_NOCLDWAIT|SA_RESTART`) plus the
 //! configured handlers and ignores. Static flags (`QUIT_REQUESTED`,
 //! `NEED_REGRAB`) are written by `extern "C"` trampolines and read by the WM
-//! thread via [`quit_requested`]/[`need_regrab`]. [`ControlServer`] owns the
-//! listener and a `stop` flag; [`ControlHub`] is shared via `Arc` between
+//! thread via [`quit_requested`]/[`need_regrab`]. `ControlServer` owns the
+//! listener and a `stop` flag; `ControlHub` is shared via `Arc` between
 //! server and WM threads. `detach_from_terminal` is called once at startup
 //! before the X connection is opened; [`wait_readable_fds`] is called each
 //! event-loop iteration.
@@ -60,7 +60,7 @@
 //!
 //! # Safety
 //!
-//! There is exactly one disposition primitive, [`install_raw`], so the
+//! There is exactly one disposition primitive, `install_raw`, so the
 //! `sigaction` struct layout, the handler-union member and the `sigemptyset` call
 //! are argued once. It zero-initialises the struct, writes either a
 //! `SIG_DFL`/`SIG_IGN` constant or the address of a permanently-linked
@@ -71,7 +71,7 @@
 //! valid `pollfd`s and treats `EINTR`/errors as wakeups. `detach_from_terminal`
 //! is best-effort, never calls `setsid`, and only redirects stdin/stdout to
 //! `/dev/null` when `isatty(STDIN)` is true. The remaining `unsafe` in this
-//! crate is confined to `getuid`/`getgid` identity reads and to the [`session`]
+//! crate is confined to `getuid`/`getgid` identity reads and to the `session`
 //! process-tree signals, which gate every `kill`/`killpg` on a recorded process
 //! start time so a recycled PID cannot be hit.
 

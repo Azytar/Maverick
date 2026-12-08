@@ -112,6 +112,11 @@ que mantiene a la vista la columna enfocada.
   completamente visible, y se recalcula tras cada cambio en el árbol de columnas,
   así que la cámara nunca puede quedar varada más allá del final de un ribbon más
   corto.
+- `stillpoint = true` sustituye ese centrado por el desplazamiento mínimo: si la
+  columna enfocada ya está completamente visible, la cámara no se mueve; si no,
+  se mueve sólo lo necesario para traerla a la vista. Es opcional, se aplica al
+  layout Scroll y no cambia la cámara de Overview, fullscreen ni el cambio de
+  View.
 - El zoom del viewport (`viewport_zoom`) agranda el ribbon para inspeccionarlo de
   cerca, y `page_snap` mueve la cámara una pantalla cada vez.
 - Overview (`Super+O`, `toggle_overview`, `overview_nav`, `overview_enter`)
@@ -571,6 +576,7 @@ Defaults compilados de las claves `[general]` más relevantes:
 | `honor_initial_state` | `false` | respetar el estado maximizado/fullscreen pedido al mapearse, en lugar de normalizarlo |
 | `auto_workspace_binds` | `true` | generar los atajos de View `Super+<dígito>` |
 | `smart_gaps` | `false` | suprimir los huecos exteriores cuando sólo hay un tile visible |
+| `stillpoint` | `false` | mantener la cámara cuando la columna enfocada ya está visible en vez de recentrarla |
 | `corner_radius` | `0` | radio de esquina del tile en píxeles |
 | `theme` | `catppuccin-mocha` | nombre del tema integrado |
 | `tag_names` | `["1"]` … `["9"]` | etiquetas de View publicadas como `_NET_DESKTOP_NAMES` |

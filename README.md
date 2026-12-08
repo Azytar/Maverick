@@ -103,6 +103,11 @@ focused column in view.
 - `ideal_scroll` derives the camera offset that makes the focused column fully
   visible, and it is recomputed after every change to the column tree, so the
   camera cannot be stranded past the end of a shorter ribbon.
+- `stillpoint = true` replaces that centering with minimum displacement: when
+  the focused column is already fully visible the camera stays exactly where it
+  is, and otherwise it moves only enough to bring the column into view. It is
+  opt-in, applies to the Scroll layout, and leaves Overview, fullscreen and
+  View-switch camera paths unchanged.
 - Viewport zoom (`viewport_zoom`) enlarges client window rectangles, so
   applications receive new dimensions; it does not magnify their content.
   `page_snap` scrolls the camera one screen-width at a time.
@@ -606,6 +611,7 @@ Compiled defaults for the most relevant `[general]` keys:
 | `tag_names` | `["1"]` … `["9"]` | View labels published as `_NET_DESKTOP_NAMES` |
 | `overview_scale` | `0.76` | the scale Overview is entered at; the one view that visibly shrinks the tiles |
 | `overview_zoom_min` | `0.25` | floor for the Overview entry scale: the smallest it may go when the focused tile would not fit even reduced |
+| `stillpoint` | `false` | keep the camera when the focused column is already visible instead of re-centering it |
 
 Other accepted `[general]` keys: `gaps`, `accordion_boost` and `warp_cursor`.
 `border_w` is an alias for `border_width`. Both `overview_scale` and

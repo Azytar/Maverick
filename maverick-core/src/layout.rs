@@ -201,7 +201,7 @@ pub fn effective_gaps(ws: &Workspace, cfg: &LayoutConfig) -> (i32, i32) {
 ///
 /// This is the Scroll (column-ribbon) layout's *only* entry point, and it
 /// consumes exactly one View: the active one, resolved through that monitor's
-/// [`Carousel`]. It therefore knows nothing about the carousel's navigation,
+/// `Carousel`. It therefore knows nothing about the carousel's navigation,
 /// `origin`, creation or removal, IPC, or keybindings, and it never mutates
 /// View membership — it reads `columns` and `floats` and returns geometry.
 /// Floating clients are excluded from tiled input because they live in `floats`
@@ -380,7 +380,7 @@ pub struct RibbonGeomOwned {
 }
 
 /// Convenience wrapper: builds its own scratch. Callers on the per-frame path
-/// should use [`RibbonScratch::ribbon_geom`] with a reused buffer instead.
+/// should use `RibbonScratch::ribbon_geom` with a reused buffer instead.
 pub fn ribbon_geom(
     ws: &Workspace,
     cfg: &LayoutConfig,
@@ -464,7 +464,7 @@ pub fn sanitized_overview_scales(cfg: &LayoutConfig) -> (f32, f32) {
 /// `focused_world_w` is the focused column's logical frame width before the
 /// camera scale, captured on entry or derived from the initial layout, and
 /// `workarea_w` the gap-inset workarea width. Both come from the same table
-/// [`ribbon_geom_into`] builds; see [`overview_entry_scale_for`].
+/// `ribbon_geom_into` builds; see [`overview_entry_scale_for`].
 pub fn overview_entry_scale(cfg: &LayoutConfig, workarea_w: u32, focused_world_w: f32) -> f32 {
     // The target is the point of the mode, so a value that cannot be used at
     // all falls back to the design point rather than to the settled view: an
@@ -694,7 +694,7 @@ pub(crate) fn ribbon_geom_into<'s>(
 }
 
 /// Ceiling for the user-configured border width at the u32→i32 boundary
-/// (see [`effective_border_w`]). Same rationale as [`MAX_CFG_GAP`]: any value
+/// (see `effective_border_w`). Same rationale as [`MAX_CFG_GAP`]: any value
 /// above this already covers any real display, and `2 * MAX_CFG_BORDER` is
 /// `2_000_000`, so the frame reserved on both sides of a row is far inside
 /// `i32`.

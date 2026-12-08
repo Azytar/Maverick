@@ -122,7 +122,7 @@ impl Carousel {
     /// `pos` was removed, where `removed` is its id and `views` is the list
     /// **after** removal.
     ///
-    /// A pointer naming the removed View adopts [`successor`]; any other pointer
+    /// A pointer naming the removed View adopts `successor`; any other pointer
     /// is left alone (it still names an existing View, and its *position* simply
     /// shifted, which is why membership is keyed by id and not by index). Removing
     /// the last View defines the empty state explicitly: both pointers become
