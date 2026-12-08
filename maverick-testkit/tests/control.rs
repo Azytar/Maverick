@@ -259,3 +259,110 @@ fn control_socket_answers_limits_restarts_and_shuts_down() -> TestResult<()> {
         .map_err(|error| format!("{error:?}"))?;
     Ok(())
 }
+
+/// Weighted row actions through the control socket, checked against X11
+/// geometry: the column budget is conserved, a resize is vertical only, and
+/// equalize/reset return to the balanced partition.
+#[test]
+#[ignore = "requires Xvfb and a control-profile release binary"]
+fn row_actions_over_control_conserve_the_column_budget() -> TestResult<()> {
+    use maverick_testkit::oracle;
+
+    let binary = release_wm_binary()?;
+    profile_is_control(&binary)?;
+    let session = session_id();
+    let scenario = Scenario::start_with_args(
+        binary,
+        maverick_testkit::LaboratoryOptions::default(),
+        CONFIG,
+        &["--session-id", &session],
+    )?;
+    let socket = scenario
+        .laboratory()
+        .environment()
+        .runtime()
+        .join("maverick")
+        .join(&session)
+        .join("control.sock");
+    Deadline::new(Duration::from_secs(10))
+        .poll("control socket is created", || {
+            Ok::<_, ()>(socket.exists().then_some(()))
+        })
+        .map_err(|error| format!("{error:?}"))?;
+    let (mut writer, mut reader) = connect(&socket)?;
+
+    let a = scenario.create_managed(&ClientSpec::default())?;
+    let b = scenario.create_managed(&ClientSpec::default())?;
+    let c = scenario.create_managed(&ClientSpec::default())?;
+
+    let geom = |window| -> TestResult<(i16, i16, u16, u16)> {
+        let g = oracle::geometry(scenario.connection(), window)?;
+        Ok((g.x, g.y, g.width, g.height))
+    };
+    let rows = |windows: [u32; 3]| -> TestResult<[(i16, i16, u16, u16); 3]> {
+        Ok([geom(windows[0])?, geom(windows[1])?, geom(windows[2])?])
+    };
+    let balanced = |windows: [u32; 3]| -> TestResult<bool> {
+        let g = rows(windows)?;
+        let max = g.iter().map(|r| r.3).max().unwrap();
+        let min = g.iter().map(|r| r.3).min().unwrap();
+        Ok(max - min <= 1)
+    };
+
+    // The WM drains asynchronously: wait for each observable merge instead of
+    // assuming a round trip means the queued command has run.
+    send(&mut writer, "dispatch collapse_column\n")?;
+    assert!(read_line(&mut reader)?.starts_with("ok"));
+    scenario.wait("two rows share a column", |_| {
+        Ok((geom(b)?.0 == geom(c)?.0).then_some(()))
+    })?;
+    send(&mut writer, "dispatch collapse_column\n")?;
+    assert!(read_line(&mut reader)?.starts_with("ok"));
+    scenario.wait("three rows share a column", |_| {
+        Ok((geom(a)?.0 == geom(b)?.0).then_some(()))
+    })?;
+
+    let before = rows([a, b, c])?;
+    let total: u32 = before.iter().map(|g| u32::from(g.3)).sum();
+    let max = before.iter().map(|g| g.3).max().unwrap();
+    assert!(
+        balanced([a, b, c])?,
+        "uniform rows are not balanced: {before:?}"
+    );
+
+    send(&mut writer, "dispatch resize_row:10\n")?;
+    assert!(read_line(&mut reader)?.starts_with("ok"));
+    scenario.wait("the focused row grows", |_| {
+        Ok((rows([a, b, c])?.iter().map(|g| g.3).max().unwrap() > max).then_some(()))
+    })?;
+    let grown = rows([a, b, c])?;
+    assert_eq!(
+        grown.iter().map(|g| u32::from(g.3)).sum::<u32>(),
+        total,
+        "a row resize changed the column budget: {grown:?}"
+    );
+    for (old, new) in before.iter().zip(&grown) {
+        assert_eq!(
+            old.0, new.0,
+            "a vertical resize moved the camera: {old:?} -> {new:?}"
+        );
+    }
+
+    send(&mut writer, "dispatch equalize_rows\n")?;
+    assert!(read_line(&mut reader)?.starts_with("ok"));
+    scenario.wait("equalize balances every row", |_| {
+        Ok(balanced([a, b, c])?.then_some(()))
+    })?;
+
+    send(&mut writer, "dispatch resize_row:20\n")?;
+    assert!(read_line(&mut reader)?.starts_with("ok"));
+    scenario.wait("a row grows again", |_| {
+        Ok((!balanced([a, b, c])?).then_some(()))
+    })?;
+    send(&mut writer, "dispatch reset_row_height\n")?;
+    assert!(read_line(&mut reader)?.starts_with("ok"));
+    scenario.wait("reset restores the neutral weight", |_| {
+        Ok(balanced([a, b, c])?.then_some(()))
+    })?;
+    Ok(())
+}
