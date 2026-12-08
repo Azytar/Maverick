@@ -207,6 +207,22 @@ const TESTKIT_STACKING: Step = Step {
     ],
 };
 
+const TESTKIT_SENTINEL: Step = Step {
+    label: "native sentinel client contracts",
+    program: "cargo",
+    args: &[
+        "test",
+        "-p",
+        "maverick-testkit",
+        "--test",
+        "sentinel",
+        "--locked",
+        "--",
+        "--ignored",
+        "--test-threads=1",
+    ],
+};
+
 const TESTKIT_LIFECYCLE: Step = Step {
     label: "native lifecycle regressions",
     program: "cargo",
@@ -1066,6 +1082,7 @@ fn run_x11(report: &mut Report) {
     drop(laboratory);
     report.run_step(&TESTKIT_LABORATORY);
     report.run_step(&TESTKIT_STACKING);
+    report.run_step(&TESTKIT_SENTINEL);
 }
 
 fn run_regression(report: &mut Report) {
