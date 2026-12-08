@@ -113,7 +113,7 @@ fn impossible_budget_is_explicit_ordered_and_non_degenerate() {
         10 + overflow,
         "the partition must account for the budget and the overflow"
     );
-    assert!(heights.iter().all(|&h| h > 8 && h > 0), "{heights:?}");
+    assert!(heights.iter().all(|&h| h > 8), "{heights:?}");
 }
 
 #[test]

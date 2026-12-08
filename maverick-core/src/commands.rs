@@ -3006,12 +3006,6 @@ mod row_resize_tests {
         assert!(ResizeRow(10.0).execute(&mut state, &cfg).effects.is_empty());
         assert_eq!(state.clients[&1].row_weight, before);
     }
-}
-
-#[cfg(test)]
-mod column_topology_command_tests {
-    use super::*;
-    use crate::types::{Client, Column, Monitor};
 
     fn state(columns: &[&[u32]]) -> (State, DomainConfig) {
         let mut state = State::new();

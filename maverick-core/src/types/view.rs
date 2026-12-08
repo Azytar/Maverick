@@ -496,19 +496,6 @@ impl Workspace {
     }
 }
 
-#[cfg(test)]
-mod carousel_identity_tests {
-    use super::*;
-
-    #[test]
-    #[should_panic(expected = "ViewId space exhausted")]
-    fn mint_never_reuses_the_last_identifier() {
-        let mut carousel = Carousel::new();
-        carousel.next_id = u32::MAX;
-        let _ = carousel.mint();
-    }
-}
-
 /// Topology edits that move a single tile between columns.
 ///
 /// Unlike [`Workspace::add_tiled`] / `CollapseColumn`, these preserve every
@@ -564,5 +551,17 @@ impl Workspace {
         self.focus.column_idx = target;
         self.leave_overview_image();
         true
+    }
+}
+#[cfg(test)]
+mod carousel_identity_tests {
+    use super::*;
+
+    #[test]
+    #[should_panic(expected = "ViewId space exhausted")]
+    fn mint_never_reuses_the_last_identifier() {
+        let mut carousel = Carousel::new();
+        carousel.next_id = u32::MAX;
+        let _ = carousel.mint();
     }
 }

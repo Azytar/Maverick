@@ -137,23 +137,6 @@ corner_radius = 0
 # key = "Mod4+Control+j"
 # action = "collapse_column"
 
-# Row operations (vertical). These are opt-in examples: no default binding is
-# changed. `resize_row` takes a percentage of the focused row's current weight
-# (positive grows, negative shrinks); `equalize_rows` and `reset_row_height`
-# restore neutral weights. A resize never moves the horizontal camera.
-# [[keybindings]]
-# key = "Mod4+Control+k"
-# action = "resize_row:10"
-# [[keybindings]]
-# key = "Mod4+Control+m"
-# action = "resize_row:-10"
-# [[keybindings]]
-# key = "Mod4+Control+e"
-# action = "equalize_rows"
-# [[keybindings]]
-# key = "Mod4+Control+r"
-# action = "reset_row_height"
-
 # Session — `quit` is the WM's own clean shutdown: no confirmation dialog and
 # no auxiliary process on the quit path.
 # [[keybindings]]
