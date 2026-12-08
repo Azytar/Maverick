@@ -135,6 +135,34 @@ pub fn name(a: &Action) -> &'static str {
     }
 }
 
+impl Action {
+    /// Whether a repeated delivery is a distinct user step rather than a
+    /// duplicate of one discrete intent.
+    ///
+    /// Continuous adjustments (resize, scroll, navigation) are meant to be
+    /// held or pressed in quick succession, so the backend must not apply its
+    /// short duplicate-suppression window to them. Toggles, spawns and
+    /// session commands are the opposite: repeating one would undo or re-run
+    /// a single decision.
+    pub fn is_repeatable(&self) -> bool {
+        matches!(
+            self,
+            Action::FocusDir(_)
+                | Action::MoveDir(_)
+                | Action::FocusMon(_)
+                | Action::MoveMon(_)
+                | Action::GrowCol(_)
+                | Action::GrowColPct(_)
+                | Action::ResizeRow(_)
+                | Action::ViewportZoom(_)
+                | Action::PageSnap(_)
+                | Action::OverviewNav(_)
+                | Action::ViewNext
+                | Action::ViewPrev
+        )
+    }
+}
+
 fn dir_from(s: &str) -> Option<Dir> {
     match s.trim().to_ascii_lowercase().as_str() {
         "left" => Some(Dir::Left),
@@ -752,6 +780,28 @@ mod tests {
                 parse(s).is_none(),
                 "{s:?} must be rejected, not parsed into an action"
             );
+        }
+    }
+
+    #[test]
+    fn continuous_adjustments_repeat_but_discrete_decisions_do_not() {
+        for action in [
+            Action::ResizeRow(10.0),
+            Action::GrowCol(-50),
+            Action::FocusDir(Dir::Left),
+            Action::PageSnap(Dir::Right),
+            Action::ViewportZoom(0.2),
+        ] {
+            assert!(action.is_repeatable(), "{action:?}");
+        }
+        for action in [
+            Action::ToggleFloat,
+            Action::ToggleFullscreen,
+            Action::CollapseColumn,
+            Action::Quit,
+            Action::Spawn(vec!["true".into()]),
+        ] {
+            assert!(!action.is_repeatable(), "{action:?}");
         }
     }
 

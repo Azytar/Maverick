@@ -898,9 +898,16 @@ impl WindowManager {
         };
         crate::work::bump(crate::work::Work::KeysResolved);
 
-        let min_interval = match action {
-            Action::Spawn(_) => std::time::Duration::from_millis(200),
-            _ => std::time::Duration::from_millis(60),
+        // Spawns are expensive and repeat on autorepeat would fork a process
+        // per event. Discrete actions keep a short window so a held key does
+        // not toggle the same state many times. Continuous adjustments are
+        // exempt: consecutive steps are the intended way to resize.
+        let min_interval = if matches!(&action, Action::Spawn(_)) {
+            std::time::Duration::from_millis(200)
+        } else if action.is_repeatable() {
+            std::time::Duration::ZERO
+        } else {
+            std::time::Duration::from_millis(60)
         };
         if let Some(t) = self.last_key_times.get(&key) {
             if t.elapsed() < min_interval {
