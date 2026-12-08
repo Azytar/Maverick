@@ -100,6 +100,10 @@ pub enum Action {
     SetLayout(LayoutKind),
     /// Grow/shrink the focused column by `i32` pixels.
     GrowCol(i32),
+    /// Move the focused tile into the adjacent column in `Dir`.
+    ConsumeWindow(Dir),
+    /// Extract the focused tile into its own column on the `Dir` side.
+    ExpelWindow(Dir),
     /// Grow/shrink the focused row's preferred height by a percentage of its
     /// current weight (`+10` grows, `-10` shrinks). Purely vertical: it never
     /// moves the horizontal camera.

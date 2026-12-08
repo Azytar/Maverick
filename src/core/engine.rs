@@ -18,12 +18,12 @@
 
 use crate::config::Cfg;
 use crate::core::commands::{
-    CollapseColumn, Command, CreateView, EqualizeRows, FocusDirection, FocusMonitor, FocusWindow,
-    GrowColumn, GrowColumnForWindow, KillWindow, MoveResize, MoveToWorkspace, MoveWindow,
-    MoveWindowToMonitor, MoveWindowToWorkspace, NewColumn, NextView, OverviewEnter, OverviewNav,
-    PageSnap, PreviousView, Quit, Reload, RemoveView, ResetRowHeight, ResizeRow, Restart,
-    RestoreLayout, ReturnToOriginView, SetFullscreen, SetLayout, Spawn, ToggleFloat,
-    ToggleFullscreen, ToggleMaximize, ToggleOverview, ViewWorkspace, ViewportZoom,
+    CollapseColumn, Command, ConsumeWindow, CreateView, EqualizeRows, ExpelWindow, FocusDirection,
+    FocusMonitor, FocusWindow, GrowColumn, GrowColumnForWindow, KillWindow, MoveResize,
+    MoveToWorkspace, MoveWindow, MoveWindowToMonitor, MoveWindowToWorkspace, NewColumn, NextView,
+    OverviewEnter, OverviewNav, PageSnap, PreviousView, Quit, Reload, RemoveView, ResetRowHeight,
+    ResizeRow, Restart, RestoreLayout, ReturnToOriginView, SetFullscreen, SetLayout, Spawn,
+    ToggleFloat, ToggleFullscreen, ToggleMaximize, ToggleOverview, ViewWorkspace, ViewportZoom,
 };
 use crate::core::effect::Effect;
 use crate::core::event::{Event, EventBus, EventHandler};
@@ -244,6 +244,8 @@ impl Engine {
                     .map_or(0, |m| m.workarea.w);
                 self.execute(GrowColumn((pct / 100.0 * workarea_w as f32) as i32))
             }
+            Action::ConsumeWindow(dir) => self.execute(ConsumeWindow(dir)),
+            Action::ExpelWindow(dir) => self.execute(ExpelWindow(dir)),
             Action::ResizeRow(pct) => self.execute(ResizeRow(pct)),
             Action::ResetRowHeight => self.execute(ResetRowHeight),
             Action::EqualizeRows => self.execute(EqualizeRows),

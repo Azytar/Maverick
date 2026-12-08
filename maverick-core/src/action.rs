@@ -58,6 +58,8 @@ pub static ACTIONS: &[(&str, ArgKind)] = &[
     ("restore_layout", ArgKind::None),
     ("set_layout", ArgKind::Layout),
     ("grow_col", ArgKind::I32),
+    ("consume_window", ArgKind::Dir),
+    ("expel_window", ArgKind::Dir),
     ("resize_row", ArgKind::F32Opt),
     ("reset_row_height", ArgKind::None),
     ("equalize_rows", ArgKind::None),
@@ -106,6 +108,8 @@ pub fn name(a: &Action) -> &'static str {
         Action::SetLayout(_) => "set_layout",
         Action::GrowCol(_) => "grow_col",
         Action::GrowColPct(_) => "grow_col_pct",
+        Action::ConsumeWindow(_) => "consume_window",
+        Action::ExpelWindow(_) => "expel_window",
         Action::ResizeRow(_) => "resize_row",
         Action::ResetRowHeight => "reset_row_height",
         Action::EqualizeRows => "equalize_rows",
@@ -382,6 +386,14 @@ pub fn parse(input: &str) -> Option<Action> {
             .then(|| arg.parse::<i32>().ok())
             .flatten()
             .map(Action::GrowCol),
+        "consume_window" => has_arg
+            .then(|| dir_from(arg))
+            .flatten()
+            .map(Action::ConsumeWindow),
+        "expel_window" => has_arg
+            .then(|| dir_from(arg))
+            .flatten()
+            .map(Action::ExpelWindow),
         "resize_row" => Some(Action::ResizeRow(
             has_arg
                 .then(|| parse_percent(arg))

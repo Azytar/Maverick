@@ -2121,6 +2121,53 @@ fn focused_tiled_row(state: &State) -> Option<(usize, usize, usize, WindowId)> {
     Some((mi, ws_i, ci, win))
 }
 
+/// Move the focused tile into the adjacent column in `dir`.
+#[derive(Debug, Clone, Copy)]
+pub struct ConsumeWindow(pub Dir);
+
+impl Command for ConsumeWindow {
+    fn execute(&mut self, state: &mut State, cfg: &DomainConfig) -> CommandReport {
+        let none = || CommandReport::new(Vec::new());
+        let Some((mi, ws_i, _, win)) = focused_tiled_row(state) else {
+            return none();
+        };
+        let wa = state.monitors[mi].workarea;
+        if !state.monitors[mi].workspaces[ws_i].consume_window(win, self.0) {
+            return none();
+        }
+        let fs = fs_of(state, mi, ws_i);
+        let ws = &mut state.monitors[mi].workspaces[ws_i];
+        let scroll = follow_scroll(ws, cfg, wa, fs);
+        ws.camera.set_offset(scroll);
+        CommandReport::new(vec![Effect::ArrangeMonitor(mi)])
+    }
+}
+
+/// Extract the focused tile into its own column of the configured width.
+#[derive(Debug, Clone, Copy)]
+pub struct ExpelWindow(pub Dir);
+
+impl Command for ExpelWindow {
+    fn execute(&mut self, state: &mut State, cfg: &DomainConfig) -> CommandReport {
+        let none = || CommandReport::new(Vec::new());
+        let Some((mi, ws_i, _, win)) = focused_tiled_row(state) else {
+            return none();
+        };
+        // A new column takes the configured default width; it never splits a
+        // neighbour's width arbitrarily.
+        let width = cfg.layout().column_width;
+        let wa = state.monitors[mi].workarea;
+        if !state.monitors[mi].workspaces[ws_i].expel_window(win, self.0, width) {
+            return none();
+        }
+        let fs = fs_of(state, mi, ws_i);
+        let ws = &mut state.monitors[mi].workspaces[ws_i];
+        let scroll = follow_scroll(ws, cfg, wa, fs);
+        ws.camera.set_offset(scroll);
+        CommandReport::new(vec![Effect::ArrangeMonitor(mi)])
+    }
+}
+
 /// Resize the focused row by `percent` of its current weight.
 ///
 /// Positive grows, negative shrinks. A single-row column has no surplus to
@@ -2958,5 +3005,79 @@ mod row_resize_tests {
         let before = state.clients[&1].row_weight;
         assert!(ResizeRow(10.0).execute(&mut state, &cfg).effects.is_empty());
         assert_eq!(state.clients[&1].row_weight, before);
+    }
+}
+
+#[cfg(test)]
+mod column_topology_command_tests {
+    use super::*;
+    use crate::types::{Client, Column, Monitor};
+
+    fn state(columns: &[&[u32]]) -> (State, DomainConfig) {
+        let mut state = State::new();
+        let mut mon = Monitor::new(Rect::new(0, 0, 1280, 720), 1);
+        let view = mon.ws().id;
+        for (index, windows) in columns.iter().enumerate() {
+            let mut col = Column::new(0.4 + index as f32 * 0.1);
+            for &win in windows.iter() {
+                state.clients.insert(win, Client::new(win, 0, view));
+                col.windows.push(win);
+            }
+            mon.ws_mut().columns.push(col);
+        }
+        let first = columns
+            .iter()
+            .flat_map(|c| c.iter())
+            .next()
+            .copied()
+            .unwrap_or(1);
+        mon.focused = Some(first);
+        mon.ws_mut().focus.column_idx = 0;
+        state.monitors.push(mon);
+        (state, DomainConfig::default())
+    }
+
+    #[test]
+    fn consume_without_a_neighbour_is_silent() {
+        let (mut state, cfg) = state(&[&[1], &[2]]);
+        assert!(ConsumeWindow(Dir::Left)
+            .execute(&mut state, &cfg)
+            .effects
+            .is_empty());
+    }
+
+    #[test]
+    fn consume_moves_one_tile_and_arranges() {
+        let (mut state, cfg) = state(&[&[1], &[2]]);
+        let report = ConsumeWindow(Dir::Right).execute(&mut state, &cfg);
+        assert_eq!(state.monitors[0].workspaces[0].columns.len(), 1);
+        // Inserted just after the destination column's focused row.
+        assert_eq!(
+            state.monitors[0].workspaces[0].columns[0].windows,
+            vec![2, 1]
+        );
+        assert!(report
+            .effects
+            .iter()
+            .any(|e| matches!(e, Effect::ArrangeMonitor(0))));
+    }
+
+    #[test]
+    fn expel_refuses_a_single_row_and_uses_the_configured_width() {
+        let (mut state, cfg) = state(&[&[1], &[2, 3]]);
+        let single = ExpelWindow(Dir::Right).execute(&mut state, &cfg);
+        assert!(single.effects.is_empty(), "a lone row has nothing to expel");
+
+        state.monitors[0].ws_mut().focus.column_idx = 1;
+        state.monitors[0].focused = Some(2);
+        let width = cfg.layout().column_width;
+        let report = ExpelWindow(Dir::Left).execute(&mut state, &cfg);
+        let ws = &state.monitors[0].workspaces[0];
+        let (ci, _) = ws.index_of_window(2).unwrap();
+        assert_eq!(ws.columns[ci].weight, width);
+        assert!(report
+            .effects
+            .iter()
+            .any(|e| matches!(e, Effect::ArrangeMonitor(0))));
     }
 }

@@ -508,3 +508,61 @@ mod carousel_identity_tests {
         let _ = carousel.mint();
     }
 }
+
+/// Topology edits that move a single tile between columns.
+///
+/// Unlike [`Workspace::add_tiled`] / `CollapseColumn`, these preserve every
+/// surviving column's width: only membership and row order change.
+impl Workspace {
+    /// Clear an Overview image, which describes the pre-edit topology and
+    /// cannot be reused once rows are reordered.
+    fn leave_overview_image(&mut self) {
+        if self.overview {
+            self.overview = false;
+            self.overview_scale = 1.0;
+            self.overview_rects.clear();
+        }
+    }
+
+    /// Move `win` into the adjacent column in `dir`, just after that column's
+    /// focused row. Returns `false` when there is no such neighbour.
+    pub fn consume_window(&mut self, win: WindowId, dir: Dir) -> bool {
+        let Some((source, _)) = self.index_of_window(win) else {
+            return false;
+        };
+        let target = match dir {
+            Dir::Left if source > 0 => source - 1,
+            Dir::Right if source + 1 < self.columns.len() => source + 1,
+            _ => return false,
+        };
+        // Resolve insertion before removing a column shifts its index.
+        let row = (self.columns[target].focused + 1).min(self.columns[target].windows.len());
+        let removed_column = self.columns[source].windows.len() == 1;
+        self.remove_window(win);
+        let target = target - usize::from(removed_column && source < target);
+        self.columns[target].windows.insert(row, win);
+        self.columns[target].focused = row;
+        self.focus.column_idx = target;
+        self.leave_overview_image();
+        true
+    }
+
+    /// Extract `win` into its own column of `width` on the `dir` side.
+    /// Refused when `win` is alone in its column or `dir` is not horizontal.
+    pub fn expel_window(&mut self, win: WindowId, dir: Dir, width: f32) -> bool {
+        let Some((source, _)) = self.index_of_window(win) else {
+            return false;
+        };
+        if self.columns[source].windows.len() < 2 || !matches!(dir, Dir::Left | Dir::Right) {
+            return false;
+        }
+        self.remove_window(win);
+        let target = source + usize::from(dir == Dir::Right);
+        let mut column = Column::new(band_weight(width));
+        column.windows.push(win);
+        self.columns.insert(target, column);
+        self.focus.column_idx = target;
+        self.leave_overview_image();
+        true
+    }
+}
