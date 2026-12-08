@@ -140,6 +140,19 @@ mod poll_timeout_tests {
     use super::*;
 
     #[test]
+    fn a_negative_descriptor_is_ignored() {
+        use std::io::Write;
+        use std::os::fd::AsRawFd;
+
+        let timeout = Some(std::time::Duration::ZERO);
+        assert!(!wait_readable_fds(&[-1], timeout));
+
+        let (read, mut write) = std::os::unix::net::UnixStream::pair().unwrap();
+        write.write_all(b"x").unwrap();
+        assert!(wait_readable_fds(&[-1, read.as_raw_fd()], timeout));
+    }
+
+    #[test]
     fn waits_on_every_descriptor_without_restricting_the_public_slice_size() {
         use std::io::Write;
         use std::os::fd::AsRawFd;
@@ -568,6 +581,9 @@ fn wait_fds(
     let mut pfds: Vec<rustix::event::PollFd<'_>> = fds
         .iter()
         .copied()
+        // `poll(2)` ignores negative descriptors; `borrow_raw` would instead
+        // assume a valid open descriptor. Drop them to keep the borrow sound.
+        .filter(|fd| *fd >= 0)
         .chain(signal.map(AsRawFd::as_raw_fd))
         // SAFETY: every descriptor here is one the caller is already holding
         // open and passes in solely to be waited on, and the borrow does not
