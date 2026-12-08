@@ -1956,9 +1956,18 @@ impl WindowManager {
             }
         }
 
+        let keymap = build_keymap(&cfg);
+        let rebind = keymap != self.keymap;
         self.engine.cfg = cfg;
-        self.keymap = build_keymap(&self.engine.cfg);
-        self.grab_keys()?;
+        // A reload that leaves the keybindings untouched must not rebuild or
+        // regrab the keymap: `grab_keys` ungrabs everything first, and a chord
+        // arriving in that window is delivered to whatever has the focus
+        // instead of the WM, so it is silently lost. Rebinding is only owed
+        // when the resolved map actually changed.
+        if rebind {
+            self.keymap = keymap;
+            self.grab_keys()?;
+        }
 
         // Republish EWMH desktop state for external bars/taskbars. Only the
         // count/names need a refresh here — `_NET_CURRENT_DESKTOP` must NOT be
