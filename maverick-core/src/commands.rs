@@ -2111,20 +2111,27 @@ impl Command for GrowColumnForWindow {
 
 /// The focused tiled client and the column that holds it, if any.
 ///
+/// Resolved from `Monitor::focused`, the single logical focus, and not from the
+/// workspace cursor (`focus.column_idx` / `Column::focused`): the two diverge
+/// whenever the focused window is a float or lives on another View, and acting
+/// on the cursor would then resize a tile the user never selected. The cursor
+/// is only used to locate the focused window inside its own column.
+///
 /// Excludes floating, fullscreen and maximized windows: their geometry is
 /// owned by another presentation path, so a row-height change would be a
 /// silent no-op dressed as success.
 fn focused_tiled_row(state: &State) -> Option<(usize, usize, usize, WindowId)> {
-    let mi = state.sel_mon;
-    let ws_i = state.monitors.get(mi)?.active_index();
-    let ws = &state.monitors[mi].workspaces[ws_i];
-    let ci = ws.focus.column_idx.min(ws.columns.len().checked_sub(1)?);
-    let col = &ws.columns[ci];
-    let win = col.windows.get(col.focused).copied()?;
+    let win = state.monitors.get(state.sel_mon)?.focused?;
     let client = state.clients.get(&win)?;
     if client.is_float() || client.is_fullscreen() || client.is_maximized() {
         return None;
     }
+    // The focus slot is a logical pointer and can name a window placed on
+    // another monitor or View; operate on the window's own placement.
+    let mi = client.monitor;
+    let ws_i = state.monitors.get(mi)?.view_index(client.workspace)?;
+    let ws = &state.monitors[mi].workspaces[ws_i];
+    let (ci, _) = ws.index_of_window(win)?;
     Some((mi, ws_i, ci, win))
 }
 
@@ -3010,6 +3017,28 @@ mod row_resize_tests {
             .flags
             .set(WinFlags::FLOAT);
         let before = state.clients[&1].row_weight;
+        assert!(ResizeRow(10.0).execute(&mut state, &cfg).effects.is_empty());
+        assert_eq!(state.clients[&1].row_weight, before);
+    }
+
+    #[test]
+    fn a_focused_float_never_resizes_the_tile_behind_the_cursor() {
+        let (mut state, cfg) = state_with_rows(&[1.0, 1.0]);
+        // Make 2 a float and focus it, while the workspace cursor still names
+        // row 0 of the remaining column. The command must follow the focus.
+        state.monitors[0].ws_mut().remove_window(2);
+        state.monitors[0].ws_mut().floats.push(2);
+        state
+            .clients
+            .get_mut(&2)
+            .unwrap()
+            .flags
+            .set(WinFlags::FLOAT);
+        state.monitors[0].focused = Some(2);
+        state.monitors[0].ws_mut().focus.column_idx = 0;
+        state.monitors[0].ws_mut().columns[0].focused = 0;
+        let before = state.clients[&1].row_weight;
+
         assert!(ResizeRow(10.0).execute(&mut state, &cfg).effects.is_empty());
         assert_eq!(state.clients[&1].row_weight, before);
     }
