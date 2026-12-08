@@ -248,6 +248,29 @@ to clients.
 
 ---
 
+## Restart handoff
+
+A re-exec of the same binary carries the logical layout through a transient
+root-window property, read once and deleted before the new image starts
+(`src/backend/x11/restart.rs`). The stream is versioned and length-checked; the
+optional trailing `ROWW` section stores only non-default row weights, so a
+session that never used them encodes byte-for-byte like the historical format.
+
+Recovery is deliberately one-directional and safe:
+
+- A corrupt, truncated or inconsistent snapshot fails `RestartState::decode`;
+  the backend logs the rejection and adopts the surviving windows normally.
+  No partial layout is applied.
+- An older binary does not know `ROWW`. Its reader consumes the historical
+  stream and rejects the non-empty trailing section rather than misreading it,
+  so a downgrade lands on the same "adopt windows normally" path. The session
+  keeps its windows; it loses only the saved layout and row weights.
+- Clients that closed or opened during the exec are reconciled against the
+  live window set, and `apply` re-derives focus rather than trusting a stale
+  id.
+
+---
+
 ## Deliberate non-goals
 
 - **No desktop compositor.** Overview owns only temporary window images;

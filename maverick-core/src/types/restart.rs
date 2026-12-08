@@ -567,6 +567,79 @@ mod tests {
     }
 
     #[test]
+    fn row_weight_extension_rejects_every_unusable_weight() {
+        let original = layout();
+        let words = RestartState::encode(&original).unwrap();
+        for bits in [
+            f32::NAN.to_bits(),
+            f32::INFINITY.to_bits(),
+            f32::NEG_INFINITY.to_bits(),
+            0.0f32.to_bits(),
+            (-1.0f32).to_bits(),
+        ] {
+            let mut bad = words.clone();
+            bad.extend([ROW_WEIGHT_MARKER, 1, 1, bits]);
+            assert!(
+                RestartState::decode(&bad).is_none(),
+                "weight bits {bits:#x} must be rejected"
+            );
+        }
+        let mut truncated = words.clone();
+        truncated.extend([ROW_WEIGHT_MARKER, 1, 1]);
+        assert!(RestartState::decode(&truncated).is_none());
+    }
+
+    #[test]
+    fn floating_and_fullscreen_clients_keep_weights_across_restart() {
+        let mut original = layout();
+        // 1 is a tiled fullscreen, 3 is a floating maximized window.
+        original.clients.get_mut(&1).unwrap().set_row_weight(3.0);
+        original.clients.get_mut(&3).unwrap().set_row_weight(0.5);
+        let snapshot = RestartState::decode(&RestartState::encode(&original).unwrap()).unwrap();
+        let mut fresh = adopted(&snapshot, &original);
+        assert_eq!(fresh.clients[&1].row_weight, 3.0);
+        assert_eq!(fresh.clients[&3].row_weight, 0.5);
+        assert!(fresh.clients[&1].is_fullscreen());
+        assert!(fresh.clients[&3].is_float());
+        snapshot.apply(&mut fresh, 0.6);
+        fresh.check_invariants().unwrap();
+        assert_eq!(fresh.clients[&1].row_weight, 3.0);
+        assert_eq!(fresh.clients[&3].row_weight, 0.5);
+    }
+
+    #[test]
+    fn repeated_restart_is_a_fixed_point() {
+        let mut original = layout();
+        original.clients.get_mut(&1).unwrap().set_row_weight(2.5);
+        original.clients.get_mut(&5).unwrap().set_row_weight(0.25);
+        let mut words = RestartState::encode(&original).unwrap();
+        for round in 0..4 {
+            let snapshot = RestartState::decode(&words).unwrap();
+            let mut fresh = adopted(&snapshot, &original);
+            snapshot.apply(&mut fresh, 0.6);
+            fresh.check_invariants().unwrap();
+            let again = RestartState::encode(&fresh).unwrap();
+            assert_eq!(again, words, "restart {round} changed the snapshot");
+            words = again;
+        }
+    }
+
+    #[test]
+    fn the_row_weight_section_is_trailing_and_self_describing() {
+        // An older reader consumes the historical stream and rejects any
+        // remaining word. Two non-default weights must therefore account for
+        // exactly the marker, the count and one (window, bits) pair each.
+        let mut original = layout();
+        let legacy = RestartState::encode(&original).unwrap();
+        original.clients.get_mut(&1).unwrap().set_row_weight(2.0);
+        original.clients.get_mut(&5).unwrap().set_row_weight(0.5);
+        let extended = RestartState::encode(&original).unwrap();
+        assert_eq!(extended.len(), legacy.len() + 2 + 2 * 2);
+        assert_eq!(&extended[..legacy.len()], &legacy[..]);
+        assert_eq!(extended[legacy.len()], ROW_WEIGHT_MARKER);
+    }
+
+    #[test]
     fn malformed_handoffs_are_rejected_before_state_is_applied() {
         let mut original = layout();
         let words = RestartState::encode(&original).unwrap();
