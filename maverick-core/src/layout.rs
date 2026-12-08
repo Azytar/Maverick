@@ -809,28 +809,35 @@ pub fn arrange_columns(
         let inner_w = ((col_w_world * alpha) - 2.0 * bw as f32).max(1.0) as u32;
         // Only the (n-1) gaps *between* rows are reserved; top/bottom edges
         // sit flush with `wa`. Vertical also scales by `alpha` in Overview.
-        // Clamp the vertical gap so the windows always have at least 1px of
-        // vertical space, preventing `total_h` from going negative and
-        // pushing windows entirely out of the workarea.
-        let max_total_gaps = (wa.h as f32 - n as f32).max(0.0);
-        let max_gap = if n > 1 {
-            max_total_gaps / (n as f32 - 1.0)
-        } else {
-            0.0
-        };
-        let gap_f_v = gap_f.min(max_gap);
-        let total_h = wa.h as f32 - (n as f32 - 1.0) * gap_f_v;
-
-        // Uniform rows: the last row absorbs any remainder so the column always
-        // fills `total_h` exactly; focus never resizes rows. Computed inline
-        // per row rather than collected into a `Vec`, so the per-frame
-        // projection allocates nothing.
-        let base_h = if n > 1 { total_h / n as f32 } else { total_h };
-        let extra_last = if n > 1 {
-            total_h - base_h * n as f32
-        } else {
-            0.0
-        };
+        // The pure allocator reserves borders and one interior pixel per row,
+        // compresses the gap if needed, honours client minima when they fit
+        // and shares the surplus by `Client::row_weight`. It is allocation-free
+        // and yields heights whose sum plus gaps equals `wa.h` (plus an
+        // explicit overflow when even the hard floors cannot fit).
+        let gap_v = gap_f.max(0.0).round().min(u32::MAX as f32) as u32;
+        let mut rows = crate::rows::allocate_row_heights(n, wa.h, gap_v, bw, |ri| {
+            let client = state.clients.get(&col.windows[ri]);
+            let min_height = client.map_or(1, |c| {
+                if c.hints.valid && c.hints.flags & SizeHints::P_MIN_SIZE != 0 {
+                    c.hints.min_h.max(1) as u32
+                } else {
+                    1
+                }
+            });
+            crate::rows::RowSpec::new(client.map_or(1.0, |c| c.effective_row_weight()), min_height)
+        });
+        // When even the hard floors (one interior pixel plus borders per row)
+        // cannot fit, no allocation can keep the stack inside the workarea.
+        // The allocator still reports that overflow; the projection degrades to
+        // the historical one-pixel stride so a window never escapes by more
+        // than one pixel per row. This is a documented impossibility policy,
+        // not a hidden success: `RowAllocation::overflow` remains the truth.
+        let infeasible = rows.overflow() > 0;
+        let gap_f_v = if infeasible { 0.0 } else { rows.gap() as f32 };
+        // Historical floor when nothing fits: rows share the (possibly empty)
+        // budget evenly, so the stack cannot start below the workarea.
+        let infeasible_stride = wa.h as f32 / n as f32;
+        let mut row_top = wa.y as f32;
 
         // Map world coords (workarea px, pre-camera, pre-zoom) into screen
         // coords: scale by `alpha` around the workarea center (cx/cy), then
@@ -843,18 +850,23 @@ pub fn arrange_columns(
         // sequence and make adjacent columns drift apart mid-scroll.
         let screen_col_x = (wa.x as f32 + (world_x - cam) * alpha + cx).round() as i32;
 
-        for (ri, &win) in col.windows.iter().enumerate() {
+        for &win in col.windows.iter() {
             if !state.clients.contains_key(&win) {
                 continue;
             }
 
-            let extra = if n > 1 && ri == n - 1 {
-                extra_last
+            let row_h_world = if infeasible {
+                let _ = rows.next();
+                1.0
             } else {
-                0.0
+                rows.next().unwrap_or(1) as f32
             };
-            let row_h_world = (base_h + extra).max(1.0);
-            let row_y_world = wa.y as f32 + ri as f32 * (base_h + gap_f_v);
+            let row_y_world = row_top;
+            row_top += if infeasible {
+                infeasible_stride
+            } else {
+                row_h_world + gap_f_v
+            };
             let screen_h = (row_h_world * alpha).max(1.0) as u32;
             let screen_y = (wa.y as f32 + (row_y_world - wa.y as f32) * alpha + cy).round() as i32;
 

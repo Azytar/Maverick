@@ -2102,6 +2102,130 @@ impl Command for GrowColumnForWindow {
     }
 }
 
+/// The focused tiled client and the column that holds it, if any.
+///
+/// Excludes floating, fullscreen and maximized windows: their geometry is
+/// owned by another presentation path, so a row-height change would be a
+/// silent no-op dressed as success.
+fn focused_tiled_row(state: &State) -> Option<(usize, usize, usize, WindowId)> {
+    let mi = state.sel_mon;
+    let ws_i = state.monitors.get(mi)?.active_index();
+    let ws = &state.monitors[mi].workspaces[ws_i];
+    let ci = ws.focus.column_idx.min(ws.columns.len().checked_sub(1)?);
+    let col = &ws.columns[ci];
+    let win = col.windows.get(col.focused).copied()?;
+    let client = state.clients.get(&win)?;
+    if client.is_float() || client.is_fullscreen() || client.is_maximized() {
+        return None;
+    }
+    Some((mi, ws_i, ci, win))
+}
+
+/// Resize the focused row by `percent` of its current weight.
+///
+/// Positive grows, negative shrinks. A single-row column has no surplus to
+/// share, so the command is a no-op there rather than storing a preference
+/// that cannot be observed.
+#[derive(Debug, Clone, Copy)]
+pub struct ResizeRow(pub f32);
+
+impl Command for ResizeRow {
+    fn execute(&mut self, state: &mut State, _cfg: &DomainConfig) -> CommandReport {
+        let none = || CommandReport::new(Vec::new());
+        let Some((mi, ws_i, ci, win)) = focused_tiled_row(state) else {
+            return none();
+        };
+        if !self.0.is_finite() {
+            return none();
+        }
+        let factor = 1.0 + self.0 / 100.0;
+        if !(factor.is_finite() && factor > 0.0) {
+            return none();
+        }
+        if state.monitors[mi].workspaces[ws_i].columns[ci]
+            .windows
+            .len()
+            < 2
+        {
+            return none();
+        }
+        let Some(client) = state.clients.get(&win) else {
+            return none();
+        };
+        let old = client.effective_row_weight();
+        let new = (old * factor).clamp(
+            crate::types::Client::MIN_ROW_WEIGHT,
+            crate::types::Client::MAX_ROW_WEIGHT,
+        );
+        if (new - old).abs() <= f32::EPSILON {
+            return none();
+        }
+        if let Some(client) = state.clients.get_mut(&win) {
+            client.set_row_weight(new);
+        }
+        CommandReport::new(vec![Effect::ArrangeMonitor(mi)])
+    }
+}
+
+/// Restore the focused row's preferred height to the neutral default.
+#[derive(Debug, Clone, Copy)]
+pub struct ResetRowHeight;
+
+impl Command for ResetRowHeight {
+    fn execute(&mut self, state: &mut State, _cfg: &DomainConfig) -> CommandReport {
+        let none = || CommandReport::new(Vec::new());
+        let Some((mi, ws_i, ci, win)) = focused_tiled_row(state) else {
+            return none();
+        };
+        let Some(client) = state.clients.get(&win) else {
+            return none();
+        };
+        if (client.effective_row_weight() - 1.0).abs() <= f32::EPSILON {
+            return none();
+        }
+        if let Some(client) = state.clients.get_mut(&win) {
+            client.set_row_weight(1.0);
+        }
+        if state.monitors[mi].workspaces[ws_i].columns[ci]
+            .windows
+            .len()
+            < 2
+        {
+            return none();
+        }
+        CommandReport::new(vec![Effect::ArrangeMonitor(mi)])
+    }
+}
+
+/// Give every row of the focused column the neutral default weight.
+#[derive(Debug, Clone, Copy)]
+pub struct EqualizeRows;
+
+impl Command for EqualizeRows {
+    fn execute(&mut self, state: &mut State, _cfg: &DomainConfig) -> CommandReport {
+        let none = || CommandReport::new(Vec::new());
+        let Some((mi, ws_i, ci, _)) = focused_tiled_row(state) else {
+            return none();
+        };
+        let windows = state.monitors[mi].workspaces[ws_i].columns[ci]
+            .windows
+            .clone();
+        let mut changed = false;
+        for win in &windows {
+            if let Some(client) = state.clients.get_mut(win) {
+                if (client.effective_row_weight() - 1.0).abs() > f32::EPSILON {
+                    client.set_row_weight(1.0);
+                    changed = true;
+                }
+            }
+        }
+        if !changed || windows.len() < 2 {
+            return none();
+        }
+        CommandReport::new(vec![Effect::ArrangeMonitor(mi)])
+    }
+}
+
 #[derive(Debug, Clone, Copy)]
 pub struct NewColumn;
 
@@ -2751,5 +2875,88 @@ mod view_removal_tests {
         assert_eq!(state.monitors[0].workspaces.len(), 1);
         assert_eq!(state.monitors[0].carousel.current(), Some(only));
         assert_eq!(state.monitors[0].carousel.origin(), Some(only));
+    }
+}
+
+#[cfg(test)]
+mod row_resize_tests {
+    use super::*;
+    use crate::types::{Client, Column, Monitor};
+
+    fn state_with_rows(weights: &[f32]) -> (State, DomainConfig) {
+        let mut state = State::new();
+        let mut mon = Monitor::new(Rect::new(0, 0, 1280, 720), 1);
+        let view = mon.ws().id;
+        let mut col = Column::new(0.5);
+        for (index, weight) in weights.iter().enumerate() {
+            let win = index as u32 + 1;
+            let mut client = Client::new(win, 0, view);
+            client.set_row_weight(*weight);
+            state.clients.insert(win, client);
+            col.windows.push(win);
+        }
+        mon.ws_mut().columns.push(col);
+        mon.focused = Some(1);
+        mon.ws_mut().camera.snap(123.0);
+        state.monitors.push(mon);
+        (state, DomainConfig::default())
+    }
+
+    #[test]
+    fn resize_grows_the_focused_row_and_saturates_without_more_effects() {
+        let (mut state, cfg) = state_with_rows(&[1.0, 1.0]);
+        let before = state.clients[&1].row_weight;
+        let camera = state.monitors[0].ws().camera.position;
+
+        let report = ResizeRow(10.0).execute(&mut state, &cfg);
+        assert!(state.clients[&1].row_weight > before);
+        assert_eq!(report.effects.len(), 1);
+        assert!(matches!(report.effects[0], Effect::ArrangeMonitor(0)));
+        assert_eq!(
+            state.monitors[0].ws().camera.position,
+            camera,
+            "a vertical resize must not move the horizontal camera"
+        );
+
+        state.clients.get_mut(&1).unwrap().row_weight = Client::MAX_ROW_WEIGHT;
+        let saturated = ResizeRow(10.0).execute(&mut state, &cfg);
+        assert!(saturated.effects.is_empty());
+    }
+
+    #[test]
+    fn reset_and_equalize_are_silent_when_already_neutral() {
+        let (mut state, cfg) = state_with_rows(&[2.0, 3.0]);
+
+        assert_eq!(ResetRowHeight.execute(&mut state, &cfg).effects.len(), 1);
+        assert_eq!(state.clients[&1].row_weight, 1.0);
+        assert!(ResetRowHeight.execute(&mut state, &cfg).effects.is_empty());
+
+        assert_eq!(EqualizeRows.execute(&mut state, &cfg).effects.len(), 1);
+        assert_eq!(state.clients[&1].row_weight, 1.0);
+        assert_eq!(state.clients[&2].row_weight, 1.0);
+        assert!(EqualizeRows.execute(&mut state, &cfg).effects.is_empty());
+    }
+
+    #[test]
+    fn a_single_row_column_has_no_vertical_surplus_to_resize() {
+        let (mut state, cfg) = state_with_rows(&[1.0]);
+        let before = state.clients[&1].row_weight;
+        let report = ResizeRow(10.0).execute(&mut state, &cfg);
+        assert!(report.effects.is_empty());
+        assert_eq!(state.clients[&1].row_weight, before);
+    }
+
+    #[test]
+    fn floating_rows_are_not_resized_behind_the_float_path() {
+        let (mut state, cfg) = state_with_rows(&[1.0, 1.0]);
+        state
+            .clients
+            .get_mut(&1)
+            .unwrap()
+            .flags
+            .set(WinFlags::FLOAT);
+        let before = state.clients[&1].row_weight;
+        assert!(ResizeRow(10.0).execute(&mut state, &cfg).effects.is_empty());
+        assert_eq!(state.clients[&1].row_weight, before);
     }
 }

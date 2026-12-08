@@ -6,6 +6,12 @@ use super::*;
 /// Below the base X11 request limit, including the property request header.
 pub const MAX_WORDS: usize = 60_000;
 
+/// Marks the optional trailing row-weight extension. Absent extension words
+/// keep the historical format byte-for-byte when every weight is the default.
+/// A reader that does not know the marker sees a non-empty trailing section
+/// and rejects the snapshot instead of misreading it.
+const ROW_WEIGHT_MARKER: u32 = 0x524F_5757; // "ROWW"
+
 pub struct RestartState(State);
 
 impl RestartState {
@@ -73,6 +79,22 @@ impl RestartState {
             if let Some(fs) = c.fs_snapshot {
                 out.extend([fs.prior as u32, fs.policy as u32]);
                 put_rect(&mut out, fs.rect);
+            }
+        }
+        // Optional extension: only non-default row weights are written, so a
+        // state that never used them encodes exactly like the historical v1.
+        let mut weights: Vec<_> = state
+            .clients
+            .values()
+            .filter(|c| (c.effective_row_weight() - 1.0).abs() > f32::EPSILON)
+            .map(|c| (c.window, c.effective_row_weight().to_bits()))
+            .collect();
+        if !weights.is_empty() {
+            weights.sort_unstable();
+            out.push(ROW_WEIGHT_MARKER);
+            out.push(weights.len() as u32);
+            for (win, bits) in weights {
+                out.extend([win, bits]);
             }
         }
         (out.len() < MAX_WORDS).then_some(out)
@@ -185,6 +207,22 @@ impl RestartState {
                 return None;
             }
         }
+        // Optional trailing extension. A legacy snapshot ends here; a newer one
+        // starts with the marker, so an unknown trailing word is still rejected.
+        if !r.0.is_empty() {
+            if r.word()? != ROW_WEIGHT_MARKER {
+                return None;
+            }
+            for _ in 0..r.count()? {
+                let win = r.word()?;
+                let weight = f32::from_bits(r.word()?);
+                if !weight.is_finite() || weight <= 0.0 {
+                    return None;
+                }
+                let client = state.clients.get_mut(&win)?;
+                client.set_row_weight(weight);
+            }
+        }
         if !r.0.is_empty() || state.check_invariants().is_err() {
             return None;
         }
@@ -215,6 +253,7 @@ impl RestartState {
         client.fs_snapshot = saved.fs_snapshot;
         client.float_client_authority = saved.float_client_authority;
         client.opacity = saved.opacity;
+        client.row_weight = saved.row_weight;
         true
     }
 
@@ -481,6 +520,50 @@ mod tests {
         assert_eq!(fresh.monitors[0].ws().columns[0].windows, [10]);
         assert_eq!(fresh.monitors[0].focused, Some(10));
         assert_eq!(fresh.clients[&10].workspace, fresh.monitors[0].ws().id);
+    }
+
+    #[test]
+    fn row_weights_survive_the_handoff_and_legacy_snapshots_stay_readable() {
+        let mut original = layout();
+        // Default weights encode exactly like the historical format.
+        let legacy = RestartState::encode(&original).unwrap();
+        assert!(!legacy.contains(&ROW_WEIGHT_MARKER));
+        let mut decoded = RestartState::decode(&legacy).unwrap();
+        let fresh = adopted(&decoded, &original);
+        assert_eq!(fresh.clients[&1].row_weight, 1.0);
+
+        original.clients.get_mut(&1).unwrap().set_row_weight(2.5);
+        original.clients.get_mut(&5).unwrap().set_row_weight(0.25);
+        let words = RestartState::encode(&original).unwrap();
+        assert!(words.contains(&ROW_WEIGHT_MARKER));
+        decoded = RestartState::decode(&words).unwrap();
+        let mut fresh = adopted(&decoded, &original);
+        // `adopted` calls `restore_client`, which is where the preference lands.
+        assert_eq!(fresh.clients[&1].row_weight, 2.5);
+        assert_eq!(fresh.clients[&5].row_weight, 0.25);
+        decoded.apply(&mut fresh, 0.6);
+        fresh.check_invariants().unwrap();
+    }
+
+    #[test]
+    fn malformed_row_weight_extensions_are_rejected() {
+        let original = layout();
+        let words = RestartState::encode(&original).unwrap();
+        let base = words.len();
+
+        let mut bad_marker = words.clone();
+        bad_marker.push(0xDEAD_BEEF);
+        assert!(RestartState::decode(&bad_marker).is_none());
+
+        let mut bad_weight = words.clone();
+        bad_weight.extend([ROW_WEIGHT_MARKER, 1, 1, f32::NAN.to_bits()]);
+        assert!(RestartState::decode(&bad_weight).is_none());
+
+        let mut unknown_window = words.clone();
+        unknown_window.extend([ROW_WEIGHT_MARKER, 1, 9999, 1.0f32.to_bits()]);
+        assert!(RestartState::decode(&unknown_window).is_none());
+
+        assert!(RestartState::decode(&words[..base]).is_some());
     }
 
     #[test]

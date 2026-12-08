@@ -18,12 +18,12 @@
 
 use crate::config::Cfg;
 use crate::core::commands::{
-    CollapseColumn, Command, CreateView, FocusDirection, FocusMonitor, FocusWindow, GrowColumn,
-    GrowColumnForWindow, KillWindow, MoveResize, MoveToWorkspace, MoveWindow, MoveWindowToMonitor,
-    MoveWindowToWorkspace, NewColumn, NextView, OverviewEnter, OverviewNav, PageSnap, PreviousView,
-    Quit, Reload, RemoveView, Restart, RestoreLayout, ReturnToOriginView, SetFullscreen, SetLayout,
-    Spawn, ToggleFloat, ToggleFullscreen, ToggleMaximize, ToggleOverview, ViewWorkspace,
-    ViewportZoom,
+    CollapseColumn, Command, CreateView, EqualizeRows, FocusDirection, FocusMonitor, FocusWindow,
+    GrowColumn, GrowColumnForWindow, KillWindow, MoveResize, MoveToWorkspace, MoveWindow,
+    MoveWindowToMonitor, MoveWindowToWorkspace, NewColumn, NextView, OverviewEnter, OverviewNav,
+    PageSnap, PreviousView, Quit, Reload, RemoveView, ResetRowHeight, ResizeRow, Restart,
+    RestoreLayout, ReturnToOriginView, SetFullscreen, SetLayout, Spawn, ToggleFloat,
+    ToggleFullscreen, ToggleMaximize, ToggleOverview, ViewWorkspace, ViewportZoom,
 };
 use crate::core::effect::Effect;
 use crate::core::event::{Event, EventBus, EventHandler};
@@ -244,6 +244,9 @@ impl Engine {
                     .map_or(0, |m| m.workarea.w);
                 self.execute(GrowColumn((pct / 100.0 * workarea_w as f32) as i32))
             }
+            Action::ResizeRow(pct) => self.execute(ResizeRow(pct)),
+            Action::ResetRowHeight => self.execute(ResetRowHeight),
+            Action::EqualizeRows => self.execute(EqualizeRows),
             Action::NewColumn => self.execute(NewColumn),
             Action::CollapseColumn => self.execute(CollapseColumn),
             Action::FocusMon(dir) => self.execute(FocusMonitor(dir)),

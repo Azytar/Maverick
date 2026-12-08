@@ -58,6 +58,9 @@ pub static ACTIONS: &[(&str, ArgKind)] = &[
     ("restore_layout", ArgKind::None),
     ("set_layout", ArgKind::Layout),
     ("grow_col", ArgKind::I32),
+    ("resize_row", ArgKind::F32Opt),
+    ("reset_row_height", ArgKind::None),
+    ("equalize_rows", ArgKind::None),
     ("new_column", ArgKind::None),
     ("collapse_column", ArgKind::None),
     ("view", ArgKind::Ws),
@@ -103,6 +106,9 @@ pub fn name(a: &Action) -> &'static str {
         Action::SetLayout(_) => "set_layout",
         Action::GrowCol(_) => "grow_col",
         Action::GrowColPct(_) => "grow_col_pct",
+        Action::ResizeRow(_) => "resize_row",
+        Action::ResetRowHeight => "reset_row_height",
+        Action::EqualizeRows => "equalize_rows",
         Action::NewColumn => "new_column",
         Action::CollapseColumn => "collapse_column",
         Action::View(_) => "view",
@@ -376,6 +382,14 @@ pub fn parse(input: &str) -> Option<Action> {
             .then(|| arg.parse::<i32>().ok())
             .flatten()
             .map(Action::GrowCol),
+        "resize_row" => Some(Action::ResizeRow(
+            has_arg
+                .then(|| parse_percent(arg))
+                .flatten()
+                .unwrap_or(10.0),
+        )),
+        "reset_row_height" => none_if_arg(has_arg, Action::ResetRowHeight),
+        "equalize_rows" => none_if_arg(has_arg, Action::EqualizeRows),
         "new_column" => none_if_arg(has_arg, Action::NewColumn),
         "collapse_column" => none_if_arg(has_arg, Action::CollapseColumn),
         "view" => has_arg.then(|| ws_from(arg)).flatten().map(Action::View),

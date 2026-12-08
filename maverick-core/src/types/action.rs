@@ -100,6 +100,14 @@ pub enum Action {
     SetLayout(LayoutKind),
     /// Grow/shrink the focused column by `i32` pixels.
     GrowCol(i32),
+    /// Grow/shrink the focused row's preferred height by a percentage of its
+    /// current weight (`+10` grows, `-10` shrinks). Purely vertical: it never
+    /// moves the horizontal camera.
+    ResizeRow(f32),
+    /// Restore the focused row's preferred height to the neutral default.
+    ResetRowHeight,
+    /// Give every row of the focused column the neutral default weight.
+    EqualizeRows,
     /// Move focused window into a new column to the right.
     NewColumn,
     /// Merge the focused column into the previous one.

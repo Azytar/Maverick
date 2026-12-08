@@ -350,6 +350,14 @@ pub struct Client {
     /// invented, which by construction is already the fixed point of the
     /// client's own hint grid, so no bounce can come from reclaiming it.
     pub float_client_authority: bool,
+    /// Preferred share of its column's surplus vertical space, relative to the
+    /// other rows in the same column. Only the ratio matters; weights need not
+    /// sum to one. Kept on the client so a temporary float/fullscreen/maximize
+    /// transition does not lose it when the window returns to the tiled stack.
+    ///
+    /// Always finite and positive: [`Client::set_row_weight`] repairs invalid
+    /// input, and the layout treats a poisoned value as `1.0`.
+    pub row_weight: f32,
 }
 
 impl Client {
@@ -381,6 +389,35 @@ impl Client {
             fullscreen_policy: FullscreenPolicy::Normal,
             pid: None,
             float_client_authority: false,
+            row_weight: 1.0,
+        }
+    }
+
+    /// Smallest row weight the layout accepts. Zero or negative would drop a
+    /// row out of the weighted share entirely, so it is repaired instead.
+    pub const MIN_ROW_WEIGHT: f32 = 0.05;
+    /// Largest row weight. A practical bound, not a protocol limit: it keeps a
+    /// single row from starving its siblings and makes "resize saturated" a
+    /// state the no-op contract can observe.
+    pub const MAX_ROW_WEIGHT: f32 = 16.0;
+
+    /// Set the preferred vertical share, repairing non-finite or non-positive
+    /// input and clamping to `[MIN_ROW_WEIGHT, MAX_ROW_WEIGHT]`.
+    pub fn set_row_weight(&mut self, weight: f32) {
+        self.row_weight = if weight.is_finite() && weight > 0.0 {
+            weight.clamp(Self::MIN_ROW_WEIGHT, Self::MAX_ROW_WEIGHT)
+        } else {
+            1.0
+        };
+    }
+
+    /// The weight the layout may use: the stored preference when valid, else
+    /// the neutral default.
+    pub fn effective_row_weight(&self) -> f32 {
+        if self.row_weight.is_finite() && self.row_weight > 0.0 {
+            self.row_weight
+        } else {
+            1.0
         }
     }
 
