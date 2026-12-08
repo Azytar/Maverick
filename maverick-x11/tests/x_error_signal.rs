@@ -42,28 +42,30 @@
 use std::os::raw::{c_int, c_uchar, c_ulong, c_void};
 use std::sync::atomic::{AtomicUsize, Ordering};
 
-use maverick_x11::{take_x_error, XConn, XDisplay};
+use maverick_x11::{take_x_error, Display, XConn, XDisplay};
 use x11rb::connection::Connection;
 
 /// A window id no client can hold, so the server rejects any request naming it.
 const NO_SUCH_WINDOW: c_ulong = 0x7fff_ffff;
+
+type XIOErrorHandler = Option<unsafe extern "C" fn(*mut Display) -> c_int>;
 
 #[link(name = "X11")]
 extern "C" {
     fn XSetErrorHandler(
         h: Option<unsafe extern "C" fn(*mut c_void, *mut c_void) -> c_int>,
     ) -> Option<unsafe extern "C" fn(*mut c_void, *mut c_void) -> c_int>;
-    fn XSetIOErrorHandler(h: Option<unsafe extern "C" fn(*mut c_void, c_int) -> c_int>);
+    fn XSetIOErrorHandler(handler: XIOErrorHandler) -> XIOErrorHandler;
     fn XFlush(dpy: *mut c_void) -> c_int;
     fn XChangeProperty(
         dpy: *mut c_void,
         window: c_ulong,
         property: c_ulong,
-        type_: c_int,
-        mode: c_int,
+        type_: c_ulong,
         format: c_int,
-        nelements: c_int,
+        mode: c_int,
         data: *const c_uchar,
+        nelements: c_int,
     ) -> c_int;
 }
 
@@ -76,8 +78,8 @@ unsafe extern "C" fn counting_handler(_dpy: *mut c_void, _err: *mut c_void) -> c
     0
 }
 
-unsafe extern "C" fn io_error_handler(_dpy: *mut c_void, code: c_int) -> c_int {
-    eprintln!("libX11 reported an I/O error (errno {code}); refusing to let it exit(1)");
+unsafe extern "C" fn io_error_handler(_dpy: *mut Display) -> c_int {
+    eprintln!("libX11 reported an I/O error; refusing to let it exit(1)");
     std::process::exit(70);
 }
 
@@ -128,7 +130,7 @@ fn provoke_bad_window(dpy: &XDisplay) {
     // takes a window id by value, one `int` and one `int` count, and a pointer
     // to a single byte that outlives the call. The window id does not exist, so
     // the server rejects the request — which is the point.
-    unsafe { XChangeProperty(dpy.as_ptr(), NO_SUCH_WINDOW, 1, 4, 0, 8, 1, [7u8].as_ptr()) };
+    unsafe { XChangeProperty(dpy.as_ptr(), NO_SUCH_WINDOW, 1, 4, 8, 0, [7u8].as_ptr(), 1) };
 }
 
 /// An asynchronous failure on this connection does not reach the error handler.
@@ -183,10 +185,10 @@ fn a_successful_request_reports_no_error() {
             root_of(&conn, screen),
             1,
             4,
-            0,
             8,
-            1,
+            0,
             [7u8].as_ptr(),
+            1,
         )
     };
     dpy.sync();
@@ -307,7 +309,7 @@ fn every_alias_of_the_display_is_non_owning() {
     // SAFETY: `raw` is live (the property under test) and the request is
     // asynchronous on a window that exists, so it takes the well-behaved path
     // the earlier tests avoid.
-    unsafe { XChangeProperty(raw, root, 1, 4, 0, 8, 1, [7u8].as_ptr()) };
+    unsafe { XChangeProperty(raw, root, 1, 4, 8, 0, [7u8].as_ptr(), 1) };
     // SAFETY: as `XDisplay::sync` — the display is live and `XSync` takes
     // nothing but the display and a flag.
     unsafe { maverick_x11::XSync(raw, 0) };
