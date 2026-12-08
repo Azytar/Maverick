@@ -30,6 +30,10 @@ corner_radius = 0
 # Scroll behavior is unchanged unless this is set to true.
 # stillpoint = false
 
+# Where a ribbon shorter than the viewport is placed: "left", "center" or
+# "right". Ignored while the ribbon is wider than the viewport.
+# ribbon_alignment = "center"
+
 # Views per monitor, their labels and automatic numeric bindings.
 # Super+1..9 selects a View; Super+Shift+1..9 moves the focused window.
 # view_count = 9

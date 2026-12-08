@@ -56,7 +56,7 @@ use x11rb::protocol::xproto::ModMask;
 
 use crate::config::{compiled_config, Cfg, Rule};
 use crate::log;
-use crate::types::Action;
+use crate::types::{Action, RibbonAlignment};
 
 /// Accumulated config diagnostics, separated from logging so a caller can
 /// decide what to do with them. The boot path and `reload_config` dump both
@@ -130,6 +130,9 @@ struct GeneralCfg {
     overview_scale: Option<f32>,
     /// Experimental STILLPOINT camera policy, see `Cfg::stillpoint`.
     stillpoint: Option<bool>,
+    /// Placement of a ribbon shorter than the viewport, see
+    /// `Cfg::ribbon_alignment`.
+    ribbon_alignment: Option<RibbonAlignment>,
     /// Auto-generate `Super+1..n` / `Super+Shift+1..n` View binds.
     /// Defaults to `true`; when `false` no View binds are added.
     auto_view_binds: Option<bool>,
@@ -568,6 +571,15 @@ fn apply_general_key(g: &mut GeneralCfg, key: &str, value: &Value<'_>, diag: &mu
             set_f32_range(&mut g.overview_scale, key, value, 0.05, 1.0, diag);
         }
         "stillpoint" => set_bool(&mut g.stillpoint, key, value, diag),
+        "ribbon_alignment" => match value.as_str() {
+            Some(word) => match RibbonAlignment::parse(word) {
+                Some(alignment) => g.ribbon_alignment = Some(alignment),
+                None => diag.warnings.push(format!(
+                    "value for '{key}' must be left, center or right; ignoring it"
+                )),
+            },
+            None => warn_bad(diag, key, "a string"),
+        },
         "auto_view_binds" | "auto_workspace_binds" => {
             set_bool(&mut g.auto_view_binds, key, value, diag)
         }
@@ -852,6 +864,7 @@ const GENERAL_KEYS: &[&str] = &[
     "overview_zoom_min",
     "overview_scale",
     "stillpoint",
+    "ribbon_alignment",
     "auto_view_binds",
     "focus_mouse",
     "warp_cursor",
@@ -1064,6 +1077,9 @@ fn apply_general(cfg: &mut Cfg, general: GeneralCfg, diag: &mut Diagnostics) {
     }
     if let Some(v) = general.stillpoint {
         cfg.stillpoint = v;
+    }
+    if let Some(v) = general.ribbon_alignment {
+        cfg.ribbon_alignment = v;
     }
     // The pair invariant `ALPHA_MIN <= floor <= target <= 1.0` (see
     // `layout::sanitized_overview_scales`, the runtime backstop for a `Cfg`
@@ -2398,6 +2414,35 @@ corner_radius = 10
         let cfg = merge_config(compiled_config(), user, &mut Diagnostics::default());
         assert!(cfg.stillpoint);
         assert!(cfg.layout().stillpoint);
+    }
+
+    #[test]
+    fn ribbon_alignment_accepts_named_edges_and_rejects_others() {
+        let default = merge_config(
+            compiled_config(),
+            parse_string(""),
+            &mut Diagnostics::default(),
+        );
+        assert_eq!(default.ribbon_alignment, RibbonAlignment::Center);
+        assert_eq!(default.layout().ribbon_alignment, RibbonAlignment::Center);
+
+        for (word, expected) in [
+            ("left", RibbonAlignment::Left),
+            ("center", RibbonAlignment::Center),
+            ("right", RibbonAlignment::Right),
+        ] {
+            let user = parse_string(&format!("[general]\nribbon_alignment = \"{word}\"\n"));
+            let cfg = merge_config(compiled_config(), user, &mut Diagnostics::default());
+            assert_eq!(cfg.ribbon_alignment, expected);
+            assert_eq!(cfg.layout().ribbon_alignment, expected);
+        }
+
+        let mut diag = Diagnostics::default();
+        let user = parse_user("[general]\nribbon_alignment = \"diagonal\"\n", &mut diag)
+            .expect("valid TOML");
+        assert_eq!(diag.warnings.len(), 1);
+        let cfg = merge_config(compiled_config(), user, &mut diag);
+        assert_eq!(cfg.ribbon_alignment, RibbonAlignment::Center);
     }
 
     #[test]

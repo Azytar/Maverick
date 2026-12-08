@@ -760,8 +760,15 @@ impl Command for PageSnap {
         let cam_min = g.cx / g.alpha;
         let cam_max = g.total_w - (g.wa.w as f32 - g.cx) / g.alpha;
         let (lo, hi) = if cam_max <= cam_min {
-            let center = (g.total_w - g.wa.w as f32) / 2.0;
-            (center, center)
+            // A short ribbon has no scrolling range; the camera parks at the
+            // alignment offset instead of always centering.
+            let aligned = crate::layout::short_ribbon_scroll(
+                &cfg.layout(),
+                g.total_w,
+                g.wa.w as f32,
+                g.alpha,
+            );
+            (aligned, aligned)
         } else {
             (cam_min, cam_max)
         };

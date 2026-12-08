@@ -45,6 +45,43 @@ impl Camera {
     }
 }
 
+/// Horizontal placement of a ribbon shorter than the viewport.
+///
+/// Consulted only when the whole ribbon fits: a longer ribbon is positioned by
+/// the camera policy instead. It lives beside [`Camera`] because it describes
+/// where the camera parks, not how any column is laid out.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum RibbonAlignment {
+    /// Pin the ribbon to the viewport's left edge.
+    Left,
+    /// Centre the leftover space (the historical behaviour).
+    #[default]
+    Center,
+    /// Pin the ribbon to the viewport's right edge.
+    Right,
+}
+
+impl RibbonAlignment {
+    /// Parse `left`/`center`/`right`, case-insensitively.
+    pub fn parse(word: &str) -> Option<Self> {
+        match word.to_ascii_lowercase().as_str() {
+            "left" => Some(Self::Left),
+            "center" | "centre" => Some(Self::Center),
+            "right" => Some(Self::Right),
+            _ => None,
+        }
+    }
+
+    /// Stable lower-case name used by configuration and diagnostics.
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Left => "left",
+            Self::Center => "center",
+            Self::Right => "right",
+        }
+    }
+}
+
 /// Focus pointer within a workspace's column tree.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Focus {

@@ -27,6 +27,7 @@ fn config(stillpoint: bool) -> LayoutConfig {
         overview_zoom_min: 0.25,
         overview_scale: 0.76,
         stillpoint,
+        ..LayoutConfig::default()
     }
 }
 

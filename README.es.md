@@ -577,6 +577,7 @@ Defaults compilados de las claves `[general]` más relevantes:
 | `auto_workspace_binds` | `true` | generar los atajos de View `Super+<dígito>` |
 | `smart_gaps` | `false` | suprimir los huecos exteriores cuando sólo hay un tile visible |
 | `stillpoint` | `false` | mantener la cámara cuando la columna enfocada ya está visible en vez de recentrarla |
+| `ribbon_alignment` | `"center"` | colocar un ribbon más corto que el viewport a `left`, `center` o `right`; se ignora mientras sea más ancho |
 | `corner_radius` | `0` | radio de esquina del tile en píxeles |
 | `theme` | `catppuccin-mocha` | nombre del tema integrado |
 | `tag_names` | `["1"]` … `["9"]` | etiquetas de View publicadas como `_NET_DESKTOP_NAMES` |

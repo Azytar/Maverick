@@ -28,7 +28,8 @@ use crate::config::ALPHA_MIN;
 use crate::config::DEFAULT_OVERVIEW_SCALE;
 
 use crate::types::{
-    Client, LayoutKind, Monitor, Rect, SizeHints, State, ViewportMode, WindowId, Workspace,
+    Client, LayoutKind, Monitor, Rect, RibbonAlignment, SizeHints, State, ViewportMode, WindowId,
+    Workspace,
 };
 
 /// Scratch placements cleared on every call. Normal rectangles become
@@ -963,6 +964,32 @@ pub fn column_screen_extents_into(
     }));
 }
 
+/// Camera offset presenting a ribbon shorter than the viewport.
+///
+/// `spare` is the world-space width left after scaling, and the alignment
+/// decides how much of it goes before the ribbon. `Center` reproduces the
+/// historical `(total_w - visible_w) / 2.0` centering exactly at every scale,
+/// so this is a policy split of an existing branch, not a new camera model.
+///
+/// # Preconditions
+///
+/// `alpha` is finite and positive: [`view_alpha`] returns either `1.0` or a
+/// value in `[ALPHA_MIN, ..]`, so the division is total for every caller.
+pub(crate) fn short_ribbon_scroll(
+    cfg: &LayoutConfig,
+    total_w: f32,
+    visible_w: f32,
+    alpha: f32,
+) -> f32 {
+    let spare = (visible_w - total_w * alpha).max(0.0);
+    let offset = match cfg.ribbon_alignment {
+        RibbonAlignment::Left => 0.0,
+        RibbonAlignment::Center => spare / 2.0,
+        RibbonAlignment::Right => spare,
+    };
+    ((visible_w * (1.0 - alpha) / 2.0) - offset) / alpha
+}
+
 /// Compute the ideal scroll so the focused column is fully visible (niri-style
 /// centering). Takes the explicit workspace and its real `workarea`, so it
 /// always targets the workspace the caller intends (not `mon.ws()`, which may
@@ -987,7 +1014,7 @@ pub fn ideal_scroll(ws: &Workspace, cfg: &LayoutConfig, workarea: Rect, fs: FsCt
         // workarea) and lives in world space measured from `wa.x`, not `screen.x`.
         let cam = x + (g.wa.x as f32 + g.cx - fs.screen.x as f32) / g.alpha;
         if cam_max <= cam_min {
-            (g.total_w - waw) / 2.0
+            short_ribbon_scroll(cfg, g.total_w, waw, g.alpha)
         } else {
             cam.clamp(cam_min, cam_max)
         }
@@ -998,7 +1025,7 @@ pub fn ideal_scroll(ws: &Workspace, cfg: &LayoutConfig, workarea: Rect, fs: FsCt
         // and the visible world span is `waw/alpha`. When the whole ribbon fits
         // inside that span, center it (also fixes Overview for free).
         if cam_max <= cam_min {
-            (g.total_w - waw) / 2.0
+            short_ribbon_scroll(cfg, g.total_w, waw, g.alpha)
         } else {
             want.clamp(cam_min, cam_max)
         }

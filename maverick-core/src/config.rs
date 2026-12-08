@@ -5,6 +5,8 @@
 //! [`LayoutConfig`] before calling the domain. The geometry code therefore
 //! depends on a small cohesive value, not on the parser or the application.
 
+use crate::types::RibbonAlignment;
+
 /// Smallest overview scale the layout will ever present.
 pub const ALPHA_MIN: f32 = 0.05;
 
@@ -37,6 +39,9 @@ pub struct LayoutConfig {
     /// focused column is already visible instead of re-centering it.
     /// `false` preserves the historical Scroll behavior.
     pub stillpoint: bool,
+    /// Where a ribbon shorter than the viewport is placed. Ignored while the
+    /// ribbon is longer, because the camera then decides the position.
+    pub ribbon_alignment: RibbonAlignment,
 }
 
 /// Configuration the pure command/domain layer may read.
@@ -71,6 +76,7 @@ impl Default for LayoutConfig {
             overview_zoom_min: 0.25,
             overview_scale: DEFAULT_OVERVIEW_SCALE,
             stillpoint: false,
+            ribbon_alignment: RibbonAlignment::Center,
         }
     }
 }

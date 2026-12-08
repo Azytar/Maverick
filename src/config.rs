@@ -22,7 +22,7 @@ use std::path::Path;
 
 use maverick_core::config::{DomainConfig, LayoutConfig};
 
-use crate::types::{Action, Dir, LayoutKind};
+use crate::types::{Action, Dir, LayoutKind, RibbonAlignment};
 
 /// Root window-manager configuration, built from [`compiled_config`] and an
 /// optional TOML overlay via [`load_config`].
@@ -94,6 +94,10 @@ pub struct Cfg {
     /// which keeps the historical Scroll centering.
     pub stillpoint: bool,
 
+    /// Where a ribbon shorter than the viewport is placed. Ignored while the
+    /// ribbon is longer, because the camera then owns the position.
+    pub ribbon_alignment: RibbonAlignment,
+
     // Border colors stored as 0xRRGGBB. They are inert while `border_w == 0`.
     pub col_normal: u32,
     pub col_focused: u32,
@@ -147,6 +151,7 @@ impl Cfg {
             overview_zoom_min: self.overview_zoom_min,
             overview_scale: self.overview_scale,
             stillpoint: self.stillpoint,
+            ribbon_alignment: self.ribbon_alignment,
         }
     }
 }
@@ -170,6 +175,7 @@ impl Default for Cfg {
             overview_zoom_min: layout.overview_zoom_min,
             overview_scale: layout.overview_scale,
             stillpoint: layout.stillpoint,
+            ribbon_alignment: layout.ribbon_alignment,
             col_normal: 0x45475a,
             col_focused: 0x89b4fa,
             col_urgent: 0xf38ba8,

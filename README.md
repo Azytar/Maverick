@@ -612,6 +612,7 @@ Compiled defaults for the most relevant `[general]` keys:
 | `overview_scale` | `0.76` | the scale Overview is entered at; the one view that visibly shrinks the tiles |
 | `overview_zoom_min` | `0.25` | floor for the Overview entry scale: the smallest it may go when the focused tile would not fit even reduced |
 | `stillpoint` | `false` | keep the camera when the focused column is already visible instead of re-centering it |
+| `ribbon_alignment` | `"center"` | place a ribbon shorter than the viewport at `left`, `center` or `right`; ignored while it is wider |
 
 Other accepted `[general]` keys: `gaps`, `accordion_boost` and `warp_cursor`.
 `border_w` is an alias for `border_width`. Both `overview_scale` and
