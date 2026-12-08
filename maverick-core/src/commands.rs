@@ -829,6 +829,10 @@ impl Command for FocusDirection {
         let mut retargeted = None;
         let from = state.monitors[mi].focused;
         let ws_i = state.monitors[mi].active_index();
+        // Camera offset before any retarget below, so the tail can tell a
+        // real focus transition from a navigation that only settled a
+        // displaced camera.
+        let camera_before = state.monitors[mi].workspaces[ws_i].camera.position;
         // A window mapped behind an overlay can insert a column and move the
         // workspace cursor without receiving focus. Navigate from the actual
         // focused window, not that insertion cursor.
@@ -987,6 +991,20 @@ impl Command for FocusDirection {
             }
         };
         if let Some(w) = target {
+            // Landing on the window that already holds focus is not a focus
+            // transition: do not emit Unfocus/FocusWindow (or a FocusChanged
+            // whose endpoints are equal). The only work such a navigation can
+            // still owe is projection of a camera it settled, which is an
+            // arrange and nothing else.
+            if from == Some(w) {
+                let camera_moved =
+                    state.monitors[mi].workspaces[ws_i].camera.position != camera_before;
+                return if camera_moved {
+                    CommandReport::new(vec![Effect::ArrangeMonitor(mi)])
+                } else {
+                    CommandReport::new(Vec::new())
+                };
+            }
             // Explicit horizontal navigation yields exclusive presentation to
             // the ribbon. Keep FULLSCREEN, borders and the restore snapshot:
             // returning to that column still fills the screen, but it no longer
