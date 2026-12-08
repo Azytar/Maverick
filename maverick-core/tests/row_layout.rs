@@ -122,7 +122,7 @@ fn impossible_vertical_budget_keeps_every_row_origin_inside() {
     // 20 px workarea. The allocator reports the overflow; the projection must
     // still keep every 1 px row's top inside the area instead of rounding a
     // late origin onto (or past) the bottom edge.
-    let mut state = state(&vec![1.0; 40], &vec![0; 40]);
+    let mut state = state(&[1.0; 40], &[0; 40]);
     state.monitors[0].screen = Rect::new(0, 0, 200, 20);
     state.monitors[0].recalc_geometry();
     let cfg = LayoutConfig {
