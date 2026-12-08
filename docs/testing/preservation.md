@@ -8,7 +8,7 @@ outside the repository and is not published.
 
 | Field | Value |
 | --- | --- |
-| Path | `/home/axiom/Proyectos/Maverick-preservation/maverick-all-refs-2026-12-05.bundle` |
+| Path | `$MAVERICK_PRESERVATION/maverick-all-refs-2026-12-05.bundle` (outside this repository) |
 | Size | 21 MiB |
 | SHA-256 | `f2189da6d93b6f98038ac9e9d33b4b5153027ea8584947c3a5ce5678581c6176` |
 | Contents | 28 refs, complete history (`git bundle verify`) |
@@ -22,7 +22,7 @@ remote-tracking refs, tag `v1.1.1`, and the two registered worktree HEADs.
 
 The untracked `AGENTS.md` is not part of a Git bundle. It was copied
 separately to
-`/home/axiom/Proyectos/Maverick-preservation/AGENTS.md.untracked-2026-12-05`
+`$MAVERICK_PRESERVATION/AGENTS.md.untracked-2026-12-05`
 (SHA-256 `d935acc95b77f75f5ab1e92bbe19c4cbf637c77dea0832dcfcfe791aa2ceadd7`).
 
 The original working tree was not modified by preservation.
@@ -56,5 +56,5 @@ adapted into `maverick-testkit`; the branch was not merged wholesale.
 
 `engineering/native-rust-suite` was created from local `main` at
 `3749bfec688ece38c2d6f14522e25b9f12311c4a` in an isolated worktree
-(`/home/axiom/Proyectos/Maverick-worktrees/native-rust-suite`). `main` was not
+(outside the primary checkout). `main` was not
 advanced, and no branch was reset, rebased or force-pushed.
