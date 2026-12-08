@@ -89,6 +89,11 @@ pub struct Cfg {
     /// further.
     pub overview_scale: f32,
 
+    /// Experimental STILLPOINT camera policy (see
+    /// [`maverick_core::layout::stillpoint_scroll`]). Defaults to `false`,
+    /// which keeps the historical Scroll centering.
+    pub stillpoint: bool,
+
     // Border colors stored as 0xRRGGBB. They are inert while `border_w == 0`.
     pub col_normal: u32,
     pub col_focused: u32,
@@ -141,6 +146,7 @@ impl Cfg {
             accordion_boost: self.accordion_boost,
             overview_zoom_min: self.overview_zoom_min,
             overview_scale: self.overview_scale,
+            stillpoint: self.stillpoint,
         }
     }
 }
@@ -163,6 +169,7 @@ impl Default for Cfg {
             accordion_boost: layout.accordion_boost,
             overview_zoom_min: layout.overview_zoom_min,
             overview_scale: layout.overview_scale,
+            stillpoint: layout.stillpoint,
             col_normal: 0x45475a,
             col_focused: 0x89b4fa,
             col_urgent: 0xf38ba8,

@@ -25,6 +25,11 @@ corner_radius = 0
 # column_width = 0.6
 # accordion_boost = 0.0
 
+# Experimental camera policy: keep the camera when the focused column is
+# already visible instead of re-centering it. Off by default; the stable
+# Scroll behavior is unchanged unless this is set to true.
+# stillpoint = false
+
 # Views per monitor, their labels and automatic numeric bindings.
 # Super+1..9 selects a View; Super+Shift+1..9 moves the focused window.
 # view_count = 9

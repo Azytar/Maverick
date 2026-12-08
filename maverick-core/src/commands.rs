@@ -42,7 +42,8 @@ use crate::config::DomainConfig;
 use crate::effect::Effect;
 use crate::event::{CommandReport, Event};
 use crate::layout::{
-    effective_gaps, fs_ctx, ideal_scroll, inset_workarea, overview_scroll, ribbon_geom, FsCtx,
+    effective_gaps, fs_ctx, ideal_scroll, inset_workarea, overview_scroll, ribbon_geom,
+    stillpoint_scroll, FsCtx,
 };
 use crate::navigation::{clamp_index, next_index, previous_index};
 
@@ -104,6 +105,8 @@ fn scroll_to_focused(state: &mut State, cfg: &DomainConfig, mi: usize, ws_i: usi
 fn follow_scroll(ws: &Workspace, cfg: &DomainConfig, wa: Rect, fs: FsCtx) -> f32 {
     if ws.overview {
         overview_scroll(ws, &cfg.layout(), wa, fs)
+    } else if cfg.layout().stillpoint && ws.layout == LayoutKind::Column {
+        stillpoint_scroll(ws, &cfg.layout(), wa, fs)
     } else {
         ideal_scroll(ws, &cfg.layout(), wa, fs)
     }

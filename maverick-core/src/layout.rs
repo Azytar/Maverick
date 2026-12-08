@@ -1041,6 +1041,75 @@ pub fn overview_scroll(ws: &Workspace, cfg: &LayoutConfig, workarea: Rect, fs: F
     }
 }
 
+/// STILLPOINT: minimum-displacement camera policy (experimental).
+///
+/// The camera is kept exactly where it is whenever the focused column's inner
+/// rectangle is already fully visible. Otherwise it moves by the smallest
+/// amount that brings the column into view, never re-centering a column that
+/// was already visible. This is a *policy* change relative to [`ideal_scroll`],
+/// not a transparent optimization: Scroll always centers the focused column,
+/// so it materializes geometry on a focus change between visible columns while
+/// STILLPOINT does not.
+///
+/// Fullscreen columns and Overview keep their existing policies: a fullscreen
+/// game is aligned by [`ideal_scroll`] and an Overview viewport is panned by
+/// [`overview_scroll`]. When the whole ribbon fits the viewport the camera is
+/// also left to [`ideal_scroll`], so a stale camera cannot strand content
+/// after a structural shrink.
+///
+/// Pure over `(&Workspace, &LayoutConfig, Rect, FsCtx)`: reads geometry, writes
+/// nothing.
+pub fn stillpoint_scroll(ws: &Workspace, cfg: &LayoutConfig, workarea: Rect, fs: FsCtx) -> f32 {
+    let g = ribbon_geom(ws, cfg, workarea, &fs);
+    if g.cols.is_empty() {
+        return ws.camera.position;
+    }
+    let i = ws.focus.column_idx.min(g.cols.len() - 1);
+    if (fs.cols.contains(&i) && ws.layout == LayoutKind::Column) || ws.overview {
+        return ideal_scroll(ws, cfg, workarea, fs);
+    }
+    let waw = g.wa.w as f32;
+    let cam_min = g.cx / g.alpha;
+    let cam_max = g.total_w - (waw - g.cx) / g.alpha;
+    // The whole ribbon fits: centering is harmless and matches the baseline's
+    // post-mutation invariant, so do not preserve an arbitrary stale camera.
+    if cam_max <= cam_min {
+        return ideal_scroll(ws, cfg, workarea, fs);
+    }
+
+    let (x, w) = g.cols[i];
+    // Exactly the inner extent `arrange_columns` draws (border-exclusive).
+    let bw = effective_border_w(cfg) as f32;
+    let inner = (w * g.alpha - 2.0 * bw).max(1.0);
+
+    // Screen mapping for this projection: sx = wa.x + (wx - cam) * alpha + cx.
+    // Requiring the tile to stay inside [wa.x, wa.x + wa.w] gives a camera
+    // interval; its two endpoints are the same pair whether the tile is
+    // narrower (fully visible) or wider (cover the viewport) than the screen.
+    let edge = x + g.cx / g.alpha;
+    let far = edge + (inner - waw) / g.alpha;
+    let (lo, hi) = if edge <= far {
+        (edge, far)
+    } else {
+        (far, edge)
+    };
+
+    let current = ws.camera.position;
+    if lo <= current && current <= hi {
+        return current;
+    }
+    // Materialize the minimal move, but never scroll past the ribbon's own
+    // bounds when those leave any room. An empty intersection means the tile
+    // cannot be satisfied inside the bounds; fall back to the baseline policy.
+    let lo_b = lo.max(cam_min);
+    let hi_b = hi.min(cam_max);
+    if lo_b <= hi_b {
+        current.clamp(lo_b, hi_b)
+    } else {
+        ideal_scroll(ws, cfg, workarea, fs)
+    }
+}
+
 /// Normalize a floating rect **the WM decided** (initial placement, rules,
 /// drag/resize, `ToggleFloat`, monitor change) against `SizeHints` +
 /// workarea, idempotently (`f(f(x)) == f(x)`).

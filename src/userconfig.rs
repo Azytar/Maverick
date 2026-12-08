@@ -128,6 +128,8 @@ struct GeneralCfg {
     /// Overview entry scale (0.05–1.0): the scale the mode is entered at, see
     /// `Cfg::overview_scale`.
     overview_scale: Option<f32>,
+    /// Experimental STILLPOINT camera policy, see `Cfg::stillpoint`.
+    stillpoint: Option<bool>,
     /// Auto-generate `Super+1..n` / `Super+Shift+1..n` View binds.
     /// Defaults to `true`; when `false` no View binds are added.
     auto_view_binds: Option<bool>,
@@ -565,6 +567,7 @@ fn apply_general_key(g: &mut GeneralCfg, key: &str, value: &Value<'_>, diag: &mu
         "overview_scale" => {
             set_f32_range(&mut g.overview_scale, key, value, 0.05, 1.0, diag);
         }
+        "stillpoint" => set_bool(&mut g.stillpoint, key, value, diag),
         "auto_view_binds" | "auto_workspace_binds" => {
             set_bool(&mut g.auto_view_binds, key, value, diag)
         }
@@ -848,6 +851,7 @@ const GENERAL_KEYS: &[&str] = &[
     "accordion_boost",
     "overview_zoom_min",
     "overview_scale",
+    "stillpoint",
     "auto_view_binds",
     "focus_mouse",
     "warp_cursor",
@@ -1057,6 +1061,9 @@ fn apply_general(cfg: &mut Cfg, general: GeneralCfg, diag: &mut Diagnostics) {
     }
     if let Some(v) = general.overview_scale {
         cfg.overview_scale = v;
+    }
+    if let Some(v) = general.stillpoint {
+        cfg.stillpoint = v;
     }
     // The pair invariant `ALPHA_MIN <= floor <= target <= 1.0` (see
     // `layout::sanitized_overview_scales`, the runtime backstop for a `Cfg`
@@ -2375,6 +2382,22 @@ corner_radius = 10
         assert_eq!(cfg.gaps_outer, 12);
         assert!(cfg.smart_gaps);
         assert_eq!(cfg.corner_radius, 10);
+    }
+
+    #[test]
+    fn stillpoint_is_an_explicit_opt_in() {
+        let default = merge_config(
+            compiled_config(),
+            parse_string(""),
+            &mut Diagnostics::default(),
+        );
+        assert!(!default.stillpoint);
+        assert!(!default.layout().stillpoint);
+
+        let user = parse_string("[general]\nstillpoint = true\n");
+        let cfg = merge_config(compiled_config(), user, &mut Diagnostics::default());
+        assert!(cfg.stillpoint);
+        assert!(cfg.layout().stillpoint);
     }
 
     #[test]

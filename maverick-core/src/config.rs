@@ -33,6 +33,10 @@ pub struct LayoutConfig {
     pub overview_zoom_min: f32,
     /// Overview entry scale target.
     pub overview_scale: f32,
+    /// Experimental STILLPOINT camera policy: keep the camera when the
+    /// focused column is already visible instead of re-centering it.
+    /// `false` preserves the historical Scroll behavior.
+    pub stillpoint: bool,
 }
 
 /// Configuration the pure command/domain layer may read.
@@ -66,6 +70,7 @@ impl Default for LayoutConfig {
             accordion_boost: 0.0,
             overview_zoom_min: 0.25,
             overview_scale: DEFAULT_OVERVIEW_SCALE,
+            stillpoint: false,
         }
     }
 }
