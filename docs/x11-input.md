@@ -129,3 +129,25 @@ the proxy run fails, its result cannot establish the original game's bug.
 Xvfb/Xephyr results establish the X11 contracts checked by their probes. They do
 not certify Blood Strike, Steam overlays, a particular Proton fork, GPU input
 latency or the behavior of a physical keyboard.
+
+## Bound chords and XKB control levels
+
+A key binding matches the keysym XKB reports for the pressed key and modifier
+state, not the letter printed on the cap. With Control held, several letters
+resolve to control keysyms: `Ctrl+H` is `BackSpace`, `Ctrl+J` is `Linefeed`,
+`Ctrl+M` is `Return` and `Ctrl+I` is `Tab`. A binding written as
+`Mod4+Control+h` therefore never matches on a normal keymap, while the same
+chord with `K` or `L` does, because those control levels remain the letters.
+
+This is a keymap fact, not a grab failure: the passive grab is installed for
+the configured keycode and mask, and the event arrives, but the resolver maps
+it to a different keysym. The WM also suppresses a repeated identical chord
+until the previous one has been merged, so a test that sends the same chord
+twice without waiting may observe only one action. Experiments should prefer
+keys without a control-level collision, send distinct chords for repeated
+steps, and wait for the observable result before the next chord. XTEST-driven
+tests exercise this same path; an IPC-driven test does not, and cannot replace
+it.
+
+`config/preview/` carries the experimental row and column bindings with
+reliable alternatives beside the requested chords.
