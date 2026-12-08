@@ -94,3 +94,38 @@ fn degenerate_weights_still_conserve_the_budget() {
     assert_eq!(h.iter().sum::<u32>(), 600);
     assert!(h.iter().all(|&height| height > 0), "{h:?}");
 }
+
+#[test]
+fn impossible_budget_is_explicit_ordered_and_non_degenerate() {
+    use maverick_core::rows::{allocate_row_heights, RowSpec};
+
+    // Four rows, each needing 1 interior pixel plus 8 of border, in 10 px.
+    let specs = [RowSpec::new(1.0, 1); 4];
+    let rows = allocate_row_heights(4, 10, 10, 4, |i| specs[i]);
+    let gap = rows.gap();
+    let overflow = rows.overflow();
+    assert!(overflow > 0, "an impossible budget must be reported");
+    assert!(!rows.minima_satisfied());
+    let heights: Vec<u32> = rows.collect();
+    assert_eq!(heights.len(), 4);
+    assert_eq!(
+        heights.iter().map(|&h| u64::from(h)).sum::<u64>() + 3 * u64::from(gap),
+        10 + overflow,
+        "the partition must account for the budget and the overflow"
+    );
+    assert!(heights.iter().all(|&h| h > 8 && h > 0), "{heights:?}");
+}
+
+#[test]
+fn degenerate_screen_keeps_every_placement_representable() {
+    let mut state = state(&[1.0, 2.0, 1.0, 5.0], &[0, 0, 0, 0]);
+    state.monitors[0].screen = Rect::new(-5, -5, 3, 3);
+    state.monitors[0].recalc_geometry();
+    let mut out = Placements::new();
+    arrange(&state, 0, &cfg(), &mut out, &mut RibbonScratch::default());
+    assert_eq!(out.len(), 4);
+    for (_, rect, _) in &out {
+        assert!(rect.w >= 1 && rect.h >= 1, "degenerate rect: {rect:?}");
+        assert!(rect.x.abs() < 1 << 24 && rect.y.abs() < 1 << 24, "{rect:?}");
+    }
+}

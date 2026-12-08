@@ -1315,6 +1315,22 @@ mod tests {
         assert_eq!(applied.diff(1, expected, 3, false), None);
     }
 
+    #[test]
+    fn wire_geometry_is_idempotent_and_representable_at_extremes() {
+        for rect in [
+            Rect::new(i32::MIN, i32::MAX, 0, u32::MAX),
+            Rect::new(i32::MAX, i32::MIN, u32::MAX, 0),
+            Rect::new(-66_772, 70_000, 1904, 784),
+            Rect::new(0, 0, 1, 1),
+        ] {
+            let (wire, border) = wire_geometry(rect, u32::MAX);
+            assert_eq!(wire_geometry(wire, border), (wire, border));
+            assert!(i32::from(i16::MIN) <= wire.x && wire.x <= i32::from(i16::MAX));
+            assert!(i32::from(i16::MIN) <= wire.y && wire.y <= i32::from(i16::MAX));
+            assert!(wire.w >= 1 && wire.h >= 1);
+        }
+    }
+
     /// The convergence property behind the one above, stated on the cycle rather
     /// than on a single call: a stable desired state must stop generating work,
     /// and it must stay stopped for values the wire has to clamp.
