@@ -497,8 +497,8 @@ maverick --help
 ## Atajos
 
 `Super` es Mod4, normalmente la tecla Windows. La tabla siguiente es el conjunto
-**compilado por defecto**: 33 atajos explícitos más un `Super+<dígito>` y un
-`Super+Shift+<dígito>` por View, 51 en total.
+**compilado por defecto**: 43 atajos explícitos más un `Super+<dígito>` y un
+`Super+Shift+<dígito>` por View, 61 en total con las nueve Views por defecto.
 
 | acción | atajo | comportamiento |
 | --- | --- | --- |
@@ -514,7 +514,13 @@ maverick --help
 | Nueva columna | `Super+Shift+Return` | añade una columna al ribbon |
 | Encoger columna | `Super+Ctrl+H` | `grow_col:-50` |
 | Agrandar columna | `Super+Ctrl+L` | `grow_col:50` |
-| Plegar columna | `Super+Ctrl+J` | elimina la columna enfocada |
+| Encoger altura de fila | `Super+Ctrl+J` | `resize_row:-10` |
+| Agrandar altura de fila | `Super+Ctrl+K` | `resize_row:10` |
+| Plegar columna | `Super+Ctrl+C` | elimina la columna enfocada |
+| Restaurar altura de fila | `Super+Ctrl+W` | vuelve al peso neutro |
+| Igualar filas | `Super+Ctrl+E` | da a cada fila de la columna el peso neutro |
+| Consumir tile izquierda / derecha | `Super+Ctrl+[` / `]` | mueve el tile enfocado a la columna vecina |
+| Expulsar tile izquierda / derecha | `Super+Alt+[` / `]` | extrae el tile enfocado a su propia columna |
 | Fijar el layout | `Super+T` | `layout:column`; el único valor aceptado |
 | Salir | `Super+Shift+Q` | apagado ordenado: pide cerrar a los clientes, espera, fuerza el cierre del resto y limpia |
 | Reiniciar | `Super+Shift+R`, `Super+F5` | se reejecuta en el sitio con los mismos argumentos |

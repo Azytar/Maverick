@@ -127,7 +127,7 @@ corner_radius = 0
 # key = "Mod4+Shift+k"
 # action = "move:up"
 
-# Column operations
+# Column and row operations
 # [[keybindings]]
 # key = "Mod4+Shift+Return"
 # action = "new_column"
@@ -139,7 +139,31 @@ corner_radius = 0
 # action = "grow_col:50"
 # [[keybindings]]
 # key = "Mod4+Control+j"
+# action = "resize_row:-10"
+# [[keybindings]]
+# key = "Mod4+Control+k"
+# action = "resize_row:10"
+# [[keybindings]]
+# key = "Mod4+Control+c"
 # action = "collapse_column"
+# [[keybindings]]
+# key = "Mod4+Control+w"
+# action = "reset_row_height"
+# [[keybindings]]
+# key = "Mod4+Control+e"
+# action = "equalize_rows"
+# [[keybindings]]
+# key = "Mod4+Control+bracketright"
+# action = "consume_window:right"
+# [[keybindings]]
+# key = "Mod4+Control+bracketleft"
+# action = "consume_window:left"
+# [[keybindings]]
+# key = "Mod4+Mod1+bracketright"
+# action = "expel_window:right"
+# [[keybindings]]
+# key = "Mod4+Mod1+bracketleft"
+# action = "expel_window:left"
 
 # Session — `quit` is the WM's own clean shutdown: no confirmation dialog and
 # no auxiliary process on the quit path.

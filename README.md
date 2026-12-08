@@ -524,8 +524,8 @@ maverick --help
 ## Keybindings
 
 `Super` is Mod4, normally the Windows key. The table below is the **compiled
-default** binding set: 33 explicit bindings plus one `Super+<digit>` and one
-`Super+Shift+<digit>` per View, 51 in total.
+default** binding set: 43 explicit bindings plus one `Super+<digit>` and one
+`Super+Shift+<digit>` per View, 61 in total with the default nine Views.
 
 | action | binding | behaviour |
 | --- | --- | --- |
@@ -542,23 +542,31 @@ default** binding set: 33 explicit bindings plus one `Super+<digit>` and one
 | New column | `Super+Shift+Return` | appends a column to the ribbon |
 | Shrink column | `Super+Ctrl+H` | `grow_col:-50` |
 | Grow column | `Super+Ctrl+L` | `grow_col:50` |
-| Collapse column | `Super+Ctrl+J` | removes the focused column |
+| Shrink row height | `Super+Ctrl+J` | `resize_row:-10` |
+| Grow row height | `Super+Ctrl+K` | `resize_row:10` |
+| Collapse column | `Super+Ctrl+C` | removes the focused column |
+| Reset row height | `Super+Ctrl+W` | restores the neutral weight |
+| Equalize rows | `Super+Ctrl+E` | gives every row of the column the neutral weight |
+| Consume tile left / right | `Super+Ctrl+[` / `]` | moves the focused tile into the adjacent column |
+| Expel tile left / right | `Super+Alt+[` / `]` | extracts the focused tile into its own column |
 | Set the layout | `Super+T` | `layout:column`; the only accepted value |
 | Quit | `Super+Shift+Q` | orderly shutdown: ask clients to close, wait, force-kill the remainder, clean up |
 | Restart | `Super+Shift+R`, `Super+F5` | re-executes while preserving the live window layout |
 | Focus the next monitor | `Super+Tab` | cycles monitor enumeration order |
-
-`Super+J` / `Super+K` cycle rows within the focused window's column. A column
-with one window has no vertical neighbour, so these keys leave focus and the
-camera unchanged. `Super+Ctrl+J` merges the selected column into the one to its
-left, making several rows; `Super+Shift+Return` splits the focused window into
-a new column. These shortcuts act on keysyms in the active keyboard layout.
 | Move window to the next monitor | `Super+Shift+Tab` | cycles monitor enumeration order |
 | Overview toggle / enter / next / previous | `Super+O` / `Super+E` / `Super+N` / `Super+Shift+O` | fixed-scale navigation viewport for picking a column |
 | Viewport zoom in / out | `Super+=` / `Super+-` | enlarges or restores the ribbon |
 | Page-snap right / left | `Super+]` / `Super+[` | scrolls the camera one screen-width |
 | Select View | `Super+1` … `Super+9` | generated per View, up to `n_tags` |
 | Send window to View | `Super+Shift+1` … `Super+Shift+9` | generated per View |
+
+`Super+J` / `Super+K` cycle rows within the focused window's column; a
+single-row column has no vertical neighbour. `Super+Ctrl+J` / `K` adjust the
+focused row's height and `Super+Ctrl+H` / `L` the focused column's width; only
+the horizontal change moves the camera. `Super+Ctrl+C` merges the selected
+column into the one to its left, making several rows, and
+`Super+Shift+Return` splits the focused window into a new column. All
+shortcuts act on keysyms in the active keyboard layout.
 
 The generated digit bindings follow `n_tags`. Setting
 `auto_workspace_binds = false` in `[general]` suppresses them, leaving the digit

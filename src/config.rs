@@ -286,6 +286,7 @@ pub fn compiled_config() -> Cfg {
     let sup: u16 = MOD4;
     let shs: u16 = MOD4 | SHIFT;
     let sct: u16 = MOD4 | CONTROL;
+    let alt: u16 = MOD4 | (1 << 3); // Mod1/Alt
 
     // X11 keysym values.
     const XK_RETURN: u32 = 0xff0d;
@@ -333,11 +334,23 @@ pub fn compiled_config() -> Cfg {
         (shs, k!(b'l'), Action::MoveDir(Dir::Right)),
         (shs, k!(b'j'), Action::MoveDir(Dir::Down)),
         (shs, k!(b'k'), Action::MoveDir(Dir::Up)),
-        // column ops
+        // column and row ops
         (shs, XK_RETURN, Action::NewColumn),
         (sct, k!(b'h'), Action::GrowCol(-50)),
         (sct, k!(b'l'), Action::GrowCol(50)),
-        (sct, k!(b'j'), Action::CollapseColumn),
+        (sct, k!(b'j'), Action::ResizeRow(-10.0)),
+        (sct, k!(b'k'), Action::ResizeRow(10.0)),
+        // `Mod4+Control+c` collides with no default. `Control+c` keeps the
+        // letter keysym, so the chord is delivered like any other.
+        (sct, k!(b'c'), Action::CollapseColumn),
+        (sct, k!(b'w'), Action::ResetRowHeight),
+        (sct, k!(b'e'), Action::EqualizeRows),
+        // Tiles move between columns on the horizontal axis only: consume
+        // exports left/right, and expel refuses anything else by contract.
+        (sct, XK_BRACKETRIGHT, Action::ConsumeWindow(Dir::Right)),
+        (sct, XK_BRACKETLEFT, Action::ConsumeWindow(Dir::Left)),
+        (sup | alt, XK_BRACKETRIGHT, Action::ExpelWindow(Dir::Right)),
+        (sup | alt, XK_BRACKETLEFT, Action::ExpelWindow(Dir::Left)),
         // layout
         (sup, k!(b't'), Action::SetLayout(LayoutKind::Column)),
         // session, monitor and restart
