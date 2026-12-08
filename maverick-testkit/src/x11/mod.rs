@@ -27,6 +27,7 @@ use crate::{Deadline, PrivateEnvironment, ProcessGuard};
 pub mod client;
 pub mod oracle;
 pub mod scenario;
+pub mod sentinel;
 
 /// Serialises display selection and server startup within this process.
 ///
