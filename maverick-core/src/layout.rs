@@ -835,9 +835,15 @@ pub fn arrange_columns(
         // not a hidden success: `RowAllocation::overflow` remains the truth.
         let infeasible = rows.overflow() > 0;
         let gap_f_v = if infeasible { 0.0 } else { rows.gap() as f32 };
-        // Historical floor when nothing fits: rows share the (possibly empty)
-        // budget evenly, so the stack cannot start below the workarea.
+        // Degradation policy when even the hard floors do not fit: every row
+        // keeps one interior pixel and starts at a uniform `wa.h / n` stride.
+        // The allocator's `overflow` remains the truth about the missing
+        // pixels; this only chooses where the unavoidable overlap lands. The
+        // stride can round a late origin onto the workarea's bottom edge, so
+        // each origin is clamped to the last row that keeps its 1 px tile
+        // inside the area. Rows overlap; none escapes.
         let infeasible_stride = wa.h as f32 / n as f32;
+        let last_row_y = wa.bottom().saturating_sub(1).max(wa.y);
         let mut row_top = wa.y as f32;
 
         // Map world coords (workarea px, pre-camera, pre-zoom) into screen
@@ -869,7 +875,13 @@ pub fn arrange_columns(
                 row_h_world + gap_f_v
             };
             let screen_h = (row_h_world * alpha).max(1.0) as u32;
-            let screen_y = (wa.y as f32 + (row_y_world - wa.y as f32) * alpha + cy).round() as i32;
+            let projected_y =
+                (wa.y as f32 + (row_y_world - wa.y as f32) * alpha + cy).round() as i32;
+            let screen_y = if infeasible {
+                projected_y.clamp(wa.y, last_row_y)
+            } else {
+                projected_y
+            };
 
             let geom = Rect::new(
                 screen_col_x,

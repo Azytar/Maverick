@@ -117,6 +117,34 @@ fn impossible_budget_is_explicit_ordered_and_non_degenerate() {
 }
 
 #[test]
+fn impossible_vertical_budget_keeps_every_row_origin_inside() {
+    // Forty rows with a 4 px border need 9 px of hard floor each (360 px) in a
+    // 20 px workarea. The allocator reports the overflow; the projection must
+    // still keep every 1 px row's top inside the area instead of rounding a
+    // late origin onto (or past) the bottom edge.
+    let mut state = state(&vec![1.0; 40], &vec![0; 40]);
+    state.monitors[0].screen = Rect::new(0, 0, 200, 20);
+    state.monitors[0].recalc_geometry();
+    let cfg = LayoutConfig {
+        border_w: 4,
+        ..cfg()
+    };
+    let wa = state.monitors[0].workarea;
+    assert_eq!(wa.h, 20);
+    let mut out = Placements::new();
+    arrange(&state, 0, &cfg, &mut out, &mut RibbonScratch::default());
+    assert_eq!(out.len(), 40);
+    for (win, rect, _) in &out {
+        assert_eq!(rect.h, 1, "row {win} unit height: {rect:?}");
+        assert!(rect.y >= wa.y, "row {win} starts above: {rect:?}");
+        assert!(
+            rect.y + rect.h as i32 <= wa.bottom(),
+            "row {win} escapes the workarea: {rect:?} in {wa:?}"
+        );
+    }
+}
+
+#[test]
 fn degenerate_screen_keeps_every_placement_representable() {
     let mut state = state(&[1.0, 2.0, 1.0, 5.0], &[0, 0, 0, 0]);
     state.monitors[0].screen = Rect::new(-5, -5, 3, 3);
