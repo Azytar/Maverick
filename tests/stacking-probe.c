@@ -114,10 +114,13 @@ int main(int argc, char **argv) {
             puts("{\"armed\":true}"); fflush(stdout); continue;
         } else if (!strncmp(cmd, "complete ", 9)) {
             Window target;
-            if (sscanf(cmd + 9, "%lu", &target) != 1 || !armed) return 3;
+            int require_notification;
+            if (sscanf(cmd + 9, "%lu %d", &target, &require_notification) != 2 ||
+                !armed || (require_notification != 0 && require_notification != 1)) return 3;
             Atom active_atom = XInternAtom(d, "_NET_ACTIVE_WINDOW", False);
             unsigned long long start = armed;
             int acknowledged = 0, done = 0;
+            Window focused = None, active_window = None;
             while (monotonic_ns() - start < 5000000000ULL) {
                 while (XPending(d)) {
                     XEvent event; XNextEvent(d, &event);
@@ -126,15 +129,19 @@ int main(int argc, char **argv) {
                 }
                 unsigned long n = 0;
                 unsigned long *active = windows_property(d, root, "_NET_ACTIVE_WINDOW", &n);
-                Window focused; int revert;
-                XGetInputFocus(d, &focused, &revert);
-                done = acknowledged && n == 1 && active[0] == target && focused == target;
+                int revert;
+                if (!XGetInputFocus(d, &focused, &revert)) exit(2);
+                active_window = n == 1 ? active[0] : None;
+                done = (!require_notification || acknowledged) &&
+                       active_window == target && focused == target;
                 if (active) XFree(active);
                 if (done) break;
                 struct pollfd fd = {ConnectionNumber(d), POLLIN, 0};
                 poll(&fd, 1, 5);
             }
-            printf("{\"complete\":%s,\"focus_ack_ns\":%llu}\n", done ? "true" : "false", monotonic_ns() - start);
+            printf("{\"complete\":%s,\"focus_ack_ns\":%llu,\"notified\":%s,\"focus\":%lu,\"active\":%lu}\n",
+                   done ? "true" : "false", monotonic_ns() - start,
+                   acknowledged ? "true" : "false", focused, active_window);
             armed = 0; fflush(stdout); continue;
         } else if (!strncmp(cmd, "external ", 9)) {
             Window target; int bypass, above;

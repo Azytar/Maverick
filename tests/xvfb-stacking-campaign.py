@@ -115,10 +115,16 @@ class Session:
         return wait_for(snapshot, "published stacking differs from independent QueryTree")
 
     def focus(self, target):
+        before = self.command("stack")
+        needs_notification = before["active"] != target
         self.command("arm")
         self.ctl("msg", f"focus_window {target}")
-        result = self.command(f"complete {target}")
-        assert result["complete"], "WM action did not acquire real and active focus"
+        if not needs_notification:
+            # The WM suppresses identical _NET_ACTIVE_WINDOW writes. Wait for
+            # dispatch to run on the WM thread before sampling the X server.
+            self.ctl("query", "focused")
+        result = self.command(f"complete {target} {int(needs_notification)}")
+        assert result["complete"], f"focus target {target}: {before=} {result=}"
         return result["focus_ack_ns"]
 
     def close(self):
@@ -175,7 +181,9 @@ def measure(session, count, mode, pattern, actions, instrumented):
                       checked_void_wait_ns=distribution([row["wait_ns"] for row in checks]),
                       query_tree_wait_process_cpu_ns=sum(row["cpu_ns"] for row in tree_waits))
     else:
-        result.update(focus_ack_ns=distribution(latency), campaign_wall_ns=end-start,
+        metric = "repeat_settled_ns" if pattern == "repeat" else "focus_ack_ns"
+        result[metric] = distribution(latency)
+        result.update(campaign_wall_ns=end-start,
                       wm_cpu_ticks=ticks, clock_ticks_per_second=os.sysconf("SC_CLK_TCK"))
     return result
 
@@ -259,11 +267,11 @@ def main():
                         session.close()
         cpu_model = next((row.split(":", 1)[1].strip() for row in Path("/proc/cpuinfo").read_text().splitlines()
                           if row.startswith("model name")), platform.machine())
-        evidence = dict(schema=1, complete=True, revision=subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=ROOT, text=True).strip(),
+        evidence = dict(schema=2, complete=True, revision=subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=ROOT, text=True).strip(),
                         wm_sha256=hashlib.sha256(Path(args.wm).read_bytes()).hexdigest(), kernel=platform.release(),
                         cpu_model=cpu_model, power_source=args.power_source,
                         external_checks_passed=False if args.external else None,
-                        rows=rows, scope="RAW x11rb submissions; ABI reply/check waits are diagnostic, not server execution time. Uninstrumented focus acknowledgement includes IPC CLI and observer queries; CPU ticks are quantized.")
+                        rows=rows, scope="RAW x11rb submissions; ABI reply/check waits are diagnostic, not server execution time. Uninstrumented focus acknowledgement includes IPC CLI and observer queries; repeated focus also includes the WM queue barrier. CPU ticks are quantized.")
         if args.out:
             args.out.write_text(json.dumps(evidence, indent=2) + "\n")
         if args.external:
