@@ -1003,7 +1003,7 @@ fn removed_key_migration(section: &str, key: &str) -> Option<&'static str> {
             "; accordion_boost was removed: it widened the focused column \
              implicitly. Resize a column explicitly with GrowColumn, and use \
              STILLPOINT to keep the camera still; neither reproduces \
-             focus-driven widening. See docs/accordion-migration.md"
+             focus-driven widening. See docs/migration-2.0.md#accordion"
         }
         _ => return None,
     })

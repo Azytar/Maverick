@@ -1,0 +1,181 @@
+# Migrating to Maverick 2.0
+
+Maverick 2.0 removes the last parts of the pre-RIBBON layout model and renames
+the View selector. Most configuration files keep working unchanged; the entries
+below list what actually changed and what replaces it.
+
+Compatibility is stated per item: **demonstrated** means it was exercised by a
+test or a documented run, **expected** means the code or format is designed for
+it but no end-to-end run was performed.
+
+## Keymap and actions
+
+| 1.x | 2.0 | Notes |
+| --- | --- | --- |
+| `Super+T` assigned the sole layout | `Super+T` recenters the camera on the focused column | `center_focused_column` |
+| `Super+Ctrl+J` collapsed a column | `Super+Ctrl+J` shrinks row height | `CollapseColumn` is `Super+Ctrl+C` |
+| — | `Super+Ctrl+K` grows row height | `resize_row:10` |
+| — | `Super+Ctrl+W` resets row height | `reset_row_height` |
+| — | `Super+Ctrl+E` equalizes rows | `equalize_rows` |
+| — | `Super+Alt+H` / `L` consumes a tile | aliases `Super+Ctrl+[` / `]` |
+| — | `Super+Alt+Shift+H` / `L` expels a tile | aliases `Super+Alt+[` / `]` |
+
+The default bindings are listed in the README and in `config/config.toml`.
+`Super+J` / `K` still move within the rows of a column; the vertical resize
+moved to `Super+Ctrl+J` / `K`.
+
+## Retired configuration
+
+- **`accordion_boost`** is removed. It widened the focused column on top of
+  its stored weight, so moving focus resized columns. The key is still
+  recognized but ignored with a diagnostic. Use `grow_col` /
+  `grow_column_pct` for an explicit width change, and `stillpoint = true` if
+  you want the camera to stop recentering. No persisted state carried the
+  boost, so restart and reload need no migration. See [Accordion](#accordion).
+- **Viewport zoom** is retired as stored workspace state. The viewport mode is
+  now derived from `page_zoom`; the restart word order is unchanged and a
+  legacy snapshot that still carries the zoom words decodes and drops them
+  (**demonstrated** by the restart decoder tests).
+- **`view_return` / `Action::ViewReturn`** is retired. The `ViewNavigator`
+  keeps only `current`; the origin slot in the restart handoff is still read
+  and validated but discarded. Restart handoff version and word order are
+  unchanged.
+- **`layout` / `set_layout`** are retired as action verbs (TOML and IPC). The
+  `LayoutKind` wire vocabulary keeps its single `Column` variant, and state
+  JSON still reports `"layout":"column"`. See [Layout](#layout--set_layout).
+- **`overview_min_scale`** is the canonical name for the Overview scale
+  floor. `overview_zoom_min` is still accepted as an alias; when both appear,
+  the canonical key wins and a disagreement is diagnosed.
+
+Explicit settings always replace compiled defaults. If a file sets a value,
+that value applies; omitted options keep their defaults.
+
+## Rows and RIBBON
+
+RIBBON is weighted row tiling: a column is a vertical stack of rows, each row
+has a weight, and the column's projected width is exactly its stored weight.
+Row actions (`resize_row`, `reset_row_height`, `equalize_rows`) change those
+weights explicitly. Consume merges the focused tile into the adjacent column;
+expel extracts it into its own column. Neither rewrites a surviving column's
+width.
+
+## Persistence and rollback
+
+The restart handoff is version 1 and backward-readable: retired fields are
+written in their canonical current form and legacy words are consumed and
+validated on decode. Round-trip, legacy-zoom, row-weight-extension and
+malformed-input tests pass (**demonstrated**).
+
+A real cross-binary downgrade restart was not executed, so preserving every
+preference when running an older binary is **expected**, not demonstrated.
+
+## Rust API
+
+- `ViewNavigator` is the canonical type; `Carousel` remains a type alias.
+  `Monitor::carousel` becomes `Monitor::view_navigator` (a field rename cannot
+  be aliased). `Monitor::new` is the normal constructor.
+- `Workspace::layout` no longer exists; there is no stored layout tag.
+- `Action::ViewReturn` no longer exists.
+- `LayoutKind::Column` remains for the wire protocol and state output.
+
+## maverickctl
+
+The independent client negotiates the control protocol and keeps working with
+the legacy contract. A live four-cell matrix (old/new client against old/new
+WM) passed discovery, state, query, dispatch, subscribe, restart and clean
+subscriber disconnect (**demonstrated**). `msg` exit status 0 means the request
+was queued, so cross-version semantic effects are covered by each side's own
+tests rather than by the matrix alone. The installer and CI pin the client to
+an immutable commit; `maverickctl` is not a runtime dependency of the WM.
+
+---
+
+## Accordion
+
+`accordion_boost` made the focused column wider than its stored weight: the
+projection added a fraction of the workarea to whichever column held focus, so
+moving focus silently resized columns. It has been removed. A column's
+projected width is now exactly its stored weight, and changing focus never
+changes a column's dimensions.
+
+The key is still recognized so an existing file does not fail to load. It is
+ignored with an explicit diagnostic that names the alternatives.
+
+### Replacements
+
+These are different tools, not renamed versions of Accordion:
+
+- **GrowColumn** (`grow_column`, `grow_column_pct`, and the
+  `GrowColumnWindow` IPC action) changes a column's width on request. It is
+  explicit: the width changes when the user asks, not when focus moves.
+- **STILLPOINT** (`stillpoint = true`) changes where the camera settles when
+  the focused column is already visible. It moves the viewport, never a
+  client.
+
+Accordion coupled the two implicitly: focus moved, and the layout widened the
+focused column. Nothing now reproduces that coupling, by design.
+
+### What to expect
+
+- Removing the key changes geometry only if you had set it above `0.0`. With
+  the default `0.0` the projection is unchanged.
+- A file that still sets it loads normally and logs one warning.
+- No persisted state carried the boost, so restart and reload need no
+  migration.
+
+## Layout / `set_layout`
+
+`LayoutKind` still describes the one layout Maverick has, `Column`, and the
+control socket still reports `"layout":"column"` where it did before. What was
+removed is the *stored* layout tag and the action that assigned it.
+
+- `Workspace::layout` no longer exists. There was only ever one value, so the
+  field carried no information and every branch on it was dead.
+- The `layout` and `set_layout` action verbs are gone, from both the TOML
+  `[[keybindings]]` action strings and the IPC `dispatch` / operation path.
+- `Super+T` is still bound, but to `center_focused_column`: it re-centers the
+  scroll camera on the focused column.
+
+With an old file or script:
+
+- `action = "layout:column"` or `action = "set_layout:column"` → use
+  `action = "center_focused_column"` if you wanted the recenter, or delete the
+  binding if you only wanted to assert the (only) layout.
+- IPC `dispatch layout column` → `dispatch center_focused_column`, or drop it.
+- Anything reading `layout` from state JSON keeps working: the field is still
+  emitted with the constant value `"column"`.
+
+`CenterFocusedColumn` moves the camera; it does not select a layout. There is
+no second layout to select.
+
+## ViewNavigator
+
+The type that tracks a monitor's selected View is `ViewNavigator`
+(formerly `Carousel`), reached through `Monitor::view_navigator` (formerly
+`Monitor::carousel`). It holds the **current** View and the operations that
+move between Views. The origin return point was retired with `ViewReturn`. It
+never rotates, animates or reorders anything.
+
+### Rust API
+
+- `maverick_core::ViewNavigator` is the canonical type.
+- `maverick_core::Carousel` remains as a type alias, so imports and type
+  annotations keep compiling.
+- Field access changes: `monitor.carousel` becomes `monitor.view_navigator`.
+  A type alias cannot preserve field access, and struct-literal construction
+  of `Monitor` must use the new field name. `Monitor` is normally built by the
+  backend through `Monitor::new`, not by literals.
+- The methods `current`, `is_empty`, `mint`, `attach`, `detach`,
+  `current_index`, `index_of`, `goto`, `next` and `previous` keep their names
+  and contracts.
+
+### Not changed
+
+- `Action::ViewReturn` and the origin View were retired separately: the
+  navigator now keeps only `current`, and the origin word in the restart
+  handoff is still read and validated but discarded.
+- The restart handoff format is unchanged. It keeps the same version and word
+  order; the origin slot now carries the current View.
+- No IPC field, CLI verb or TOML key changes.
+- View identity, View order and circular navigation are unchanged. The rename
+  moves no pointer and changes no successor rule.

@@ -43,7 +43,7 @@ pub struct ViewNavigator {
 ///
 /// The alias keeps imports and type annotations compiling, but a field cannot
 /// be aliased: `Monitor::carousel` is now `Monitor::view_navigator`. See
-/// `docs/view-navigator-migration.md`.
+/// `docs/migration-2.0.md#viewnavigator`.
 pub type Carousel = ViewNavigator;
 
 impl Default for ViewNavigator {
