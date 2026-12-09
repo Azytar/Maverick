@@ -25,17 +25,17 @@ display.
 
 | key | default | meaning |
 | --- | --- | --- |
-| `n_tags` | `9` | Views per monitor at startup; clamped to a maximum of 9 |
+| `view_count` | `9` | Views per monitor at startup (1–9) |
 | `column_width` | `0.6` | column width as a fraction of the monitor workarea; between `0.1` and `1.0` |
 | `gaps_inner` | `4` | gap between adjacent tiles |
 | `gaps_outer` | `8` | gap between tiles and the screen edge |
 | `border_width` | `0` | tile border width in pixels; zero disables borders |
 | `focus_mouse` | `false` | whether moving the pointer changes focus |
 | `honor_initial_state` | `false` | honour a client's map-time maximized/fullscreen state instead of normalising it |
-| `auto_workspace_binds` | `true` | generate the `Super+<digit>` View bindings |
+| `auto_view_binds` | `true` | generate the `Super+<digit>` View bindings |
 | `smart_gaps` | `false` | suppress outer gaps where only one tile is visible |
 | `corner_radius` | `0` | tile corner radius in pixels |
-| `tag_names` | `["1"]` … `["9"]` | View labels published as `_NET_DESKTOP_NAMES` |
+| `view_names` | `["1"]` … `["9"]` | View labels published as `_NET_DESKTOP_NAMES` |
 | `overview_scale` | `0.76` | the scale Overview is entered at |
 | `overview_min_scale` | `0.25` | floor for the Overview entry scale |
 | `stillpoint` | `false` | keep the camera when the focused column is already visible |
@@ -43,7 +43,9 @@ display.
 
 Other accepted `[general]` keys: `gaps` and `warp_cursor`.
 
-Aliases: `border_w` for `border_width`, and `overview_zoom_min` for
+Aliases include `n_tags` for `view_count`, `tag_names` for `view_names` and
+`auto_workspace_binds` for `auto_view_binds`. `border_w` is an alias for
+`border_width`, and `overview_zoom_min` for
 `overview_min_scale`. Both scale keys take a value between `0.05` and `1.0`; an
 out-of-range value is ignored with a diagnostic, as is a floor above the target
 (the floor normalizes to the target). When both floor keys appear,

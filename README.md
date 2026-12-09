@@ -1,19 +1,22 @@
 # Maverick
 
-Maverick is a columnar tiling window manager for X11, written in Rust. It
-arranges windows on a horizontally scrolling ribbon of columns and publishes the
-EWMH properties a desktop expects, then stops there: no compositor, panel,
-launcher, notification daemon, wallpaper subsystem or animation system.
+Maverick is a spatial tiling window manager for Linux and X11, written in
+Rust. A **View** is a horizontal ribbon of columns. Each column holds one
+or more windows in weighted rows. The viewport follows focus along the
+ribbon, so adding a column can extend the workspace beyond the screen.
 
-It is built for people who want a small, Unix-style window manager with a
-predictable spatial model and no desktop-environment baggage. Windows are
-grouped into logical **Views**; each View is a ribbon of columns, each column a
-vertical stack of rows. A `DesiredState`/`Reconciler` pair turns that model into
-the minimal set of X11 requests.
+**Status:** 2.0.0-rc.1. [Release candidate scope](#status) ·
+[Installation](#installation) · [Español](README.es.md)
 
-![Maverick 2.0.0-rc.1 running on an isolated X11 session: a ribbon of terminal columns with the middle column focused](docs/screenshots/ribbon.webp)
+![Maverick on X11 with a Rust source window, a console and an image continuing beyond the right edge](docs/screenshots/ribbon.webp)
 
-Read this in Spanish: [README.es.md](README.es.md).
+[See Overview](docs/screenshots/overview.webp) ·
+[See weighted rows](docs/screenshots/weighted-rows.webp)
+
+The session shown uses external applications and a configured wallpaper,
+gaps and focus border. The installer provides the WM, a sample configuration
+and an X11 session entry. A compositor, panel, launcher and notifications
+are separate components.
 
 - [Features](#features)
 - [Installation](#installation)
@@ -72,25 +75,25 @@ sudo dnf install -y cargo gcc libX11-devel libxcb-devel
 
 For a `startx` session, `xorg-server` and `xorg-xinit` are also required.
 
-Install from source with the validated installer:
+To try this candidate, use a 2.0.0-rc.1 source tree. If cloning the public repository, check which version its checkout contains before installing.
 
 ```bash
 git clone https://github.com/Azytar/Maverick.git
 cd Maverick
-./installer/install.sh
+sed -n '/^version = /p' Cargo.toml
+./installer/install.sh --minimal
 ```
 
 The default prefix is `$HOME/.local`, which needs no privileges. The installer
 refuses to run as root, never invokes `sudo`, and never enables a service. It
-seeds `~/.config/maverick/config.toml` only if one does not already exist, and
-offers to add its bin directory to `PATH`.
+offers to preserve or replace existing configuration and to add its bin directory to `PATH`.
 
 Common options:
 
 ```text
 --minimal                WM only (the default for new installations)
 --with-control           WM with control-ipc plus the independent client
---system                 install into /usr/local
+--system                 install into /usr/local with existing write access
 --prefix DIR             install into DIR
 --lang en|es|auto        force the installer language
 --no-config              do not create a configuration file
@@ -110,16 +113,16 @@ For `startx`, end `~/.xinitrc` with:
 exec maverick
 ```
 
-Or select the installed Maverick session in a display manager. Then:
+To select Maverick in a display manager, place maverick.desktop in a directory that your manager reads. See the installer's `--xsessions-dir DIR` option in [installer/README.md](installer/README.md). Verify the install from a test X11 session:
 
 ```bash
 maverick --version
-maverick --check-config ~/.config/maverick/config.toml  # validate, start nothing
-maverick --config ~/.config/maverick/config.toml          # run
+maverick --check-config "${XDG_CONFIG_HOME:-$HOME/.config}/maverick/config.toml"
+# To start the session, use exec maverick in .xinitrc.
 ```
 
-Useful flags: `--replace` to take over from a running window manager,
-`--debug` / `--log-level <level>` for logging, and `--build-profile` to print
+In a test session, `--replace` asks to take over from the active WM. Use
+`--debug` or `--log-level <level>` for logging and `--build-profile` to print
 `minimal` or `control`. Restarting preserves the live layout, column widths,
 floating geometry, fullscreen restore state and camera.
 
@@ -148,7 +151,7 @@ Keep a way back to another session while Maverick is in preview.
 | Expel tile left / right | `Super+Alt+Shift+H` / `L` |
 | Recenter focused column | `Super+T` |
 | Quit / restart | `Super+Shift+Q` / `Super+Shift+R` |
-| Overview toggle / enter / next / previous | `Super+O` / `E` / `N` / `Shift+O` |
+| Overview toggle / enter / next / previous | `Super+O` / `Super+E` / `Super+N` / `Super+Shift+O` |
 | Page-snap right / left | `Super+]` / `[` |
 | Select View / send window to View | `Super+1..9` / `Super+Shift+1..9` |
 
@@ -159,7 +162,7 @@ own column; neither rewrites a surviving column's width. Bindings resolve
 through the active XKB layout.
 
 `view_next`, `view_prev`, `view_create` and `view_remove` have no default
-binding; bind them in `[[keybindings]]` or use `maverickctl view`.
+binding; bind them in `[[keybindings]]` or use `maverickctl msg view NUM` with a control build.
 
 ## Configuration
 
@@ -177,7 +180,7 @@ focus_mouse = false
 stillpoint = true
 ```
 
-Key defaults: `n_tags = 9` (max 9), `column_width = 0.6`, `gaps_inner = 4`,
+Key defaults: `view_count = 9` (max 9), `column_width = 0.6`, `gaps_inner = 4`,
 `gaps_outer = 8`, `border_width = 0`, `focus_mouse = false`,
 `overview_scale = 0.76`, `overview_min_scale = 0.25`, `stillpoint = false`.
 `overview_zoom_min` remains an alias of `overview_min_scale`, and `border_w` of

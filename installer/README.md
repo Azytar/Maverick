@@ -21,7 +21,7 @@ partition: all suites passed
 Minimal builds only `maverick`, without control IPC, and never downloads or builds
 the client. With control, the installer enables `control-ipc` and separately
 builds the independent client pinned at
-`60ca498354643bac7b8a7b47b0e20e44692a5e39` from
+`68f27c0fe8cf26acc4539854a6456d9b19c37574` from
 [Azytar/maverickctl](https://github.com/Azytar/maverickctl). Use
 `--controller-source DIR` to select a local development checkout explicitly.
 An existing installation's mode is preserved unless a mode is requested.

@@ -22,7 +22,7 @@ security boundary.
 
 - A desktop environment, desktop compositor, GPU path, wallpaper subsystem,
   notification daemon, system tray, or animation system. These are out of scope
-  and are listed under *What Maverick is not* in the README.
+  and are described in the project scope in the README.
 - Wayland support.
 - A second layout. Scroll is the only layout; `LayoutKind` has one variant.
 - Configuration surface growth for its own sake. The in-tree TOML parser
@@ -77,7 +77,7 @@ cargo test --workspace --all-targets --locked
 ```
 
 The control client is an independent repository. Prepare its pinned checkout
-using the README build instructions before running the full xtask gates.
+at the revision in [the CI workflow](.github/workflows/ci.yml) before running the full xtask gates.
 
 `cargo fmt --all -- --check` is read-only; `cargo fmt --all` applies. Clippy is
 run with default lints only. `--locked` is used on every command that resolves

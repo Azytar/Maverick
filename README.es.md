@@ -1,21 +1,23 @@
 # Maverick
 
-Maverick es un gestor de ventanas en mosaico columnar para X11, escrito en
-Rust. Ordena las ventanas en una cinta horizontal de columnas y publica las
-propiedades EWMH que un escritorio espera; nada más: sin compositor, panel,
-lanzador, demonio de notificaciones, subsistema de fondo de pantalla ni sistema
-de animaciones.
+Maverick es un gestor de ventanas en mosaico espacial para Linux y X11,
+escrito en Rust. Cada **View** es una cinta horizontal de columnas. Cada
+columna aloja una o más ventanas en filas ponderadas. El área visible sigue
+al foco por la cinta, que puede extenderse más allá de la pantalla al
+añadir columnas.
 
-Está pensado para quien quiere un gestor de ventanas pequeño, al estilo Unix,
-con un modelo espacial predecible y sin el peso de un entorno de escritorio.
-Las ventanas se agrupan en **Views** lógicas; cada View es una cinta de
-columnas y cada columna una pila vertical de filas. Un par
-`DesiredState`/`Reconciler` convierte ese modelo en el mínimo conjunto de
-peticiones X11.
+**Estado:** 2.0.0-rc.1. [Alcance del candidato](#estado) ·
+[Instalación](#instalación) · [English](README.md)
 
-![Maverick 2.0.0-rc.1 en una sesión X11 aislada: una cinta de columnas de terminal con la columna central enfocada](docs/screenshots/ribbon.webp)
+![Maverick en X11 con una ventana de código Rust, una consola y una imagen que continúa más allá del borde derecho](docs/screenshots/ribbon.webp)
 
-Read this in English: [README.md](README.md).
+[Ver Overview](docs/screenshots/overview.webp) ·
+[Ver filas ponderadas](docs/screenshots/weighted-rows.webp)
+
+La sesión de la captura usa aplicaciones externas y configura el fondo, los
+márgenes y el borde de foco. El instalador proporciona el gestor, una
+configuración de ejemplo y una entrada de sesión X11. El compositor, la
+barra, el lanzador y las notificaciones son componentes independientes.
 
 - [Características](#características)
 - [Instalación](#instalación)
@@ -77,25 +79,25 @@ sudo dnf install -y cargo gcc libX11-devel libxcb-devel
 
 Para una sesión `startx` también hacen falta `xorg-server` y `xorg-xinit`.
 
-Instala desde el código con el instalador validado:
+Para probar este candidato, abre una copia del árbol 2.0.0-rc.1. Si clonas el repositorio, comprueba primero que el checkout contiene la versión deseada.
 
 ```bash
 git clone https://github.com/Azytar/Maverick.git
 cd Maverick
-./installer/install.sh
+sed -n '/^version = /p' Cargo.toml
+./installer/install.sh --minimal
 ```
 
 El prefijo por defecto es `$HOME/.local`, que no requiere privilegios. El
 instalador se niega a ejecutarse como root, nunca invoca `sudo` y nunca habilita
-un servicio. Crea `~/.config/maverick/config.toml` solo si no existe y ofrece
-añadir su directorio `bin` al `PATH`.
+un servicio. Ofrece conservar o reemplazar la configuración existente y añadir su directorio `bin` al `PATH`.
 
 Opciones habituales:
 
 ```text
 --minimal                solo el WM (por defecto en instalaciones nuevas)
 --with-control           WM con control-ipc y el cliente independiente
---system                 instalar en /usr/local
+--system                 instalar en /usr/local si ya tienes permiso de escritura
 --prefix DIR             instalar en DIR
 --lang en|es|auto        forzar el idioma del instalador
 --no-config              no crear archivo de configuración
@@ -115,16 +117,16 @@ Para `startx`, termina `~/.xinitrc` con:
 exec maverick
 ```
 
-O selecciona la sesión Maverick instalada en un gestor de pantalla. Después:
+Para elegir Maverick en un gestor de pantalla, la entrada maverick.desktop debe estar en un directorio que ese gestor lea. Consulta la opción `--xsessions-dir DIR` del [instalador](installer/README.md). Para verificar la instalación, ejecuta estos comandos dentro de una sesión X11 de prueba:
 
 ```bash
 maverick --version
-maverick --check-config ~/.config/maverick/config.toml  # valida, no inicia nada
-maverick --config ~/.config/maverick/config.toml          # ejecuta
+maverick --check-config "${XDG_CONFIG_HOME:-$HOME/.config}/maverick/config.toml"
+# Para iniciar la sesión, usa exec maverick en .xinitrc.
 ```
 
-Opciones útiles: `--replace` para tomar el relevo de un gestor en ejecución,
-`--debug` / `--log-level <nivel>` para el registro, y `--build-profile` para
+En una sesión de prueba, `--replace` solicita el relevo del gestor activo.
+Usa `--debug` o `--log-level <nivel>` para el registro y `--build-profile` para
 imprimir `minimal` o `control`. El reinicio conserva el layout vivo, los anchos
 de columna, la geometría flotante, el estado de restauración de fullscreen y la
 cámara.
@@ -155,7 +157,7 @@ previa.
 | Expulsar tile izquierda / derecha | `Super+Alt+Shift+H` / `L` |
 | Recentrar columna enfocada | `Super+T` |
 | Salir / reiniciar | `Super+Shift+Q` / `Super+Shift+R` |
-| Overview alternar / entrar / siguiente / anterior | `Super+O` / `E` / `N` / `Shift+O` |
+| Overview alternar / entrar / siguiente / anterior | `Super+O` / `Super+E` / `Super+N` / `Super+Shift+O` |
 | Desplazamiento de página derecha / izquierda | `Super+]` / `[` |
 | Seleccionar View / enviar ventana a View | `Super+1..9` / `Super+Shift+1..9` |
 
@@ -166,7 +168,7 @@ Expel lo extrae a su propia columna; ninguno reescribe el ancho de una columna
 superviviente. Los atajos se resuelven con el layout XKB activo.
 
 `view_next`, `view_prev`, `view_create` y `view_remove` no tienen atajo por
-defecto; se enlazan en `[[keybindings]]` o se usan con `maverickctl view`.
+defecto; se enlazan en `[[keybindings]]` o se usan con `maverickctl msg view NUM` en el build de control.
 
 ## Configuración
 
@@ -183,7 +185,7 @@ focus_mouse = false
 stillpoint = true
 ```
 
-Valores por defecto clave: `n_tags = 9` (máximo 9), `column_width = 0.6`,
+Valores por defecto clave: `view_count = 9` (máximo 9), `column_width = 0.6`,
 `gaps_inner = 4`, `gaps_outer = 8`, `border_width = 0`, `focus_mouse = false`,
 `overview_scale = 0.76`, `overview_min_scale = 0.25`, `stillpoint = false`.
 `overview_zoom_min` sigue siendo alias de `overview_min_scale`, y `border_w` de
