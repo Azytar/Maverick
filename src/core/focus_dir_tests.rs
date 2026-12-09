@@ -32,7 +32,6 @@ fn default_cfg() -> Cfg {
         column_width: 0.6,
         focus_mouse: false,
         warp_cursor: false,
-        accordion_boost: 0.30,
         overview_min_scale: 0.25,
         col_normal: 0,
         col_focused: 0,

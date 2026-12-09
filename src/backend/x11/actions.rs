@@ -1928,7 +1928,6 @@ impl WindowManager {
             || cfg.gaps_outer != self.engine.cfg.gaps_outer
             || cfg.smart_gaps != self.engine.cfg.smart_gaps
             || cfg.border_w != self.engine.cfg.border_w
-            || cfg.accordion_boost != self.engine.cfg.accordion_boost
             || cfg.n_tags != self.engine.cfg.n_tags;
         // (window, monitor) pairs re-homed by the shrink, so their
         // `_NET_WM_DESKTOP` can be re-emitted at the new position.

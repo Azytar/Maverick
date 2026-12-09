@@ -55,7 +55,6 @@ warp_cursor = false
 gaps_inner = 8
 gaps_outer = 8
 border_width = 2
-accordion_boost = 0.3
 [autostart]
 commands = []
 """)
@@ -177,7 +176,7 @@ commands = []
                 for index in (0, 1):
                     assert stats(index)[:5] == before[index] and stats(index)[5:] == [0] * 5, stats(index)
                 assert command("owner") == owner
-                print("PASS: navigation and focus with accordion enabled leave both client geometries unchanged")
+                print("PASS: navigation and focus leave both client geometries unchanged")
                 fresh = int(command("new"))
                 wait_for(lambda: sum(ws["windows"] for mon in state()["monitors"] for ws in mon["workspaces"]) == 3, "a new client did not join Overview")
                 wait_for(lambda: stats(2)[2] > 400, "the new client did not get its initial logical layout")

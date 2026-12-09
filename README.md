@@ -177,7 +177,7 @@ mode. New clients receive their initial logical layout and join the images;
 closing one does not resize the others. Explicit column-weight changes take
 effect in the normal layout on exit. Leaving Overview releases its pictures
 and redirects and applies the normal layout for the selected column; normal
-focus/accordion policy can then resize columns when the selection changed.
+focus policy can then resize columns when the selection changed.
 
 ### Floating clients
 
@@ -626,7 +626,7 @@ Compiled defaults for the most relevant `[general]` keys:
 | `stillpoint` | `false` | keep the camera when the focused column is already visible instead of re-centering it |
 | `ribbon_alignment` | `"center"` | place a ribbon shorter than the viewport at `left`, `center` or `right`; ignored while it is wider |
 
-Other accepted `[general]` keys: `gaps`, `accordion_boost` and `warp_cursor`.
+Other accepted `[general]` keys: `gaps` and `warp_cursor`.
 `border_w` is an alias for `border_width`, and `overview_zoom_min` is an alias
 for `overview_min_scale`. Both `overview_scale` and
 `overview_min_scale` take a value between `0.05` and `1.0`; a value outside that

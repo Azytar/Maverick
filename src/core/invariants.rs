@@ -40,7 +40,6 @@ fn default_cfg() -> Cfg {
         column_width: 0.6,
         focus_mouse: false,
         warp_cursor: false,
-        accordion_boost: 0.30,
         overview_min_scale: 0.25,
         col_normal: 0,
         col_focused: 0,
@@ -115,9 +114,8 @@ fn settle_on_column(
         ws.focus.column_idx = ci;
         ws.camera.position = ideal_scroll(ws, &engine.cfg.layout(), wa, fs);
     }
-    // The real backend also moves focus to the clicked window (this drives the
-    // accordion boost that `ideal_scroll`/`column_screen_extents` read), so the
-    // settled camera target and the projected geometry stay in lockstep.
+    // The real backend also moves focus to the clicked window, so the settled
+    // camera target and the projected geometry stay in lockstep.
     engine.state.monitors[mi].focused = Some(win);
     if let Some(pos) = engine.state.monitors[mi]
         .focus_stack
@@ -136,7 +134,7 @@ fn settle_on_column(
 /// BEFORE it projects, so we do the same here to mirror the real focus pipeline.
 /// It also applies the focus the command announced via the `FocusChanged` event
 /// (the backend's event handler does this; the pure `Engine` does not), so the
-/// accordion boost that `ideal_scroll` reads stays consistent.
+/// focus that `ideal_scroll` reads stays consistent.
 fn focus_step(
     engine: &mut Engine,
     mut cmd: impl Command,
@@ -145,7 +143,7 @@ fn focus_step(
     // focus the command announced (the backend's event handler does this).
     let report = cmd.execute_with_cfg(&mut engine.state, &engine.cfg);
     // Apply the focus the command announced BEFORE retargeting the camera, so
-    // the accordion boost `ideal_scroll` / `snap_all` read matches the newly
+    // the focus `ideal_scroll` / `snap_all` read matches the newly
     // focused column.
     if let Some(crate::core::event::Event::FocusChanged { to: Some(win), .. }) = &report.event {
         let mi = engine.state.sel_mon;
@@ -371,8 +369,8 @@ fn toggle_maximize_focused_only() {
     );
     assert_eq!(engine.state.clients.get(&first).unwrap().border_w, 0);
 
-    // Neighbour keeps its own tile (not the overlay). A focused neighbour is
-    // accordion-boosted and may legitimately fill most of the workarea, so the
+    // Neighbour keeps its own tile (not the overlay). A focused neighbour may
+    // legitimately fill most of the workarea, so the
     // only correct check is that it is NOT the maximized-overlay rect and that
     // its border is the normal width.
     let gs = geom_of(&engine, second);
@@ -814,8 +812,8 @@ fn input_hittest_matches_settled_geom() {
         &fs_ctx(&engine.state.clients, ws, engine.state.monitors[mi].screen),
     );
     // `column_screen_extents` returns the X span only; `arrange_columns` also
-    // applies the `cy` vertical centering (active when alpha != 1, e.g. the
-    // accordion-boosted focused column). Reconstruct the full rect with the
+    // applies the `cy` vertical centering (active when alpha != 1, e.g. an
+    // Overview column). Reconstruct the full rect with the
     // same projection `ribbon_geom` uses.
     let _g = ribbon_geom(
         ws,

@@ -147,7 +147,7 @@ switches, client cursor ownership and fallback without a usable theme or Render.
 It uses the same probe and libraries; no installed cursor theme is required.
 
 `python3 tests/xvfb-reload.py` checks focused tile visibility after changing
-spacing, borders and accordion settings, including extreme gaps and seeded
+spacing and borders, including extreme gaps and seeded
 combinations. It also checks that unchanged and malformed reloads preserve a
 deliberate camera pan. It uses its own Xvfb and needs `libx11-dev`.
 

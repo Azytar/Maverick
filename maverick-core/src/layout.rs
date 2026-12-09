@@ -357,7 +357,7 @@ pub struct RibbonGeom<'a> {
     pub cy: f32,
     /// Effective inner gap (after `smart_gaps`).
     pub gap: f32,
-    /// `(world_x, world_w)` of each column, including the accordion boost.
+    /// `(world_x, world_w)` of each column.
     /// Borrowed from the caller's `RibbonScratch` so the per-frame path
     /// allocates neither this table nor the Vec behind it.
     pub cols: &'a [(f32, f32)],
@@ -619,13 +619,6 @@ pub(crate) fn ribbon_geom_into<'s>(
     // The ribbon simply grows and the camera scrolls (niri-style).
     let usable_w = wa.w as f32;
 
-    // Per-column accordion boost: the focused column is worth 1.0 and every
-    // other column 0.0, so changing focus widens the focused column on the next
-    // projection. Overview uses captured frame widths instead, so changing
-    // its selection cannot resize applications or reflow their images.
-    let total_boost = cfg.accordion_boost.clamp(0.0, 0.9);
-    let focus_i = ws.focus.column_idx;
-
     // The world table comes first because it carries no view state, and the
     // view scale is read from the View itself (`view_alpha` below): Overview
     // fixed it on entry, so the tiles, the camera target and the hit-test
@@ -634,14 +627,8 @@ pub(crate) fn ribbon_geom_into<'s>(
     cols.clear();
     let mut x: f32 = 0.0;
     for (i, c) in ws.columns.iter().enumerate() {
-        let boost = if ws.overview || i != focus_i {
-            0.0
-        } else {
-            1.0
-        };
         // A fullscreen column in the scrolling ribbon is exactly `mon.screen`
-        // wide — already at maximum width — so the accordion boost does not
-        // apply and its world width is independent of the workarea width.
+        // wide, so its world width is independent of the workarea width.
         let snapshot_w = if ws.overview {
             c.windows
                 .iter()
@@ -656,8 +643,7 @@ pub(crate) fn ribbon_geom_into<'s>(
         } else if fs.cols.contains(&i) {
             fs.screen.w as f32
         } else {
-            let boosted = (c.weight + total_boost * boost).min(1.0);
-            boosted * usable_w
+            c.weight.min(1.0) * usable_w
         };
         cols.push((x, w));
         x += w + gap_f;

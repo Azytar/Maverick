@@ -129,7 +129,7 @@ que mantiene a la vista la columna enfocada.
   se consumen, sin activar controles de las aplicaciones. Las flotantes también
   tienen una imagen reducida, pero conservan su geometría y permanecen ancladas
   mientras la cinta se desplaza. Al salir se aplica el layout normal para la
-  selección: la política habitual de foco/accordion puede redimensionar las
+  selección: la política habitual de foco puede redimensionar las
   columnas si se eligió otra ventana. Los cambios explícitos de peso de columna
   se aplican en ese momento.
   Si una aplicación flotante solicita cambiar su tamaño, su imagen se actualiza
@@ -594,7 +594,7 @@ Defaults compilados de las claves `[general]` más relevantes:
 | `theme` | `catppuccin-mocha` | nombre del tema integrado |
 | `tag_names` | `["1"]` … `["9"]` | etiquetas de View publicadas como `_NET_DESKTOP_NAMES` |
 
-Otras claves `[general]` aceptadas: `gaps`, `accordion_boost`,
+Otras claves `[general]` aceptadas: `gaps`,
 `overview_scale`, `overview_min_scale` y `warp_cursor`. `border_w` es un alias de
 `border_width`, y `overview_zoom_min` es un alias de `overview_min_scale`.
 `overview_scale` es la escala a la que se entra en Overview

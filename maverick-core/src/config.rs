@@ -29,8 +29,6 @@ pub struct LayoutConfig {
     pub smart_gaps: bool,
     /// Width of a freshly created column as a fraction of the workarea.
     pub column_width: f32,
-    /// Extra fraction the focused column expands by, `0.0` disables it.
-    pub accordion_boost: f32,
     /// Floor for the Overview entry scale.
     pub overview_min_scale: f32,
     /// Overview entry scale target.
@@ -72,7 +70,6 @@ impl Default for LayoutConfig {
             gaps_outer: 8,
             smart_gaps: false,
             column_width: 0.6,
-            accordion_boost: 0.0,
             overview_min_scale: 0.25,
             overview_scale: DEFAULT_OVERVIEW_SCALE,
             stillpoint: false,

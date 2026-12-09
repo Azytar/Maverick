@@ -3130,7 +3130,6 @@ mod tests {
         gaps: (u32, u32),
         border: u32,
         smart_gaps: bool,
-        boost: f32,
     }
 
     fn prop_scenario() -> impl Strategy<Value = Scenario> {
@@ -3144,7 +3143,6 @@ mod tests {
             (0u32..=200, 0u32..=200),
             0u32..=8,
             any::<bool>(),
-            0.0f32..=1.0,
         )
             .prop_map(
                 |(
@@ -3157,7 +3155,6 @@ mod tests {
                     gaps,
                     border,
                     smart_gaps,
-                    boost,
                 )| Scenario {
                     screen,
                     workarea,
@@ -3168,7 +3165,6 @@ mod tests {
                     gaps,
                     border,
                     smart_gaps,
-                    boost,
                 },
             )
     }
@@ -3188,14 +3184,12 @@ mod tests {
             gaps,
             border,
             smart_gaps,
-            boost,
         } = sc;
         let cfg = Cfg {
             border_w: border,
             gaps_inner: gaps.0,
             gaps_outer: gaps.1,
             smart_gaps,
-            accordion_boost: boost,
             ..Cfg::default()
         };
 

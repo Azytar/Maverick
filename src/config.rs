@@ -52,13 +52,6 @@ pub struct Cfg {
     pub column_width: f32,
     pub focus_mouse: bool,
     pub warp_cursor: bool,
-    /// Accordion factor: extra fraction (0.0-0.9) the focused column expands
-    /// when dynamic focus expansion is active. 0.0 disables it, so no column
-    /// resizes just because focus moved — only `GrowColumn`/`ShrinkColumn`
-    /// change a column's width. Default is 0.0: a non-zero boost makes the
-    /// previously focused neighbor visibly shrink on every focus change, which
-    /// reads as jitter rather than polish.
-    pub accordion_boost: f32,
     /// Floor for the Overview entry scale. The scale itself is fixed on entry
     /// ([`crate::core::layout::overview_entry_scale_for`]) at
     /// [`Cfg::overview_scale`], and this is the smallest it may go when the
@@ -147,7 +140,6 @@ impl Cfg {
             gaps_outer: self.gaps_outer,
             smart_gaps: self.smart_gaps,
             column_width: self.column_width,
-            accordion_boost: self.accordion_boost,
             overview_min_scale: self.overview_min_scale,
             overview_scale: self.overview_scale,
             stillpoint: self.stillpoint,
@@ -171,7 +163,6 @@ impl Default for Cfg {
             column_width: layout.column_width,
             focus_mouse: false,
             warp_cursor: false,
-            accordion_boost: layout.accordion_boost,
             overview_min_scale: layout.overview_min_scale,
             overview_scale: layout.overview_scale,
             stillpoint: layout.stillpoint,

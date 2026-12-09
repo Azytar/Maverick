@@ -120,8 +120,6 @@ struct GeneralCfg {
     /// Width of a freshly created column as a fraction (0.1–1.0) of the
     /// workarea.
     column_width: Option<f32>,
-    /// Accordion focus-expansion factor (0.0–0.9), see `Cfg::accordion_boost`.
-    accordion_boost: Option<f32>,
     /// Overview zoom-out floor (0.05–1.0): the smallest scale Overview may use,
     /// see `Cfg::overview_min_scale`.
     overview_min_scale: Option<f32>,
@@ -563,9 +561,6 @@ fn apply_general_key(g: &mut GeneralCfg, key: &str, value: &Value<'_>, diag: &mu
         "corner_radius" => set_u32(&mut g.corner_radius, key, value, diag),
         "view_count" | "n_tags" => set_usize_range(&mut g.view_count, key, value, 1, 9, diag),
         "column_width" => set_f32_range(&mut g.column_width, key, value, 0.1, 1.0, diag),
-        "accordion_boost" => {
-            set_f32_range(&mut g.accordion_boost, key, value, 0.0, 0.9, diag);
-        }
         "overview_min_scale" => {
             set_f32_range(&mut g.overview_min_scale, key, value, 0.05, 1.0, diag);
         }
@@ -865,7 +860,6 @@ const GENERAL_KEYS: &[&str] = &[
     "corner_radius",
     "view_count",
     "column_width",
-    "accordion_boost",
     "overview_min_scale",
     "overview_zoom_min",
     "overview_scale",
@@ -1000,13 +994,30 @@ fn removed_key_replacement(section: &str, key: &str) -> Option<&'static str> {
     })
 }
 
+/// A longer migration note for a removed setting whose replacement is not a
+/// single rename. Kept separate from [`removed_key_replacement`], which only
+/// names an exact new spelling.
+fn removed_key_migration(section: &str, key: &str) -> Option<&'static str> {
+    Some(match (section, key) {
+        ("[general]", "accordion_boost") => {
+            "; accordion_boost was removed: it widened the focused column \
+             implicitly. Resize a column explicitly with GrowColumn, and use \
+             STILLPOINT to keep the camera still; neither reproduces \
+             focus-driven widening. See docs/accordion-migration.md"
+        }
+        _ => return None,
+    })
+}
+
 /// Report a key that a known table has no field for. The value is accepted and
 /// the rest of the file still merges, so this is a warning rather than an error.
 /// Close spellings name the canonical key explicitly; unrelated unknown keys are
 /// still reported without guessing.
 fn warn_unknown_key(diag: &mut Diagnostics, section: &str, key: &str) {
     let mut message = format!("unknown key '{section}.{key}'; ignoring it");
-    if let Some(replacement) = removed_key_replacement(section, key) {
+    if let Some(migration) = removed_key_migration(section, key) {
+        message.push_str(migration);
+    } else if let Some(replacement) = removed_key_replacement(section, key) {
         message.push_str(&format!("; this spelling was removed, use '{replacement}'"));
     } else if let Some(suggestion) = nearest_name(key, known_keys(section)) {
         message.push_str(&format!("; did you mean '{section}.{suggestion}'?"));
@@ -1071,9 +1082,6 @@ fn apply_general(cfg: &mut Cfg, general: GeneralCfg, diag: &mut Diagnostics) {
     }
     if let Some(v) = general.column_width {
         cfg.column_width = v;
-    }
-    if let Some(v) = general.accordion_boost {
-        cfg.accordion_boost = v;
     }
     // `overview_min_scale` is canonical; `overview_zoom_min` stays an accepted
     // alias for existing files. When both appear they address the same floor, so
@@ -1710,7 +1718,7 @@ mod tests {
         for (key, value) in [
             ("column_width", "1.0000000001"),
             ("column_width", "0.0999999999"),
-            ("accordion_boost", "0.9000000001"),
+            ("overview_scale", "0.0499999999"),
             ("overview_min_scale", "0.0499999999"),
             ("overview_zoom_min", "0.0499999999"),
             ("overview_scale", "1.0000000001"),
@@ -2261,11 +2269,11 @@ focused = 0x00ff00
     #[test]
     fn simple_general_range_errors_report_the_source_line() {
         let path =
-            write_temp("[general]\ncolumn_width = 2.0\naccordion_boost = -0.1\nview_count = 42\n");
+            write_temp("[general]\ncolumn_width = 2.0\noverview_scale = 2.0\nview_count = 42\n");
         let (_source, cfg, diag) = load_from_path_classified(&path);
         let _ = std::fs::remove_file(path);
         assert_eq!(cfg.column_width, compiled_config().column_width);
-        assert_eq!(cfg.accordion_boost, compiled_config().accordion_boost);
+        assert_eq!(cfg.overview_scale, compiled_config().overview_scale);
         assert_eq!(cfg.n_tags, compiled_config().n_tags);
         assert_eq!(diag.errors.len(), 3, "{diag:?}");
         assert!(
@@ -2277,7 +2285,7 @@ focused = 0x00ff00
         assert!(
             diag.errors
                 .iter()
-                .any(|e| e.starts_with("line 3:") && e.contains("accordion_boost")),
+                .any(|e| e.starts_with("line 3:") && e.contains("overview_scale")),
             "{diag:?}"
         );
         assert!(
@@ -2370,6 +2378,20 @@ focused = 0x00ff00
                 diag.warnings
             );
         }
+    }
+
+    #[test]
+    fn accordion_boost_is_diagnosed_as_removed_with_migration() {
+        let mut diag = Diagnostics::default();
+        parse_user("[general]\naccordion_boost = 0.3\n", &mut diag).expect("valid TOML");
+        assert_eq!(diag.warnings.len(), 1, "{diag:?}");
+        let warning = &diag.warnings[0];
+        assert!(
+            warning.contains("accordion_boost")
+                && warning.contains("GrowColumn")
+                && warning.contains("STILLPOINT"),
+            "the diagnostic must name the key and both migration paths: {warning:?}"
+        );
     }
 
     #[test]

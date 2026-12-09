@@ -83,7 +83,6 @@ mod unit_tests {
             column_width: 0.6,
             focus_mouse: false,
             warp_cursor: false,
-            accordion_boost: 0.30,
             overview_min_scale: 0.25,
             col_normal: 0,
             col_focused: 0,
@@ -935,7 +934,6 @@ mod unit_tests {
     fn overview_is_idempotent_and_exactly_reversible() {
         use crate::core::commands::ToggleOverview;
         let mut engine = ribbon_engine(8, 0.25);
-        engine.cfg.accordion_boost = 0.0;
         settle(&mut engine);
         let settled = project(&engine);
         engine.execute(ToggleOverview);
@@ -978,7 +976,6 @@ mod unit_tests {
     fn overview_entry_shows_a_full_tile_and_a_peek_of_the_next() {
         use crate::core::commands::ToggleOverview;
         let mut engine = ribbon_engine(3, 0.25);
-        engine.cfg.accordion_boost = 0.0;
         settle(&mut engine);
         let mi = engine.state.sel_mon;
         let ws_i = engine.state.monitors[mi].active_index();
@@ -1033,8 +1030,7 @@ mod unit_tests {
         use crate::core::commands::ToggleOverview;
         for n in [1usize, 2, 3, 6, 9] {
             let mut engine = ribbon_engine(n, 0.25);
-            engine.cfg.accordion_boost = 0.0;
-            settle(&mut engine);
+                settle(&mut engine);
             let mi = engine.state.sel_mon;
             let ws_i = engine.state.monitors[mi].active_index();
             let settled: Vec<(u32, u32)> =
@@ -1088,7 +1084,6 @@ mod unit_tests {
         use crate::core::commands::{OverviewNav, ToggleOverview};
         use crate::types::Dir;
         let mut engine = ribbon_engine(8, 0.25);
-        engine.cfg.accordion_boost = 0.0;
         settle(&mut engine);
         engine.execute(ToggleOverview);
         let entry_scale = engine.state.monitors[engine.state.sel_mon].workspaces[0].overview_scale;
@@ -1152,7 +1147,6 @@ mod unit_tests {
         use crate::core::commands::{OverviewNav, ToggleOverview};
         use crate::types::Dir;
         let mut engine = ribbon_engine(8, 0.25);
-        engine.cfg.accordion_boost = 0.0;
         settle(&mut engine);
         engine.execute(ToggleOverview);
         let entry_scale = engine.state.monitors[engine.state.sel_mon].workspaces[0].overview_scale;
@@ -1191,7 +1185,6 @@ mod unit_tests {
         use crate::core::commands::{OverviewNav, ToggleOverview};
         use crate::types::{Client, Column, Dir, Focus};
         let mut engine = setup_engine();
-        engine.cfg.accordion_boost = 0.0;
         let mi = engine.state.sel_mon;
         let ws_i = engine.state.monitors[mi].active_index();
         // Two narrow columns: the whole ribbon fits, so both tiles are visible
@@ -1226,9 +1219,9 @@ mod unit_tests {
 
     /// A `1.0 / 1.0` pair asks for the smallest possible zoom-out, which is
     /// none: the entry scale stays 1.0, so no width or height changes. The
-    /// camera may still move — dropping the accordion boost changes the
-    /// ribbon's width, and so changes where the scroll puts the focused
-    /// column. This is the documented escape hatch ("never reduce"), asked
+    /// camera may still move when the ribbon's width changes, and so changes
+    /// where the scroll puts the focused column. This is the documented escape
+    /// hatch ("never reduce"), asked
     /// for explicitly through *both* the target and the floor: a `1.0` floor
     /// alone, above a lower target, is contradictory and normalizes to the
     /// target instead of cancelling the reduction by accident.
@@ -1240,7 +1233,6 @@ mod unit_tests {
         // The boost follows focus and is dropped in Overview, so a boosted
         // fixture changes width for a reason that has nothing to do with the
         // scale. Taking it out isolates the scale.
-        engine.cfg.accordion_boost = 0.0;
         settle(&mut engine);
         let before = project(&engine);
         let sizes: Vec<(u32, u32)> = before
@@ -1328,7 +1320,6 @@ mod unit_tests {
         use crate::core::commands::{OverviewNav, ToggleOverview};
         use crate::types::Dir;
         let mut engine = ribbon_engine(3, 0.25);
-        engine.cfg.accordion_boost = 0.0;
         settle(&mut engine);
         let mi = engine.state.sel_mon;
         let ws_i = engine.state.monitors[mi].active_index();
@@ -1409,11 +1400,6 @@ mod unit_tests {
     fn a_window_opened_during_overview_keeps_the_entry_scale() {
         use crate::core::commands::ToggleOverview;
         let mut engine = ribbon_engine(3, 0.25);
-        // The accordion boost follows focus, and `add_tiled` moves focus to the
-        // new column below — so a boosted fixture has no peer of equal width to
-        // compare against. Taking the boost out leaves every 0.6 column the same
-        // width.
-        engine.cfg.accordion_boost = 0.0;
         settle(&mut engine);
         let mi = engine.state.sel_mon;
         let ws_i = engine.state.monitors[mi].active_index();
@@ -1524,7 +1510,6 @@ mod unit_tests {
     fn overview_resize_adjusts_visibility_not_scale() {
         use crate::core::commands::{GrowColumn, ToggleOverview};
         let mut engine = ribbon_engine(4, 0.25);
-        engine.cfg.accordion_boost = 0.0;
         settle(&mut engine);
         engine.execute(ToggleOverview);
         let entry_scale = engine.state.monitors[engine.state.sel_mon].workspaces[0].overview_scale;
@@ -1557,7 +1542,6 @@ mod unit_tests {
     fn overview_float_toggle_uses_the_unchanged_logical_tile() {
         use crate::core::commands::ToggleFloat;
         let mut engine = ribbon_engine(3, 0.25);
-        engine.cfg.accordion_boost = 0.0;
         settle(&mut engine);
         let mi = engine.state.sel_mon;
         // The logical tile width, measured at the settled view before Overview.
@@ -1645,7 +1629,6 @@ mod unit_tests {
         use crate::core::commands::{retarget_focus_to_window, ToggleOverview};
         use crate::types::{Client, Column, Focus};
         let mut engine = setup_engine();
-        engine.cfg.accordion_boost = 0.0;
         let mi = engine.state.sel_mon;
         let ws_i = engine.state.monitors[mi].active_index();
         // Six narrow columns: neighbours of the first are visible at once, the
@@ -1713,7 +1696,6 @@ mod unit_tests {
         use crate::core::layout::ideal_scroll;
         use crate::types::Dir;
         let mut engine = ribbon_engine(4, 0.25);
-        engine.cfg.accordion_boost = 0.0;
         settle(&mut engine);
         let settled_sizes: Vec<(u32, u32)> =
             project(&engine).iter().map(|e| (e.1.w, e.1.h)).collect();
@@ -1754,7 +1736,6 @@ mod unit_tests {
         use crate::core::commands::{FocusDirection, ToggleOverview};
         use crate::types::Dir;
         let mut engine = ribbon_engine(6, 0.25);
-        engine.cfg.accordion_boost = 0.0;
         settle(&mut engine);
         // Start on the first column so every step travels.
         {
@@ -2976,8 +2957,6 @@ mod unit_tests {
                     windows: vec![i],
                     focused: 0,
                     weight: 0.4,
-                    // The accordion is derived from the focus pointer, so no
-                    // per-column state is seeded here.
                 });
             }
             ws.focus = Focus { column_idx: 0 };
@@ -4115,7 +4094,6 @@ mod unit_tests {
         engine.cfg.gaps_inner = inner;
         engine.cfg.gaps_outer = outer;
         engine.cfg.border_w = 0;
-        engine.cfg.accordion_boost = 0.0;
         engine.state.monitors[0].screen = Rect::new(0, 0, 1000, 600);
         engine.state.monitors[0].workarea = Rect::new(0, 0, 1000, 600);
         for win in 1..=columns {
@@ -5277,6 +5255,44 @@ mod unit_tests {
             (engine.state.monitors[mi].workspaces[ws_i].camera.position - center).abs() < 1e-4,
             "a page snap inside a non-overflowing ribbon must be a no-op"
         );
+    }
+
+    /// Focus is selection, not sizing: moving it between columns must leave
+    /// every column's projected width exactly where it was. This is the
+    /// regression guard for the retired Accordion policy.
+    #[test]
+    fn changing_focus_never_resizes_columns() {
+        use crate::core::layout::{ribbon_geom, FsCtx};
+        let cfg = default_cfg();
+        let mut engine = setup_engine();
+        let mi = engine.state.sel_mon;
+        let ws_i = engine.state.monitors[mi].active_index();
+        for win in 1..=2u32 {
+            engine
+                .state
+                .add_client(Client::new(win, mi, view_of(&engine.state, mi, ws_i)));
+            engine.state.monitors[mi].workspaces[ws_i].add_tiled(win, cfg.column_width);
+        }
+        {
+            // Distinct weights so a focus-driven boost would be visible.
+            let ws = &mut engine.state.monitors[mi].workspaces[ws_i];
+            ws.columns[0].weight = 0.3;
+            ws.columns[1].weight = 0.7;
+        }
+        let widths = |engine: &Engine| {
+            let ws = &engine.state.monitors[mi].workspaces[ws_i];
+            let g = ribbon_geom(
+                ws,
+                &engine.cfg.layout(),
+                engine.state.monitors[mi].workarea,
+                &FsCtx::default(),
+            );
+            g.cols.iter().map(|&(_, w)| w).collect::<Vec<_>>()
+        };
+        engine.state.monitors[mi].workspaces[ws_i].focus.column_idx = 0;
+        let before = widths(&engine);
+        engine.state.monitors[mi].workspaces[ws_i].focus.column_idx = 1;
+        assert_eq!(widths(&engine), before, "focus must not resize a column");
     }
 
     // Drive ≥10k random Create/Destroy/Focus/Move/Resize/Fullscreen/Scroll/

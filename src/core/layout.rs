@@ -1126,7 +1126,6 @@ mod proptests {
         gaps_outer: u32,
         border_w: u32,
         smart_gaps: bool,
-        accordion_boost: f32,
         columns: Vec<(f32, usize)>,
         focus_col: usize,
         cam: f32,
@@ -1159,7 +1158,6 @@ mod proptests {
             cfg_gap(),
             cfg_border(),
             any::<bool>(),
-            0.0f32..=1.0,
             columns,
             (camera_offset(), camera_offset()),
             (
@@ -1183,7 +1181,6 @@ mod proptests {
                     gaps_outer,
                     border_w,
                     smart_gaps,
-                    accordion_boost,
                     columns,
                     (cam, focus_seed),
                     (overview, oscale, floor),
@@ -1199,7 +1196,6 @@ mod proptests {
                         gaps_outer,
                         border_w,
                         smart_gaps,
-                        accordion_boost,
                         columns,
                         focus_col,
                         cam,
@@ -1257,7 +1253,6 @@ mod proptests {
                 gaps_outer: self.gaps_outer,
                 border_w: self.border_w,
                 smart_gaps: self.smart_gaps,
-                accordion_boost: self.accordion_boost,
                 overview_min_scale: self.floor,
                 ..Cfg::default()
             }
@@ -1647,8 +1642,8 @@ mod proptests {
 
     /// A column with a legal weight (the documented `[0.05, 1.0]`) always gets
     /// a positive share of the workarea and never more than the whole of it:
-    /// the accordion boost is a *bonus* on top of the base weight, so a boost
-    /// of up to 0.9 must not push a column past the workarea it lives in.
+    /// a weight is capped at 1.0, so no column can exceed the workarea it
+    /// lives in.
     #[test]
     fn every_column_gets_a_bounded_positive_share_of_the_workarea() {
         proptest!(|(r in ribbon())| {
@@ -1742,7 +1737,6 @@ mod proptests {
             gaps_outer: 0,
             border_w: 2,
             smart_gaps: false,
-            accordion_boost: 0.0,
             // Twelve full-width columns, so the ribbon is twelve screens long and
             // the camera is genuinely scrolled away from the origin.
             columns: vec![(1.0, 1); 12],

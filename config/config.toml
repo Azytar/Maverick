@@ -23,7 +23,6 @@ corner_radius = 0
 
 # New-column width as a fraction of the workarea (0.1–1.0).
 # column_width = 0.6
-# accordion_boost = 0.0
 
 # Experimental camera policy: keep the camera when the focused column is
 # already visible instead of re-centering it. Off by default; the stable

@@ -156,7 +156,6 @@ def main():
                 for case in range(16):
                     values.update(gaps_inner=rng.randrange(257), gaps_outer=rng.randrange(129),
                                   border_width=rng.randrange(9), smart_gaps=bool(case % 2),
-                                  accordion_boost=rng.choice((0.0, 0.2, 0.8)),
                                   column_width=rng.choice((0.1, 0.4, 0.6, 1.0)))
                     write_config()
                     reload()
@@ -191,7 +190,7 @@ def main():
                 config.rmdir()
 
                 values.update(gaps_inner=4, gaps_outer=8, border_width=0,
-                              smart_gaps=False, accordion_boost=0.0)
+                              smart_gaps=False)
                 write_config()
                 reload()
                 assert_visible("valid reload recovers after malformed input")

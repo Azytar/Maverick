@@ -30,7 +30,6 @@ fn config() -> LayoutConfig {
         gaps_outer: 0,
         smart_gaps: false,
         column_width: 0.5,
-        accordion_boost: 0.0,
         overview_min_scale: 0.25,
         overview_scale: 0.76,
         stillpoint: false,

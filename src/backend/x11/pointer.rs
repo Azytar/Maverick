@@ -743,8 +743,8 @@ impl WindowManager {
     }
 
     /// Mod4 + scroll wheel: drive the column-ribbon camera. We don't free-scroll
-    /// the raw camera (that would leave it between columns, breaking the
-    /// accordion target); instead we step the *focused column* one slot per
+    /// the raw camera (that would leave it between columns); instead we step the
+    /// *focused column* one slot per
     /// notch, which follows the selection through the same overview-aware
     /// scroll policy as the keybinding — exactly like `OverviewNav`, just
     /// continuous.

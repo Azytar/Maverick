@@ -23,7 +23,6 @@ fn base() -> LayoutConfig {
         gaps_outer: 8,
         smart_gaps: false,
         column_width: 0.5,
-        accordion_boost: 0.0,
         overview_min_scale: 0.25,
         overview_scale: 0.76,
         stillpoint: false,
@@ -79,10 +78,6 @@ fn maximum_weight_reaches_the_usable_ribbon_width() {
         },
         LayoutConfig {
             border_w: 2,
-            ..base()
-        },
-        LayoutConfig {
-            accordion_boost: 0.1,
             ..base()
         },
         LayoutConfig {

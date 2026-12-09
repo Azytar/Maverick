@@ -10,13 +10,12 @@ pub(super) struct Handoff {
     geometry_changed: bool,
 }
 
-fn geometry_settings(cfg: &Cfg) -> [u32; 5] {
+fn geometry_settings(cfg: &Cfg) -> [u32; 4] {
     [
         cfg.gaps_inner,
         cfg.gaps_outer,
         u32::from(cfg.smart_gaps),
         cfg.border_w,
-        cfg.accordion_boost.to_bits(),
     ]
 }
 
@@ -42,7 +41,7 @@ pub(super) fn take(
     if pid != std::process::id() || reply.bytes_after != 0 {
         return None;
     }
-    let (geometry, words) = words.split_first_chunk::<5>()?;
+    let (geometry, words) = words.split_first_chunk::<4>()?;
     let snapshot = RestartState::decode(words);
     if snapshot.is_none() {
         log::warn!("restart: invalid layout handoff; adopting windows normally");
