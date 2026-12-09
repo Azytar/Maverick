@@ -1,8 +1,0 @@
-// Zed project configuration for Maverick.
-//
-// Deliberately empty: Cargo.toml at the repository root is the workspace root,
-// and rust-analyzer's defaults already resolve every member through Cargo.
-// Do not enable all features here; `input-trace` and `window-trace` are
-// diagnostic-only builds. CI gates the union of features instead, so an editor
-// diagnostic is not proof that CI is clean, and vice versa.
-{}
