@@ -66,6 +66,7 @@ maverick-sys = { workspace = true, features = ["json"] }
 # it out of non-test builds without `control-ipc`.
 maverick-core = { workspace = true, features = ["test-support"] }
 proptest.workspace = true
+tempfile.workspace = true
 
 [features]
 default = []

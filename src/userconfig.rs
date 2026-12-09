@@ -1667,16 +1667,23 @@ mod tests {
         parse_user(source, &mut d).expect("valid TOML")
     }
 
-    fn write_temp(contents: &str) -> PathBuf {
-        let path = std::env::temp_dir().join(format!(
-            "maverick-config-{}-{}.toml",
-            std::process::id(),
-            std::time::SystemTime::now()
-                .duration_since(std::time::UNIX_EPOCH)
-                .map_or(0, |d| d.as_nanos())
-        ));
-        std::fs::write(&path, contents).expect("write temporary config");
-        path
+    /// A uniquely named config file that removes itself when dropped.
+    ///
+    /// `NamedTempFile` creates the file with `O_EXCL` under a random name, so
+    /// two tests running in parallel can never select the same path; the
+    /// previous pid-plus-clock name could collide within one process when two
+    /// calls landed on the same clock tick.
+    fn write_temp(contents: &str) -> tempfile::TempPath {
+        use std::io::Write;
+
+        let mut file = tempfile::Builder::new()
+            .prefix("maverick-config-")
+            .suffix(".toml")
+            .tempfile()
+            .expect("create temporary config");
+        file.write_all(contents.as_bytes())
+            .expect("write temporary config");
+        file.into_temp_path()
     }
 
     #[test]
@@ -1788,8 +1795,8 @@ mod tests {
 
     #[test]
     fn missing_file_uses_entire_compiled_config() {
-        let path = std::env::temp_dir().join("maverick-config-definitely-missing.toml");
-        let _ = std::fs::remove_file(&path);
+        let dir = tempfile::tempdir().expect("temp dir");
+        let path = dir.path().join("definitely-missing.toml");
         let (cfg, _diag) = load_from_path(&path);
         assert_eq!(cfg.keybinds.len(), default_config().keybinds.len());
         assert_eq!(cfg.rules.len(), compiled_config().rules.len());
@@ -1812,14 +1819,8 @@ mod tests {
         // Every fail-safe path (no file / missing / unreadable / broken TOML)
         // must still yield a WM whose workspaces are reachable: the baseline
         // carries no workspace keybinding of its own.
-        let path = std::env::temp_dir().join(format!(
-            "maverick-config-missing-{}-{}.toml",
-            std::process::id(),
-            std::time::SystemTime::now()
-                .duration_since(std::time::UNIX_EPOCH)
-                .map_or(0, |d| d.as_nanos())
-        ));
-        let _ = std::fs::remove_file(&path);
+        let dir = tempfile::tempdir().expect("temp dir");
+        let path = dir.path().join("maverick-config-missing.toml");
         let (cfg, _diag) = load_from_path(&path);
         let sup = u16::from(ModMask::M4);
         let shift_sup = sup | u16::from(ModMask::SHIFT);
@@ -2800,8 +2801,8 @@ commands = [["picom"], ["polybar", "main"]]
 
     #[test]
     fn classified_load_marks_a_missing_file_as_the_compiled_baseline() {
-        let path = std::env::temp_dir().join("maverick-config-classified-missing.toml");
-        let _ = std::fs::remove_file(&path);
+        let dir = tempfile::tempdir().expect("temp dir");
+        let path = dir.path().join("maverick-config-classified-missing.toml");
         let (source, cfg, diag) = load_from_path_classified(&path);
         assert_eq!(source, ConfigSource::CompiledBaseline);
         assert_eq!(cfg.keybinds.len(), default_config().keybinds.len());
