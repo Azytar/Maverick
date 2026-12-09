@@ -4,8 +4,7 @@ on:
   push:
     branches:
       - main
-      - master
-      - 'engineering/**'
+      - develop
     paths:
       - 'Cargo.toml'
       - 'Cargo.lock'
