@@ -4,10 +4,9 @@ All notable changes to Maverick are documented here. This project adheres to
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html); the format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
-The versions below are the project's release history; each has a matching
-`vX.Y.Z` tag. `1.0.0` is the first release of the reduced, compositor-free window
-manager, and the release that declares the supported contract. The `0.x` line
-before it makes no compatibility promise.
+The entries below record the project's release history and explicitly marked
+drafts. `1.0.0` is the first release of the compositor-free window manager and
+sets its supported contract. The `0.x` line makes no compatibility promise.
 
 ## [Unreleased]
 
@@ -56,9 +55,6 @@ version and date belong to the actually published revision. See
 - `general.overview_min_scale` is the canonical name for the Overview entry
   scale floor. `general.overview_zoom_min` is still accepted as an alias; when
   both appear, the canonical key wins and a disagreement is diagnosed.
-- The workspace viewport mode is derived from `page_zoom` instead of stored
-  beside it, so a restored handoff cannot carry a mode that contradicts the
-  factor. The restart word order is unchanged.
 - Control restart and quit commands cannot execute before their socket receipt
   has been written; pending receipts never block the WM event loop.
 - Minimal builds omit the control listener, discovery records and control
@@ -93,8 +89,9 @@ version and date belong to the actually published revision. See
 - Accordion's focus-driven column widening (`accordion_boost`). The key is
   still recognized but ignored with a diagnostic; use explicit `grow_col` /
   `grow_column_pct` or STILLPOINT instead.
-- Viewport Zoom as stored workspace state. The viewport mode is derived from
-  `page_zoom`; the restart word order is unchanged.
+- Viewport Zoom and its workspace fields `viewport_mode` and `page_zoom`.
+  The restart handoff retains the old slots, writes settled defaults and
+  validates and discards legacy values on read. Overview retains its own scale.
 - `Action::ViewReturn` and the origin View. The restart handoff still reads and
   validates the origin slot but discards it.
 - The `layout` and `set_layout` action verbs. `LayoutKind::Column` remains the
@@ -185,7 +182,7 @@ version and date belong to the actually published revision. See
   pointer position; changed geometry settings retarget cameras. Existing clients
   keep their X11 windows and autostart commands are not launched again after a
   successful handoff.
-- Reloading gaps, borders or accordion sizing recalculates camera positions
+- Reloading gaps or borders recalculates camera positions
   before applying the new layout, keeping the focused tile on screen. Unchanged
   or non-geometric reloads preserve deliberate camera pans.
 - Switching from a covering fullscreen ribbon tile to an exclusive fullscreen
@@ -220,7 +217,7 @@ version and date belong to the actually published revision. See
 - Floating a tile during Overview uses its unchanged logical geometry; no
   inverse-scale conversion is needed.
 - Overview navigation on a View without columns completes the mode transition,
-  resets viewport zoom and publishes the change.
+  clears Overview state and publishes the change.
 - `general.overview_zoom_min` is a floor, which is what its name always claimed.
   It was used as the Overview scale itself, so a value near the documented
   minimum of `0.05` projected every tiled client at a twentieth of its size.

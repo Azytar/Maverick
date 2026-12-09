@@ -32,10 +32,10 @@ moved to `Super+Ctrl+J` / `K`.
   `grow_column_pct` for an explicit width change, and `stillpoint = true` if
   you want the camera to stop recentering. No persisted state carried the
   boost, so restart and reload need no migration. See [Accordion](#accordion).
-- **Viewport zoom** is retired as stored workspace state. The viewport mode is
-  now derived from `page_zoom`; the restart word order is unchanged and a
-  legacy snapshot that still carries the zoom words decodes and drops them
-  (**demonstrated** by the restart decoder tests).
+- **Viewport Zoom** and the `viewport_mode` and `page_zoom` workspace fields
+  are retired. Restart retains the old slots, writes settled defaults and
+  validates and discards legacy values on read. Overview uses its own scale.
+  The decoder tests exercise the legacy zoom slots.
 - **`view_return` / `Action::ViewReturn`** is retired. The `ViewNavigator`
   keeps only `current`; the origin slot in the restart handoff is still read
   and validated but discarded. Restart handoff version and word order are
