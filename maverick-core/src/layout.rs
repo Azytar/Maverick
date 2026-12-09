@@ -28,8 +28,7 @@ use crate::config::ALPHA_MIN;
 use crate::config::DEFAULT_OVERVIEW_SCALE;
 
 use crate::types::{
-    Client, LayoutKind, Monitor, Rect, RibbonAlignment, SizeHints, State, ViewportMode, WindowId,
-    Workspace,
+    Client, LayoutKind, Monitor, Rect, RibbonAlignment, SizeHints, State, WindowId, Workspace,
 };
 
 /// Scratch placements cleared on every call. Normal rectangles become
@@ -263,7 +262,6 @@ pub fn arrange_logical(
     let mut ws = mon.ws().clone();
     ws.overview = false;
     ws.overview_rects.clear();
-    ws.viewport_mode = ViewportMode::Normal;
     ws.page_zoom = 1.0;
     arrange_columns(state, mon, &ws, cfg, out, scratch);
 }
@@ -549,7 +547,7 @@ pub fn overview_entry_scale_for(
 ///
 /// Three cases, never multiplied:
 ///
-/// - `viewport_mode == Zoomed` — the *enlargement* axis, for close inspection
+/// - `page_zoom > 1.0` — the *enlargement* axis, for close inspection
 ///   of one column. Reads `page_zoom`, which the user drives directly.
 /// - `overview` — the *stored entry* scale, fixed when the mode was entered
 ///   ([`overview_entry_scale_for`]) and read back verbatim here, sanitized to
@@ -572,8 +570,8 @@ pub fn overview_entry_scale_for(
 /// scale, not as the settled view: the mode is on, so it must still look like
 /// Overview.
 pub fn view_alpha(ws: &Workspace, cfg: &LayoutConfig, _workarea_w: u32, _world_w: f32) -> f32 {
-    if ws.viewport_mode == ViewportMode::Zoomed {
-        ws.page_zoom.max(ALPHA_MIN)
+    if ws.page_zoom > 1.0 {
+        ws.page_zoom
     } else if ws.overview {
         sanitize_overview_scale(
             ws.overview_scale,

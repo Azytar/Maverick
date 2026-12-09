@@ -32,7 +32,7 @@ impl RestartState {
                     ws.id.get(),
                     ws.focus.column_idx as u32,
                     ws.camera.position.to_bits(),
-                    u32::from(ws.viewport_mode == ViewportMode::Zoomed),
+                    u32::from(ws.page_zoom > 1.0),
                     ws.page_zoom.to_bits(),
                     ws.presented_maximize.unwrap_or(0),
                     ws.columns.len() as u32,
@@ -124,11 +124,10 @@ impl RestartState {
                 let mut ws = Workspace::new(ViewId::new(r.word()?));
                 ws.focus.column_idx = r.word()? as usize;
                 ws.camera = Camera::new(r.float()?);
-                ws.viewport_mode = if r.boolean()? {
-                    ViewportMode::Zoomed
-                } else {
-                    ViewportMode::Normal
-                };
+                // Historical Viewport Zoom flag. The mode is derived from
+                // `page_zoom` now, so the word is consumed to keep the format
+                // and then discarded; the factor below is authoritative.
+                r.boolean()?;
                 ws.page_zoom = r.float()?;
                 if ws.page_zoom < 1.0 {
                     return None;

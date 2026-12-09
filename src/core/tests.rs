@@ -67,7 +67,7 @@ mod unit_tests {
         let effects = engine.execute(OverviewNav(Dir::Right));
         let ws = engine.state.monitors[0].ws();
         assert!(ws.overview);
-        assert_eq!(ws.viewport_mode, ViewportMode::Normal);
+        assert_eq!(ws.viewport_mode(), ViewportMode::Normal);
         assert_eq!(ws.page_zoom, 1.0);
         assert!(effects
             .iter()
@@ -526,14 +526,14 @@ mod unit_tests {
         let mut engine = setup_two_columns();
         engine.execute(ViewportZoom(1.0)); // page_zoom * 2 → enters Zoomed
         let ws = &engine.state.monitors[0].workspaces[0];
-        assert_eq!(ws.viewport_mode, ViewportMode::Zoomed);
+        assert_eq!(ws.viewport_mode(), ViewportMode::Zoomed);
         assert!(ws.page_zoom > 1.0);
         assert!(!ws.overview, "viewport zoom must clear overview");
         engine.execute(ToggleOverview);
         let ws = &engine.state.monitors[0].workspaces[0];
         assert!(ws.overview);
         assert_eq!(
-            ws.viewport_mode,
+            ws.viewport_mode(),
             ViewportMode::Normal,
             "overview must exit viewport zoom"
         );
@@ -548,7 +548,7 @@ mod unit_tests {
         assert!(engine.state.monitors[0].workspaces[0].overview);
         engine.execute(ViewportZoom(0.5));
         let ws = &engine.state.monitors[0].workspaces[0];
-        assert_eq!(ws.viewport_mode, ViewportMode::Zoomed);
+        assert_eq!(ws.viewport_mode(), ViewportMode::Zoomed);
         assert!(!ws.overview, "viewport zoom must clear overview (bug B1)");
         // Nothing is stored for the Overview scale any more, so there is no
         // field left to corrupt: the projection derives it from `overview`
@@ -569,7 +569,7 @@ mod unit_tests {
         let mi = engine.state.sel_mon;
         let ws = &engine.state.monitors[0].workspaces[0];
         assert!(ws.overview);
-        assert_eq!(ws.viewport_mode, ViewportMode::Normal);
+        assert_eq!(ws.viewport_mode(), ViewportMode::Normal);
         assert!(
             (ws.page_zoom - 1.0).abs() < 0.01,
             "entering Overview must reset the viewport zoom, got {}",
@@ -1562,7 +1562,7 @@ mod unit_tests {
     #[test]
     fn view_alpha_floors_a_degenerate_scale() {
         use crate::core::layout::{view_alpha, ALPHA_MIN};
-        use crate::types::{ViewportMode, Workspace};
+        use crate::types::Workspace;
         let cfg = Cfg {
             overview_min_scale: 0.25,
             ..default_cfg()
@@ -1594,12 +1594,11 @@ mod unit_tests {
             "a healthy stored scale projects verbatim"
         );
         ws.overview = false;
-        ws.viewport_mode = ViewportMode::Zoomed;
-        ws.page_zoom = -3.0;
+        ws.page_zoom = 0.5;
         assert_eq!(
             view_alpha(&ws, &cfg.layout(), 1908, 4000.0),
-            ALPHA_MIN,
-            "a negative page zoom must floor"
+            1.0,
+            "a sub-normal page zoom reads as the settled view"
         );
         ws.page_zoom = 2.5;
         assert_eq!(
@@ -5329,7 +5328,7 @@ mod unit_tests {
 
         engine.dispatch(Action::ViewportZoom(0.2));
         let ws = &engine.state.monitors[mi].workspaces[ws_i];
-        assert_eq!(ws.viewport_mode, ViewportMode::Zoomed);
+        assert_eq!(ws.viewport_mode(), ViewportMode::Zoomed);
         assert!(ws.page_zoom > 1.0, "page_zoom target must grow past 1.0");
 
         let ws = &engine.state.monitors[mi].workspaces[ws_i];
@@ -5369,7 +5368,11 @@ mod unit_tests {
             let ws = &e.state.monitors[mi].workspaces[ws_i];
             format!(
                 "overview={} scale={} page_zoom={} mode={:?} cam={}",
-                ws.overview, ws.overview_scale, ws.page_zoom, ws.viewport_mode, ws.camera.position
+                ws.overview,
+                ws.overview_scale,
+                ws.page_zoom,
+                ws.viewport_mode(),
+                ws.camera.position
             )
         };
         let before = snapshot(&engine);
@@ -5388,7 +5391,7 @@ mod unit_tests {
                 "a refused request must not ask for an arrange (delta {bad})"
             );
             assert!(
-                engine.state.monitors[mi].workspaces[ws_i].viewport_mode == ViewportMode::Normal,
+                engine.state.monitors[mi].workspaces[ws_i].viewport_mode() == ViewportMode::Normal,
                 "the workspace is untouched, so the mode is unchanged"
             );
         }
@@ -5431,13 +5434,13 @@ mod unit_tests {
         let ws_i = engine.state.monitors[mi].active_index();
         engine.dispatch(Action::ViewportZoom(0.2));
         assert_eq!(
-            engine.state.monitors[mi].workspaces[ws_i].viewport_mode,
+            engine.state.monitors[mi].workspaces[ws_i].viewport_mode(),
             ViewportMode::Zoomed
         );
         // A large negative step drives the factor back to <= 1.0 → Normal.
         engine.dispatch(Action::ViewportZoom(-0.5));
         let ws = &engine.state.monitors[mi].workspaces[ws_i];
-        assert_eq!(ws.viewport_mode, ViewportMode::Normal);
+        assert_eq!(ws.viewport_mode(), ViewportMode::Normal);
         assert!((ws.page_zoom - 1.0).abs() < 1e-6);
     }
 
@@ -11952,7 +11955,7 @@ mod unit_tests {
                         ws.layout,
                         ws.overview,
                         ws.overview_scale,
-                        ws.viewport_mode,
+                        ws.viewport_mode(),
                         ws.page_zoom,
                         ws.presented_maximize,
                         ws.camera.position,

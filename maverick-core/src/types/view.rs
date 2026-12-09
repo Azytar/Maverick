@@ -291,13 +291,14 @@ pub struct Workspace {
     /// Logical client rectangles held while Overview projects their images.
     /// These are never sent to X11 with the view scale applied.
     pub overview_rects: HashMap<WindowId, (Rect, u32)>,
-    /// Viewport display mode (normal vs zoomed-in inspection). Orthogonal to
-    /// `overview` and to window fullscreen.
-    pub viewport_mode: ViewportMode,
-    /// Page-zoom factor when `viewport_mode == Zoomed` (1.0 = no zoom, >1 = the
-    /// ribbon is enlarged). Fed into `ribbon_geom`'s `alpha` so columns grow;
-    /// there is deliberately no upper clamp (unlike Overview's lower one), so a
-    /// value > 1 enlarges instead of shrinking.
+    /// Page-zoom factor (1.0 = no zoom, >1 = the ribbon is enlarged). Fed into
+    /// `ribbon_geom`'s `alpha` so columns grow; there is deliberately no upper
+    /// clamp (unlike Overview's lower one), so a value > 1 enlarges instead of
+    /// shrinking.
+    ///
+    /// This is the single authority for viewport zoom: [`Self::viewport_mode`]
+    /// is derived from it, so a restored snapshot cannot carry a mode that
+    /// contradicts the factor it projects with.
     pub page_zoom: f32,
     /// The window currently presented as the **maximize** overlay on this
     /// View (`None` when no maximized window owns it). Explicitly stored
@@ -321,9 +322,19 @@ impl Workspace {
             overview: false,
             overview_scale: 1.0,
             overview_rects: HashMap::new(),
-            viewport_mode: ViewportMode::Normal,
             page_zoom: 1.0,
             presented_maximize: None,
+        }
+    }
+
+    /// Viewport display mode, derived from [`Self::page_zoom`]: zoom-in is
+    /// exactly a factor above 1.0. Orthogonal to `overview` and to window
+    /// fullscreen.
+    pub fn viewport_mode(&self) -> ViewportMode {
+        if self.page_zoom > 1.0 {
+            ViewportMode::Zoomed
+        } else {
+            ViewportMode::Normal
         }
     }
 

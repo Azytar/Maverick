@@ -18,6 +18,9 @@ before it makes no compatibility promise.
 - `general.overview_min_scale` is the canonical name for the Overview entry
   scale floor. `general.overview_zoom_min` is still accepted as an alias; when
   both appear, the canonical key wins and a disagreement is diagnosed.
+- The workspace viewport mode is derived from `page_zoom` instead of stored
+  beside it, so a restored handoff cannot carry a mode that contradicts the
+  factor. The restart word order is unchanged.
 - Control restart and quit commands cannot execute before their socket receipt
   has been written; pending receipts never block the WM event loop.
 - Minimal builds omit the control listener, discovery records and control

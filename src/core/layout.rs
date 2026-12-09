@@ -1011,8 +1011,7 @@ mod tests {
 mod proptests {
     use super::*;
     use crate::types::{
-        Client, Column, Edge, Focus, Monitor, Rect, SizeHints, State, ViewId, ViewportMode,
-        WinFlags, WindowId,
+        Client, Column, Edge, Focus, Monitor, Rect, SizeHints, State, ViewId, WinFlags, WindowId,
     };
     use maverick_core::config::LayoutConfig as Cfg;
     use proptest::prelude::*;
@@ -1251,12 +1250,9 @@ mod proptests {
                 ws.camera.position = self.cam;
                 ws.overview = self.overview;
                 ws.overview_scale = if self.overview { self.oscale } else { 1.0 };
-                ws.viewport_mode = if self.zoomed {
-                    ViewportMode::Zoomed
-                } else {
-                    ViewportMode::Normal
-                };
-                ws.page_zoom = self.page_zoom;
+                // The mode is derived from the factor, so a non-zoomed fixture
+                // stores the settled factor.
+                ws.page_zoom = if self.zoomed { self.page_zoom } else { 1.0 };
             }
             for &(edge, thickness) in &self.reserved {
                 state.monitors[0].set_reserved_region(0xD0C, edge, thickness);

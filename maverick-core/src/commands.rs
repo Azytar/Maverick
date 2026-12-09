@@ -48,8 +48,8 @@ use crate::layout::{
 use crate::navigation::{clamp_index, next_index, previous_index};
 
 use crate::types::{
-    Column, Dir, FullscreenPolicy, FullscreenSnapshot, LayoutKind, Rect, State, ViewportMode,
-    WinFlags, WindowId, WindowMode, Workspace,
+    Column, Dir, FullscreenPolicy, FullscreenSnapshot, LayoutKind, Rect, State, WinFlags, WindowId,
+    WindowMode, Workspace,
 };
 
 /// Ceiling on Views per monitor, for `CreateView`.
@@ -644,12 +644,14 @@ fn sync_presented_maximize_everywhere(state: &mut State, win: WindowId) {
 
 /// Minimum/maximum `page_zoom` factor. < 1.0 would be an Overview-style zoom-out
 /// (handled by `ToggleOverview`), so the viewport zoom floor is exactly 1.0 — at
-/// or below it the workspace returns to `ViewportMode::Normal`.
+/// or below it the page zoom returns to 1.0 (`ViewportMode::Normal` by
+/// derivation).
 const VIEWPORT_ZOOM_MIN: f32 = 1.0;
 const VIEWPORT_ZOOM_MAX: f32 = 4.0;
 
 /// Zoom the workspace viewport in/out: a positive field zooms in, a negative one
-/// zooms out. Enters `ViewportMode::Zoomed` and rescales the ribbon immediately.
+/// zooms out. Raises `page_zoom` (hence `ViewportMode::Zoomed`) and rescales the
+/// ribbon immediately.
 /// Keeps the focused column centered by retargeting the scroll camera, so the
 /// enlargement grows around what the user is looking at.
 #[derive(Debug, Clone, Copy)]
@@ -689,7 +691,6 @@ impl Command for ViewportZoom {
         let new = if new.is_finite() { new } else { 1.0 };
         if new <= VIEWPORT_ZOOM_MIN + 1e-3 {
             // Back to normal: drop the viewport mode and put the factor back.
-            ws.viewport_mode = ViewportMode::Normal;
             ws.page_zoom = 1.0;
             // Mutually exclusive with Overview: leaving viewport zoom must also
             // clear any Overview state, otherwise a workspace left in Overview
@@ -699,7 +700,6 @@ impl Command for ViewportZoom {
             ws.overview_scale = 1.0;
             ws.overview_rects.clear();
         } else {
-            ws.viewport_mode = ViewportMode::Zoomed;
             ws.page_zoom = new;
             // Same mutual exclusion on the way in: Overview is cleared so its
             // stored entry scale cannot fight the enlargement this command just
@@ -2678,7 +2678,6 @@ fn enter_overview(state: &mut State, cfg: &DomainConfig, mi: usize) {
     let ws = state.monitors[mi].ws_mut();
     ws.overview_rects = rects;
     ws.overview = true;
-    ws.viewport_mode = ViewportMode::Normal;
     ws.page_zoom = 1.0;
     ws.overview_scale = crate::layout::overview_entry_scale_for(
         ws,
@@ -2716,7 +2715,6 @@ impl Command for ToggleOverview {
         // the page-zoom state, or a lingering `Zoomed` mode would keep `alpha` on
         // `page_zoom` (and leave `overview` ignored) — making Overview a silent
         // no-op or leaving a zoom factor no reader expects.
-        state.monitors[mi].workspaces[ws_i].viewport_mode = ViewportMode::Normal;
         state.monitors[mi].workspaces[ws_i].page_zoom = 1.0;
         let fs = fs_of(state, mi, ws_i);
         let ws = &mut state.monitors[mi].workspaces[ws_i];
@@ -2788,7 +2786,6 @@ impl Command for OverviewNav {
         ws.focus.column_idx = new;
         // Mutually exclusive with Viewport Zoom: entering Overview must reset
         // the page-zoom state or the zoom-out won't take effect.
-        ws.viewport_mode = ViewportMode::Normal;
         ws.page_zoom = 1.0;
         let scroll = if layout == LayoutKind::Column {
             follow_scroll(ws, cfg, wa, fs)
@@ -2841,7 +2838,6 @@ impl Command for OverviewEnter {
         ws.overview_rects.clear();
         // Mutually exclusive with Viewport Zoom: leaving Overview must also
         // drop any pending viewport zoom so the state stays consistent.
-        ws.viewport_mode = ViewportMode::Normal;
         ws.page_zoom = 1.0;
         let scroll = if layout == LayoutKind::Column {
             ideal_scroll(ws, &cfg.layout(), wa, fs)
