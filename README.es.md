@@ -260,4 +260,4 @@ transitorios, cambio de View, suspensión/reanudación y cambios de monitor.
 
 ## Licencia
 
-GPL-3.0. Consulta [LICENSE](LICENSE).
+GPL-3.0-only. Consulta [LICENSE](LICENSE).
