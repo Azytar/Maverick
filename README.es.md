@@ -13,6 +13,8 @@ columnas y cada columna una pila vertical de filas. Un par
 `DesiredState`/`Reconciler` convierte ese modelo en el mínimo conjunto de
 peticiones X11.
 
+![Maverick 2.0.0-rc.1 en una sesión X11 aislada: una cinta de columnas de terminal con la columna central enfocada](docs/screenshots/ribbon.webp)
+
 Read this in English: [README.md](README.md).
 
 - [Características](#características)

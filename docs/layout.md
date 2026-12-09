@@ -87,7 +87,11 @@ projected width is exactly its stored weight.
 
 `Super+O` opens a spatial-navigation mode over the workspace: one whole tile
 plus a peek of its neighbour at a reduced, fixed scale, with the viewport
-panning as the selection moves. The mechanism is the camera
+panning as the selection moves.
+
+![Overview at a fixed entry scale over the same ribbon](screenshots/overview.webp)
+
+ The mechanism is the camera
 (`Camera::position` pans) plus a view scale (`alpha`) fixed once on entry from
 the focused tile (`overview_entry_scale_for`) and stored on the View
 (`overview_scale`). Neither is stored per window.

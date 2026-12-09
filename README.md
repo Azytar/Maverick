@@ -11,6 +11,8 @@ grouped into logical **Views**; each View is a ribbon of columns, each column a
 vertical stack of rows. A `DesiredState`/`Reconciler` pair turns that model into
 the minimal set of X11 requests.
 
+![Maverick 2.0.0-rc.1 running on an isolated X11 session: a ribbon of terminal columns with the middle column focused](docs/screenshots/ribbon.webp)
+
 Read this in Spanish: [README.es.md](README.es.md).
 
 - [Features](#features)
