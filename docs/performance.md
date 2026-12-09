@@ -121,8 +121,8 @@ aggregates (`event:MapRequest`, `flush_pending`, `effect:FocusWindow`, …). It
 counts only requests issued through x11rb: libX11 requests and x11rb's internal
 extension bootstrap are outside the boundary. Waits are counted when invoked;
 whether one blocked is not observable there. The sequence span in the report
-shows how much traffic was not observed. `docs/audits/mission-05-accounting-and-consolidation.md`
-records the calibration and the campaign results.
+shows how much traffic was not observed. The calibration and campaign results
+are kept with the project's internal research records, outside this repository.
 
 The core has a separate allocation regression:
 

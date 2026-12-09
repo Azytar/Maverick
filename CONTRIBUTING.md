@@ -269,6 +269,7 @@ the WM has processed them. Logs remain in the printed `EVIDENCE` directory.
 Keep JSON parsing, installer tests and process orchestration in Python unless a
 measurement justifies migration. Existing keyboard, cursor, stacking and input
 rigs already delegate their X11 operations to C. Do not shorten stability windows
-just to reduce their runtimes. See [the measured migration](docs/audits/python-c-tests.md).
+just to reduce their runtimes. The measured comparison lives with the project's
+internal research records, outside this repository.
 `probe-contracts.py` also verifies that `tree_lines.py` distinguishes a valid empty
 tree from invalid JSON and emits no partial rows for a malformed window.

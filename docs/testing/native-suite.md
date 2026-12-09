@@ -274,7 +274,7 @@ compatibility. Those remain distinct contracts.
 ## XTEST and fullscreen investigation
 
 Status: **HARNESS DEFECT (intentional repeat suppression)**, root cause
-identified in the mission-10 SEAL campaign.
+identified during the native-suite investigation.
 
 Reproduction: run the stacking matrix with `switch_view` changed from the EWMH
 client message to `client::chord([SUPER_L, '1'..'3'])`. It fails deterministically
