@@ -13,6 +13,11 @@ before it makes no compatibility promise.
 
 ### Changed
 
+- The View selector is now `ViewNavigator` (`Monitor::view_navigator`);
+  `Carousel` remains a type alias, but field access must be updated.
+- `general.overview_min_scale` is the canonical name for the Overview entry
+  scale floor. `general.overview_zoom_min` is still accepted as an alias; when
+  both appear, the canonical key wins and a disagreement is diagnosed.
 - Control restart and quit commands cannot execute before their socket receipt
   has been written; pending receipts never block the WM event loop.
 - Minimal builds omit the control listener, discovery records and control
@@ -56,7 +61,8 @@ before it makes no compatibility promise.
 - `general.overview_scale` (`0.05`–`1.0`, default `0.76`): the scale Overview is
   entered at. It is the design point of the mode — the one view that visibly
   shrinks the tiles — and is read once, on entry, by
-  `layout::overview_entry_scale_for`. `general.overview_zoom_min` keeps its
+  `layout::overview_entry_scale_for`. `general.overview_min_scale` (alias
+  `general.overview_zoom_min`) keeps its
   documented meaning as the floor below which the entry scale does not go.
 - Opt-in STILLPOINT camera policy (`[general] stillpoint = true`). When the
   focused column is already visible the camera stays still; otherwise it moves

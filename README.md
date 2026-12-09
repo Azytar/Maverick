@@ -151,7 +151,7 @@ focused tile (`overview_entry_scale_for`) and stored on the View
 
 Overview presents reduced images of the existing windows. The scale starts
 at `general.overview_scale` (`0.76` by default), is fitted to the focused
-window when necessary, and never drops below `overview_zoom_min`. Entering,
+window when necessary, and never drops below `overview_min_scale`. Entering,
 navigating and repainting this view do not resize, move, unmap or remap the
 existing clients. Firefox and other applications keep their logical viewport;
 only the camera's presentation changes.
@@ -624,16 +624,19 @@ Compiled defaults for the most relevant `[general]` keys:
 | `corner_radius` | `0` | tile corner radius in pixels |
 | `tag_names` | `["1"]` … `["9"]` | View labels published as `_NET_DESKTOP_NAMES` |
 | `overview_scale` | `0.76` | the scale Overview is entered at; the one view that visibly shrinks the tiles |
-| `overview_zoom_min` | `0.25` | floor for the Overview entry scale: the smallest it may go when the focused tile would not fit even reduced |
+| `overview_min_scale` | `0.25` | floor for the Overview entry scale: the smallest it may go when the focused tile would not fit even reduced |
 | `stillpoint` | `false` | keep the camera when the focused column is already visible instead of re-centering it |
 | `ribbon_alignment` | `"center"` | place a ribbon shorter than the viewport at `left`, `center` or `right`; ignored while it is wider |
 
 Other accepted `[general]` keys: `gaps`, `accordion_boost` and `warp_cursor`.
-`border_w` is an alias for `border_width`. Both `overview_scale` and
-`overview_zoom_min` take a value between `0.05` and `1.0`; a value outside that
+`border_w` is an alias for `border_width`, and `overview_zoom_min` is an alias
+for `overview_min_scale`. Both `overview_scale` and
+`overview_min_scale` take a value between `0.05` and `1.0`; a value outside that
 range is ignored with a diagnostic, as is a floor above the target (the floor
 then normalizes to the target instead of silently cancelling the reduction).
-`overview_scale = 1.0` together with `overview_zoom_min = 1.0` is the
+When both floor keys appear, `overview_min_scale` wins and a disagreement is
+diagnosed.
+`overview_scale = 1.0` together with `overview_min_scale = 1.0` is the
 documented way to ask for a full-size Overview with no reduction at all.
 
 Two keys are deprecated aliases kept for compatibility. Both still load, and both

@@ -406,14 +406,14 @@ pub fn ribbon_geom(
 /// (`userconfig::apply_general`) diagnoses a contradictory file and normalizes
 /// it toward this same outcome, while a `Cfg` assembled in code — which never
 /// crossed the parser — is normalized here, silently. Either way an invalid
-/// combination (`overview_zoom_min` above `overview_scale`) can never cancel
+/// combination (`overview_min_scale` above `overview_scale`) can never cancel
 /// the reduction the target asked for: the floor is pulled down to the target
 /// instead of the entry clamping up to the floor. A valid `1.0 / 1.0` pair
 /// still yields `(1.0, 1.0)` — the explicit way to ask for no reduction.
 pub fn sanitized_overview_scales(cfg: &LayoutConfig) -> (f32, f32) {
     let target = sanitize_overview_target(cfg.overview_scale);
-    let floor = if cfg.overview_zoom_min.is_finite() {
-        cfg.overview_zoom_min.clamp(ALPHA_MIN, 1.0)
+    let floor = if cfg.overview_min_scale.is_finite() {
+        cfg.overview_min_scale.clamp(ALPHA_MIN, 1.0)
     } else {
         ALPHA_MIN
     };
@@ -437,7 +437,7 @@ pub fn sanitized_overview_scales(cfg: &LayoutConfig) -> (f32, f32) {
 /// target                       ->  Cfg::overview_scale        the design point
 /// target, if the tile fits     ->  the tile fits at `target`, use it unchanged
 /// workarea / focused           ->  the tile does not: just enough for that one
-/// below that                  ->  `Cfg::overview_zoom_min`, and the camera
+/// below that                  ->  `Cfg::overview_min_scale`, and the camera
 ///                                  scrolls the remainder
 /// ```
 ///

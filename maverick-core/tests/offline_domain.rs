@@ -31,7 +31,7 @@ fn config() -> LayoutConfig {
         smart_gaps: false,
         column_width: 0.5,
         accordion_boost: 0.0,
-        overview_zoom_min: 0.25,
+        overview_min_scale: 0.25,
         overview_scale: 0.76,
         stillpoint: false,
         ..LayoutConfig::default()

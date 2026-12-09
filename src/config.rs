@@ -71,8 +71,8 @@ pub struct Cfg {
     /// A floor above the target is contradictory and normalizes to the target
     /// with a diagnostic — it never silently cancels the reduction. Ask for an
     /// explicit full-size Overview with `overview_scale = 1.0` *and*
-    /// `overview_zoom_min = 1.0` together.
-    pub overview_zoom_min: f32,
+    /// `overview_min_scale = 1.0` together.
+    pub overview_min_scale: f32,
     /// The scale Overview is entered at, fixed once per session and read back
     /// verbatim while the mode is on
     /// ([`crate::core::layout::overview_entry_scale_for`]).
@@ -83,7 +83,7 @@ pub struct Cfg {
     /// ([`crate::core::layout::DEFAULT_OVERVIEW_SCALE`]) shows the focused tile
     /// complete with a useful sliver of its neighbour beside it. The value is
     /// only ever reduced below this target when the focused tile would not fit
-    /// even here, and never below [`Cfg::overview_zoom_min`]; it never depends
+    /// even here, and never below [`Cfg::overview_min_scale`]; it never depends
     /// on how many clients exist, and nothing but the entry writes the scale,
     /// so navigating, mapping, closing or resizing cannot shrink the workspace
     /// further.
@@ -148,7 +148,7 @@ impl Cfg {
             smart_gaps: self.smart_gaps,
             column_width: self.column_width,
             accordion_boost: self.accordion_boost,
-            overview_zoom_min: self.overview_zoom_min,
+            overview_min_scale: self.overview_min_scale,
             overview_scale: self.overview_scale,
             stillpoint: self.stillpoint,
             ribbon_alignment: self.ribbon_alignment,
@@ -172,7 +172,7 @@ impl Default for Cfg {
             focus_mouse: false,
             warp_cursor: false,
             accordion_boost: layout.accordion_boost,
-            overview_zoom_min: layout.overview_zoom_min,
+            overview_min_scale: layout.overview_min_scale,
             overview_scale: layout.overview_scale,
             stillpoint: layout.stillpoint,
             ribbon_alignment: layout.ribbon_alignment,

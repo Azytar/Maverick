@@ -123,7 +123,9 @@ struct GeneralCfg {
     /// Accordion focus-expansion factor (0.0–0.9), see `Cfg::accordion_boost`.
     accordion_boost: Option<f32>,
     /// Overview zoom-out floor (0.05–1.0): the smallest scale Overview may use,
-    /// see `Cfg::overview_zoom_min`.
+    /// see `Cfg::overview_min_scale`.
+    overview_min_scale: Option<f32>,
+    /// Compatibility alias for `overview_min_scale` (the former key name).
     overview_zoom_min: Option<f32>,
     /// Overview entry scale (0.05–1.0): the scale the mode is entered at, see
     /// `Cfg::overview_scale`.
@@ -564,6 +566,9 @@ fn apply_general_key(g: &mut GeneralCfg, key: &str, value: &Value<'_>, diag: &mu
         "accordion_boost" => {
             set_f32_range(&mut g.accordion_boost, key, value, 0.0, 0.9, diag);
         }
+        "overview_min_scale" => {
+            set_f32_range(&mut g.overview_min_scale, key, value, 0.05, 1.0, diag);
+        }
         "overview_zoom_min" => {
             set_f32_range(&mut g.overview_zoom_min, key, value, 0.05, 1.0, diag);
         }
@@ -861,6 +866,7 @@ const GENERAL_KEYS: &[&str] = &[
     "view_count",
     "column_width",
     "accordion_boost",
+    "overview_min_scale",
     "overview_zoom_min",
     "overview_scale",
     "stillpoint",
@@ -1069,8 +1075,27 @@ fn apply_general(cfg: &mut Cfg, general: GeneralCfg, diag: &mut Diagnostics) {
     if let Some(v) = general.accordion_boost {
         cfg.accordion_boost = v;
     }
-    if let Some(v) = general.overview_zoom_min {
-        cfg.overview_zoom_min = v;
+    // `overview_min_scale` is canonical; `overview_zoom_min` stays an accepted
+    // alias for existing files. When both appear they address the same floor, so
+    // the canonical key wins and a disagreement is diagnosed rather than
+    // silently resolved by parse order.
+    let overview_floor = match (general.overview_min_scale, general.overview_zoom_min) {
+        (Some(canonical), Some(alias)) => {
+            if (canonical - alias).abs() > f32::EPSILON {
+                diag.warnings.push(format!(
+                    "line {}: general.overview_min_scale ({}) and its alias general.overview_zoom_min \
+                     ({}) disagree; using overview_min_scale",
+                    general.line, canonical, alias
+                ));
+            }
+            Some(canonical)
+        }
+        (Some(canonical), None) => Some(canonical),
+        (None, Some(alias)) => Some(alias),
+        (None, None) => None,
+    };
+    if let Some(v) = overview_floor {
+        cfg.overview_min_scale = v;
     }
     if let Some(v) = general.overview_scale {
         cfg.overview_scale = v;
@@ -1087,13 +1112,13 @@ fn apply_general(cfg: &mut Cfg, general: GeneralCfg, diag: &mut Diagnostics) {
     // toward the settled view the target asked to leave, silently cancelling
     // the reduction. Diagnose it and normalize the floor toward the target
     // instead of pretending the combination is valid.
-    if cfg.overview_zoom_min > cfg.overview_scale {
+    if cfg.overview_min_scale > cfg.overview_scale {
         diag.errors.push(format!(
-            "line {}: general.overview_zoom_min ({}) must not exceed general.overview_scale ({}); \
+            "line {}: general.overview_min_scale ({}) must not exceed general.overview_scale ({}); \
              using {} as the floor",
-            general.line, cfg.overview_zoom_min, cfg.overview_scale, cfg.overview_scale
+            general.line, cfg.overview_min_scale, cfg.overview_scale, cfg.overview_scale
         ));
-        cfg.overview_zoom_min = cfg.overview_scale;
+        cfg.overview_min_scale = cfg.overview_scale;
     }
     if let Some(v) = general.focus_mouse {
         cfg.focus_mouse = v;
@@ -1679,6 +1704,7 @@ mod tests {
             ("column_width", "1.0000000001"),
             ("column_width", "0.0999999999"),
             ("accordion_boost", "0.9000000001"),
+            ("overview_min_scale", "0.0499999999"),
             ("overview_zoom_min", "0.0499999999"),
             ("overview_scale", "1.0000000001"),
         ] {
@@ -2274,13 +2300,13 @@ focused = 0x00ff00
         let cfg = merge_config(compiled_config(), user, &mut diag);
         assert_eq!(cfg.overview_scale, 0.76);
         assert_eq!(
-            cfg.overview_zoom_min, cfg.overview_scale,
+            cfg.overview_min_scale, cfg.overview_scale,
             "the floor must normalize toward the target, not cancel the reduction"
         );
         assert!(
             diag.errors
                 .iter()
-                .any(|e| e.contains("overview_zoom_min") && e.contains("overview_scale")),
+                .any(|e| e.contains("overview_min_scale") && e.contains("overview_scale")),
             "the contradiction must be diagnosed: {:?}",
             diag.errors
         );
@@ -2289,15 +2315,41 @@ focused = 0x00ff00
         let mut diag = Diagnostics::default();
         let cfg = merge_config(compiled_config(), user, &mut diag);
         assert_eq!(cfg.overview_scale, 1.0);
-        assert_eq!(cfg.overview_zoom_min, 1.0);
+        assert_eq!(cfg.overview_min_scale, 1.0);
         assert!(diag.is_clean(), "{diag:?}");
         // Ordinary valid pair: silent.
         let user = parse_string("[general]\noverview_scale = 0.76\noverview_zoom_min = 0.25\n");
         let mut diag = Diagnostics::default();
         let cfg = merge_config(compiled_config(), user, &mut diag);
         assert_eq!(cfg.overview_scale, 0.76);
-        assert_eq!(cfg.overview_zoom_min, 0.25);
+        assert_eq!(cfg.overview_min_scale, 0.25);
         assert!(diag.is_clean(), "{diag:?}");
+    }
+
+    /// `overview_min_scale` is canonical and `overview_zoom_min` is its alias:
+    /// either alone sets the same floor, and when both appear the canonical key
+    /// wins with a diagnostic instead of depending on parse order.
+    #[test]
+    fn overview_min_scale_and_its_alias_name_the_same_floor() {
+        fn merge(body: &str) -> (Cfg, Diagnostics) {
+            let user = parse_string(body);
+            let mut diag = Diagnostics::default();
+            let cfg = merge_config(compiled_config(), user, &mut diag);
+            (cfg, diag)
+        }
+
+        let (cfg, diag) = merge("[general]\noverview_min_scale = 0.4\n");
+        assert_eq!(cfg.overview_min_scale, 0.4);
+        assert!(diag.is_clean(), "{diag:?}");
+
+        let (cfg, diag) = merge("[general]\noverview_zoom_min = 0.4\n");
+        assert_eq!(cfg.overview_min_scale, 0.4);
+        assert!(diag.is_clean(), "{diag:?}");
+
+        let (cfg, diag) = merge("[general]\noverview_min_scale = 0.4\noverview_zoom_min = 0.3\n");
+        assert_eq!(cfg.overview_min_scale, 0.4, "the canonical key wins");
+        assert_eq!(diag.warnings.len(), 1, "{diag:?}");
+        assert!(diag.warnings[0].contains("overview_min_scale"), "{diag:?}");
     }
 
     #[test]

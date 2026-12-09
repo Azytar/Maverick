@@ -596,11 +596,13 @@ Defaults compilados de las claves `[general]` más relevantes:
 | `tag_names` | `["1"]` … `["9"]` | etiquetas de View publicadas como `_NET_DESKTOP_NAMES` |
 
 Otras claves `[general]` aceptadas: `gaps`, `accordion_boost`,
-`overview_scale`, `overview_zoom_min` y `warp_cursor`. `border_w` es un alias de
-`border_width`. `overview_scale` es la escala a la que se entra en Overview
-(`0.05`–`1.0`, por defecto `0.76`); `overview_zoom_min` es el suelo por debajo
+`overview_scale`, `overview_min_scale` y `warp_cursor`. `border_w` es un alias de
+`border_width`, y `overview_zoom_min` es un alias de `overview_min_scale`.
+`overview_scale` es la escala a la que se entra en Overview
+(`0.05`–`1.0`, por defecto `0.76`); `overview_min_scale` es el suelo por debajo
 del cual esa escala no baja cuando el tile enfocado no cabría ni siquiera
-reducido.
+reducido. Si aparecen ambas claves de suelo, gana `overview_min_scale` y se
+diagnostica la discrepancia.
 
 Dos claves son alias obsoletos conservados por compatibilidad. Ambas se siguen
 cargando, y ambas emiten un aviso:

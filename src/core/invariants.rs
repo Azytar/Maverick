@@ -41,7 +41,7 @@ fn default_cfg() -> Cfg {
         focus_mouse: false,
         warp_cursor: false,
         accordion_boost: 0.30,
-        overview_zoom_min: 0.25,
+        overview_min_scale: 0.25,
         col_normal: 0,
         col_focused: 0,
         col_urgent: 0,

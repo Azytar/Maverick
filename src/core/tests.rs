@@ -87,7 +87,7 @@ mod unit_tests {
             focus_mouse: false,
             warp_cursor: false,
             accordion_boost: 0.30,
-            overview_zoom_min: 0.25,
+            overview_min_scale: 0.25,
             col_normal: 0,
             col_focused: 0,
             col_urgent: 0,
@@ -652,11 +652,11 @@ mod unit_tests {
 
     /// `n` single-window columns on the selected monitor's active View, every
     /// client registered so the projection has no stale references to filter.
-    /// The Overview floor is set to `overview_zoom_min` so a test can pin the
+    /// The Overview floor is set to `overview_min_scale` so a test can pin the
     /// bound independently of the compiled default.
-    fn ribbon_engine(n: usize, overview_zoom_min: f32) -> Engine {
+    fn ribbon_engine(n: usize, overview_min_scale: f32) -> Engine {
         let mut engine = setup_engine();
-        engine.cfg.overview_zoom_min = overview_zoom_min;
+        engine.cfg.overview_min_scale = overview_min_scale;
         let mi = engine.state.sel_mon;
         let ws_i = engine.state.monitors[mi].active_index();
         for i in 0..n {
@@ -757,7 +757,7 @@ mod unit_tests {
     fn overview_entry_scale_units() {
         use crate::core::layout::{overview_entry_scale, ALPHA_MIN};
         let mut cfg = default_cfg();
-        cfg.overview_zoom_min = 0.25;
+        cfg.overview_min_scale = 0.25;
         cfg.overview_scale = DEFAULT_OVERVIEW_SCALE;
         // A fitting tile — and an empty or degenerate measurement — is the
         // target: Overview is never a no-op view.
@@ -802,7 +802,7 @@ mod unit_tests {
         // A floor above the target is contradictory: it normalizes to the
         // target instead of widening the entry back to the settled view, so a
         // `1.0` floor with the default `0.76` target still enters reduced.
-        cfg.overview_zoom_min = 1.0;
+        cfg.overview_min_scale = 1.0;
         assert_eq!(
             overview_entry_scale(&cfg.layout(), 220, 1920.0),
             DEFAULT_OVERVIEW_SCALE
@@ -819,7 +819,7 @@ mod unit_tests {
         // A poisoned floor reads as the structural minimum, not as "no
         // zoom-out": the fit value stands, and only a fit below `ALPHA_MIN`
         // would be clamped.
-        cfg.overview_zoom_min = f32::NAN;
+        cfg.overview_min_scale = f32::NAN;
         assert!((overview_entry_scale(&cfg.layout(), 220, 1920.0) - 220.0 / 1920.0).abs() < 1e-6);
         assert_eq!(overview_entry_scale(&cfg.layout(), 20, 1920.0), ALPHA_MIN);
         // A poisoned target falls back to the design point, never to the settled
@@ -849,7 +849,7 @@ mod unit_tests {
         let mut cfg = default_cfg();
         // The shipped default is already a valid pair.
         cfg.overview_scale = DEFAULT_OVERVIEW_SCALE;
-        cfg.overview_zoom_min = 0.25;
+        cfg.overview_min_scale = 0.25;
         assert_eq!(
             sanitized_overview_scales(&cfg.layout()),
             (DEFAULT_OVERVIEW_SCALE, 0.25)
@@ -857,7 +857,7 @@ mod unit_tests {
         // Target 0.76 with the default floor: unchanged.
         // A floor above the target normalizes toward it — the reduction the
         // target asked for survives a contradictory file.
-        cfg.overview_zoom_min = 1.0;
+        cfg.overview_min_scale = 1.0;
         assert_eq!(
             sanitized_overview_scales(&cfg.layout()),
             (DEFAULT_OVERVIEW_SCALE, DEFAULT_OVERVIEW_SCALE)
@@ -867,7 +867,7 @@ mod unit_tests {
         assert_eq!(sanitized_overview_scales(&cfg.layout()), (1.0, 1.0));
         // A floor below the target binds as documented.
         cfg.overview_scale = DEFAULT_OVERVIEW_SCALE;
-        cfg.overview_zoom_min = 0.1;
+        cfg.overview_min_scale = 0.1;
         assert_eq!(
             sanitized_overview_scales(&cfg.layout()),
             (DEFAULT_OVERVIEW_SCALE, 0.1)
@@ -876,19 +876,19 @@ mod unit_tests {
         // inputs read as the design point / structural minimum, and
         // out-of-range ones clamp into `[ALPHA_MIN, 1.0]`.
         cfg.overview_scale = f32::NAN;
-        cfg.overview_zoom_min = f32::NAN;
+        cfg.overview_min_scale = f32::NAN;
         assert_eq!(
             sanitized_overview_scales(&cfg.layout()),
             (DEFAULT_OVERVIEW_SCALE, ALPHA_MIN)
         );
         cfg.overview_scale = 0.0;
-        cfg.overview_zoom_min = -2.0;
+        cfg.overview_min_scale = -2.0;
         assert_eq!(
             sanitized_overview_scales(&cfg.layout()),
             (DEFAULT_OVERVIEW_SCALE, ALPHA_MIN)
         );
         cfg.overview_scale = 3.0;
-        cfg.overview_zoom_min = 9.0;
+        cfg.overview_min_scale = 9.0;
         assert_eq!(sanitized_overview_scales(&cfg.layout()), (1.0, 1.0));
     }
 
@@ -901,7 +901,7 @@ mod unit_tests {
         use crate::core::layout::overview_entry_scale;
         let mut cfg = default_cfg();
         cfg.overview_scale = DEFAULT_OVERVIEW_SCALE;
-        cfg.overview_zoom_min = 0.1;
+        cfg.overview_min_scale = 0.1;
         // Fitting tile: the target stands.
         assert_eq!(
             overview_entry_scale(&cfg.layout(), 1908, 1144.0),
@@ -1564,7 +1564,7 @@ mod unit_tests {
         use crate::core::layout::{view_alpha, ALPHA_MIN};
         use crate::types::{ViewportMode, Workspace};
         let cfg = Cfg {
-            overview_zoom_min: 0.25,
+            overview_min_scale: 0.25,
             ..default_cfg()
         };
         let mut ws = Workspace::new(ViewId::new(0));

@@ -90,7 +90,7 @@ that govern fullscreen *presentation* are the window manager's protocol surface:
   `overview_scale` is *fixed* when Overview is entered —
   `layout::overview_entry_scale_for` takes `Cfg::overview_scale` as the target
   (reducing it only when the focused tile would not fit even there, never below
-  `Cfg::overview_zoom_min`) — and no navigation, resize, map or unmap path
+  `Cfg::overview_min_scale`) — and no navigation, resize, map or unmap path
   writes it again, so the scale cannot accumulate across presses; navigation
   only pans the camera.
 - `Column` carries `windows`, `weight` and `focused` and nothing else

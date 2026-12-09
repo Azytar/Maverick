@@ -50,7 +50,8 @@ corner_radius = 0
 # Overview scales window images while retaining client geometry.
 # Set both values to 1.0 for an Overview without image reduction.
 # overview_scale = 0.76
-# overview_zoom_min = 0.25
+# overview_min_scale = 0.25
+# overview_zoom_min is accepted as a compatibility alias for overview_min_scale.
 
 # Border colors are invisible while border_width = 0. To enable borders,
 # set a positive width and optionally uncomment the colors below.

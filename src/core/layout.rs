@@ -1274,7 +1274,7 @@ mod proptests {
                 border_w: self.border_w,
                 smart_gaps: self.smart_gaps,
                 accordion_boost: self.accordion_boost,
-                overview_zoom_min: self.floor,
+                overview_min_scale: self.floor,
                 ..Cfg::default()
             }
         }

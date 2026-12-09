@@ -24,7 +24,7 @@ fn config(stillpoint: bool) -> LayoutConfig {
         smart_gaps: false,
         column_width: WEIGHT,
         accordion_boost: 0.0,
-        overview_zoom_min: 0.25,
+        overview_min_scale: 0.25,
         overview_scale: 0.76,
         stillpoint,
         ..LayoutConfig::default()

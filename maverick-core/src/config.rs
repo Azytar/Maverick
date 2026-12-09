@@ -32,7 +32,7 @@ pub struct LayoutConfig {
     /// Extra fraction the focused column expands by, `0.0` disables it.
     pub accordion_boost: f32,
     /// Floor for the Overview entry scale.
-    pub overview_zoom_min: f32,
+    pub overview_min_scale: f32,
     /// Overview entry scale target.
     pub overview_scale: f32,
     /// Experimental STILLPOINT camera policy: keep the camera when the
@@ -73,7 +73,7 @@ impl Default for LayoutConfig {
             smart_gaps: false,
             column_width: 0.6,
             accordion_boost: 0.0,
-            overview_zoom_min: 0.25,
+            overview_min_scale: 0.25,
             overview_scale: DEFAULT_OVERVIEW_SCALE,
             stillpoint: false,
             ribbon_alignment: RibbonAlignment::Center,
