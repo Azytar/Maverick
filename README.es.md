@@ -173,7 +173,9 @@ Expel lo extrae a su propia columna; ninguno reescribe el ancho de una columna
 superviviente. Los atajos se resuelven con el layout XKB activo.
 
 `view_next`, `view_prev`, `view_create` y `view_remove` no tienen atajo por
-defecto; se enlazan en `[[keybindings]]` o se usan con `maverickctl msg view NUM` en el build de control.
+defecto. Puedes asignarlos en `[[keybindings]]` o enviar la acción correspondiente
+con `maverickctl msg` en una compilación con control. `maverickctl msg view NUM`
+selecciona una View existente por su posición, empezando en 1.
 
 ## Configuración
 

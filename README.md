@@ -166,7 +166,9 @@ own column; neither rewrites a surviving column's width. Bindings resolve
 through the active XKB layout.
 
 `view_next`, `view_prev`, `view_create` and `view_remove` have no default
-binding; bind them in `[[keybindings]]` or use `maverickctl msg view NUM` with a control build.
+bindings. Add them to `[[keybindings]]` or dispatch the corresponding action
+with `maverickctl msg` in a control build. `maverickctl msg view NUM` selects
+an existing View by its 1-based position.
 
 ## Configuration
 

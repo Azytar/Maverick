@@ -207,12 +207,27 @@ a window to a process in the session's process list.
 ```bash
 maverickctl camera <session> <left|right|up|down>   # the camera follows the focus
 maverickctl resize <session> <+10%|40>              # the focused column
-maverickctl layout <session> <column>
 ```
 
 `resize` takes a percentage because that is what a user means, and a percentage
 of what the user can see needs no knowledge of the workarea — the conversion
 happens next to the layout that owns the number. A bare number is pixels.
+
+For row and column composition, the pinned client forwards Maverick actions
+through its generic `msg` command:
+
+```bash
+maverickctl msg --session <session> resize_row:10
+maverickctl msg --session <session> reset_row_height
+maverickctl msg --session <session> equalize_rows
+maverickctl msg --session <session> consume_window:left
+maverickctl msg --session <session> expel_window:right
+```
+
+A dispatch reply acknowledges queueing. Check the resulting window geometry
+or `maverickctl query tree --session <session>`. Maverick 2.0 retired the
+`layout` and `view_return` actions. The pinned client's help may still list
+`layout` and `view <session> return`.
 
 ### Looking inside
 
