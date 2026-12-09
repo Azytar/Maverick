@@ -8,8 +8,10 @@ ribbon, so adding a column can extend the workspace beyond the screen.
 **Status:** 2.0.0-rc.1. [Release candidate scope](#status) ·
 [Installation](#installation) · [Español](README.es.md)
 
-![Maverick on X11 with a Rust source window, a console and an image continuing beyond the right edge](docs/screenshots/ribbon.webp)
+![Maverick Motion shows spatial navigation, weighted rows and Overview in a 41-second showcase.](docs/screenshots/motion.webp)
 
+[Maverick Motion · 41 s](docs/screenshots/motion.webp) ·
+[Ribbon screenshot](docs/screenshots/ribbon.webp) ·
 [See Overview](docs/screenshots/overview.webp) ·
 [See weighted rows](docs/screenshots/weighted-rows.webp)
 

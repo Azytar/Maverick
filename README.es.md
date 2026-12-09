@@ -9,8 +9,10 @@ añadir columnas.
 **Estado:** 2.0.0-rc.1. [Alcance del candidato](#estado) ·
 [Instalación](#instalación) · [English](README.md)
 
-![Maverick en X11 con una ventana de código Rust, una consola y una imagen que continúa más allá del borde derecho](docs/screenshots/ribbon.webp)
+![Maverick Motion muestra la navegación espacial, las filas ponderadas y Overview en 41 segundos.](docs/screenshots/motion.webp)
 
+[Maverick Motion · 41 s](docs/screenshots/motion.webp) ·
+[Captura de la cinta](docs/screenshots/ribbon.webp) ·
 [Ver Overview](docs/screenshots/overview.webp) ·
 [Ver filas ponderadas](docs/screenshots/weighted-rows.webp)
 
