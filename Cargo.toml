@@ -12,7 +12,7 @@ default-members = ["."]
 resolver = "2"
 
 [workspace.package]
-version = "1.1.1"
+version = "2.0.0-rc.1"
 edition = "2021"
 rust-version = "1.85"
 authors = ["azytar"]
@@ -22,10 +22,10 @@ repository = "https://github.com/Azytar/Maverick"
 [workspace.dependencies]
 proptest = "1"
 tempfile = "3"
-maverick-core = { version = "1.1.1", path = "maverick-core" }
-maverick-sys = { version = "1.1.1", path = "maverick-sys" }
-maverick-x11 = { version = "1.1.1", path = "maverick-x11" }
-maverick-toml = { version = "1.1.1", path = "maverick-toml" }
+maverick-core = { version = "2.0.0-rc.1", path = "maverick-core" }
+maverick-sys = { version = "2.0.0-rc.1", path = "maverick-sys" }
+maverick-x11 = { version = "2.0.0-rc.1", path = "maverick-x11" }
+maverick-toml = { version = "2.0.0-rc.1", path = "maverick-toml" }
 
 [package]
 name = "maverick"
