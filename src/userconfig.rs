@@ -1695,6 +1695,31 @@ mod tests {
     }
 
     #[test]
+    fn temporary_config_paths_are_unique_and_self_cleaning() {
+        // The retired name was pid + wall clock, so two calls on one clock tick
+        // could collide. 256 rapid calls must all land on distinct paths, each
+        // holding its own contents, and dropping the guards must remove them.
+        let files: Vec<tempfile::TempPath> =
+            (0..256).map(|i| write_temp(&format!("n = {i}"))).collect();
+        let mut paths: Vec<std::path::PathBuf> = files.iter().map(|f| f.to_path_buf()).collect();
+        paths.sort();
+        paths.dedup();
+        assert_eq!(paths.len(), files.len(), "write_temp reused a path");
+        for (i, f) in files.iter().enumerate() {
+            assert_eq!(
+                std::fs::read_to_string(&**f).expect("fixture is readable"),
+                format!("n = {i}"),
+                "a fixture read another fixture's contents"
+            );
+        }
+        drop(files);
+        assert!(
+            paths.iter().all(|p| !p.exists()),
+            "a dropped fixture left its file behind"
+        );
+    }
+
+    #[test]
     fn mod_alias_matches_super_for_legibility_chords() {
         assert_eq!(
             keybind_from_str("Mod+Ctrl+h"),
