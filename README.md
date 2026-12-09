@@ -75,35 +75,39 @@ sudo dnf install -y cargo gcc libX11-devel libxcb-devel
 
 For a `startx` session, `xorg-server` and `xorg-xinit` are also required.
 
-To try this candidate, use a 2.0.0-rc.1 source tree. If cloning the public repository, check which version its checkout contains before installing.
+### Install the release candidate
+
+Use `develop` to evaluate the current release candidate. `main` is the
+stable channel. Run the guided installer from the source checkout as your
+regular user:
 
 ```bash
-git clone https://github.com/Azytar/Maverick.git
+git clone --branch develop https://github.com/Azytar/Maverick.git
 cd Maverick
-sed -n '/^version = /p' Cargo.toml
 ./installer/install.sh --minimal
 ```
 
-The default prefix is `$HOME/.local`, which needs no privileges. The installer
-refuses to run as root, never invokes `sudo`, and never enables a service. It
-offers to preserve or replace existing configuration and to add its bin directory to `PATH`.
+**Minimal** (the default for new installs) builds and installs `maverick`
+without control IPC. To enable the control socket and install the pinned,
+independently built `maverickctl` client, choose **With Control** instead:
 
-Common options:
-
-```text
---minimal                WM only (the default for new installations)
---with-control           WM with control-ipc plus the independent client
---system                 install into /usr/local with existing write access
---prefix DIR             install into DIR
---lang en|es|auto        force the installer language
---no-config              do not create a configuration file
---no-build               use an existing release build
--h, --help               every option
+```bash
+./installer/install.sh --with-control
 ```
 
-The installer verifies the binaries it installed and is safe to run again.
-See [installer/README.md](installer/README.md) for the full contract, file
-manifest and uninstall steps.
+The installer checks build prerequisites, including Cargo and X11 linkage,
+then builds from source. It uses `$HOME/.local` by default with ordinary user
+permissions. You can keep existing configuration and choose whether to add
+the install directory to `PATH`. The interface supports English and Spanish
+(`--lang en|es|auto`).
+
+Both modes install `share/xsessions/maverick.desktop` under the chosen prefix.
+Use `--xsessions-dir DIR` if your display manager reads another directory
+you can write to. The installer verifies the build profile, runs the installed
+`maverick --version`, and checks the client's help commands in With Control mode.
+
+See the [installer guide](installer/README.md) for the complete options,
+file locations and uninstall instructions.
 
 ## Getting started
 

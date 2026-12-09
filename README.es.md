@@ -79,35 +79,40 @@ sudo dnf install -y cargo gcc libX11-devel libxcb-devel
 
 Para una sesión `startx` también hacen falta `xorg-server` y `xorg-xinit`.
 
-Para probar este candidato, abre una copia del árbol 2.0.0-rc.1. Si clonas el repositorio, comprueba primero que el checkout contiene la versión deseada.
+### Instalar el candidato
+
+Usa `develop` para evaluar el candidato actual. `main` es el canal estable.
+Ejecuta el instalador guiado desde el código fuente con tu usuario habitual:
 
 ```bash
-git clone https://github.com/Azytar/Maverick.git
+git clone --branch develop https://github.com/Azytar/Maverick.git
 cd Maverick
-sed -n '/^version = /p' Cargo.toml
 ./installer/install.sh --minimal
 ```
 
-El prefijo por defecto es `$HOME/.local`, que no requiere privilegios. El
-instalador se niega a ejecutarse como root, nunca invoca `sudo` y nunca habilita
-un servicio. Ofrece conservar o reemplazar la configuración existente y añadir su directorio `bin` al `PATH`.
+**Minimal** (por defecto en instalaciones nuevas) compila e instala
+`maverick` sin IPC de control. Para habilitar el socket de control e instalar
+el cliente independiente `maverickctl` en su revisión fijada, elige
+**With Control**:
 
-Opciones habituales:
-
-```text
---minimal                solo el WM (por defecto en instalaciones nuevas)
---with-control           WM con control-ipc y el cliente independiente
---system                 instalar en /usr/local si ya tienes permiso de escritura
---prefix DIR             instalar en DIR
---lang en|es|auto        forzar el idioma del instalador
---no-config              no crear archivo de configuración
---no-build               usar una compilación release existente
--h, --help               todas las opciones
+```bash
+./installer/install.sh --with-control
 ```
 
-El instalador verifica los binarios que instala y puede ejecutarse de nuevo sin
-duplicar cambios. Consulta [installer/README.md](installer/README.md) para el
-contrato completo, el manifiesto de archivos y la desinstalación.
+El instalador comprueba los requisitos de compilación, incluidos Cargo y el
+enlazado de X11, y compila desde el código fuente. Usa `$HOME/.local` por
+defecto con permisos de usuario. Puedes conservar tu configuración y decidir
+si añades el directorio de instalación a `PATH`. La interfaz está disponible en
+inglés y español (`--lang en|es|auto`).
+
+Ambos modos instalan `share/xsessions/maverick.desktop` bajo el prefijo
+elegido. Usa `--xsessions-dir DIR` si tu gestor de pantalla lee otro directorio
+en el que puedes escribir. El instalador verifica el perfil de compilación,
+ejecuta `maverick --version` y comprueba la ayuda del cliente en modo
+With Control.
+
+Consulta la [guía del instalador](installer/README.md) para ver todas las
+opciones, las rutas y los pasos de desinstalación.
 
 ## Primeros pasos
 
