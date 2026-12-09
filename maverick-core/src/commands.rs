@@ -2,7 +2,7 @@
 //!
 //! What owns: the `Command` trait (`&mut State, &DomainConfig` → `CommandReport`)
 //! plus every typed command (`FocusDirection`, `MoveWindow`, `ToggleFullscreen`,
-//! `ToggleMaximize`, `RestoreLayout`, `GrowColumn`, `ViewportZoom`, `PageSnap`, …) and the pure
+//! `ToggleMaximize`, `RestoreLayout`, `GrowColumn`, `PageSnap`, …) and the pure
 //! helpers they share (`apply_fullscreen_topology`, `apply_maximize`,
 //! `decide_manage_focus`, `reconcile_pending_focus_after_transition`).
 //!
@@ -639,88 +639,6 @@ fn sync_presented_maximize_everywhere(state: &mut State, win: WindowId) {
         if names_win || state.clients.get(&win).is_some_and(|c| c.monitor == mi) {
             state.sync_presented_maximize(mi);
         }
-    }
-}
-
-/// Minimum/maximum `page_zoom` factor. < 1.0 would be an Overview-style zoom-out
-/// (handled by `ToggleOverview`), so the viewport zoom floor is exactly 1.0 — at
-/// or below it the page zoom returns to 1.0 (`ViewportMode::Normal` by
-/// derivation).
-const VIEWPORT_ZOOM_MIN: f32 = 1.0;
-const VIEWPORT_ZOOM_MAX: f32 = 4.0;
-
-/// Zoom the workspace viewport in/out: a positive field zooms in, a negative one
-/// zooms out. Raises `page_zoom` (hence `ViewportMode::Zoomed`) and rescales the
-/// ribbon immediately.
-/// Keeps the focused column centered by retargeting the scroll camera, so the
-/// enlargement grows around what the user is looking at.
-#[derive(Debug, Clone, Copy)]
-pub struct ViewportZoom(pub f32);
-
-impl Command for ViewportZoom {
-    fn execute(&mut self, state: &mut State, cfg: &DomainConfig) -> CommandReport {
-        let mut cmds = Vec::new();
-        let mi = state.sel_mon;
-        let Some(mon) = state.monitors.get(mi) else {
-            return CommandReport::new(cmds);
-        };
-        let ws_i = mon.active_index();
-        let Some(_) = mon.workspaces.get(ws_i) else {
-            return CommandReport::new(cmds);
-        };
-        let wa = state.monitors[mi].workarea;
-        let fs = fs_of(state, mi, ws_i);
-        let ws = &mut state.monitors[mi].workspaces[ws_i];
-
-        // `core::action` refuses a non-finite delta, but this command is also
-        // reachable directly (`Engine::dispatch` takes a typed `Action`, and a
-        // caller can build one), so the rejection is made here too. It must be
-        // a rejection rather than a substitution: silently reading a non-finite
-        // request as "no zoom change" would still fall through to the branch
-        // below that clears Overview and reports a layout change, turning
-        // malformed input into an apparently successful operation.
-        if !self.0.is_finite() || self.0.abs() > 10.0 {
-            return CommandReport::new(cmds);
-        }
-        let delta = self.0;
-        let factor = 1.0 + delta;
-        let new = (ws.page_zoom * factor).clamp(VIEWPORT_ZOOM_MIN, VIEWPORT_ZOOM_MAX);
-        // `clamp` still yields NaN if the stored factor was already NaN (a
-        // session restored from a poisoned file): repair to 1.0 rather than
-        // persisting the poison.
-        let new = if new.is_finite() { new } else { 1.0 };
-        if new <= VIEWPORT_ZOOM_MIN + 1e-3 {
-            // Back to normal: drop the viewport mode and put the factor back.
-            ws.page_zoom = 1.0;
-            // Mutually exclusive with Overview: leaving viewport zoom must also
-            // clear any Overview state, otherwise a workspace left in Overview
-            // would project at the stored entry scale rather than the settled
-            // view.
-            ws.overview = false;
-            ws.overview_scale = 1.0;
-            ws.overview_rects.clear();
-        } else {
-            ws.page_zoom = new;
-            // Same mutual exclusion on the way in: Overview is cleared so its
-            // stored entry scale cannot fight the enlargement this command just
-            // asked for.
-            ws.overview = false;
-            ws.overview_scale = 1.0;
-            ws.overview_rects.clear();
-        }
-        // Keep the focused column centered under the new zoom.
-        if ws.layout == LayoutKind::Column {
-            ws.camera
-                .set_offset(ideal_scroll(ws, &cfg.layout(), wa, fs));
-        }
-        cmds.push(Effect::ArrangeMonitor(mi));
-        CommandReport::with_event(
-            cmds,
-            Event::LayoutChanged {
-                monitor: mi,
-                workspace: ws_i,
-            },
-        )
     }
 }
 
@@ -2678,7 +2596,6 @@ fn enter_overview(state: &mut State, cfg: &DomainConfig, mi: usize) {
     let ws = state.monitors[mi].ws_mut();
     ws.overview_rects = rects;
     ws.overview = true;
-    ws.page_zoom = 1.0;
     ws.overview_scale = crate::layout::overview_entry_scale_for(
         ws,
         &cfg.layout(),
@@ -2711,11 +2628,6 @@ impl Command for ToggleOverview {
             state.monitors[mi].workspaces[ws_i].overview_scale = 1.0;
             state.monitors[mi].workspaces[ws_i].overview_rects.clear();
         }
-        // Mutually exclusive with Viewport Zoom: toggling Overview must reset
-        // the page-zoom state, or a lingering `Zoomed` mode would keep `alpha` on
-        // `page_zoom` (and leave `overview` ignored) — making Overview a silent
-        // no-op or leaving a zoom factor no reader expects.
-        state.monitors[mi].workspaces[ws_i].page_zoom = 1.0;
         let fs = fs_of(state, mi, ws_i);
         let ws = &mut state.monitors[mi].workspaces[ws_i];
         let scroll = if layout == LayoutKind::Column {
@@ -2784,9 +2696,6 @@ impl Command for OverviewNav {
             _ => cur,
         };
         ws.focus.column_idx = new;
-        // Mutually exclusive with Viewport Zoom: entering Overview must reset
-        // the page-zoom state or the zoom-out won't take effect.
-        ws.page_zoom = 1.0;
         let scroll = if layout == LayoutKind::Column {
             follow_scroll(ws, cfg, wa, fs)
         } else {
@@ -2836,9 +2745,6 @@ impl Command for OverviewEnter {
         ws.overview = false;
         ws.overview_scale = 1.0;
         ws.overview_rects.clear();
-        // Mutually exclusive with Viewport Zoom: leaving Overview must also
-        // drop any pending viewport zoom so the state stays consistent.
-        ws.page_zoom = 1.0;
         let scroll = if layout == LayoutKind::Column {
             ideal_scroll(ws, &cfg.layout(), wa, fs)
         } else {

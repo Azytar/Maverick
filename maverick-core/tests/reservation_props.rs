@@ -233,7 +233,6 @@ proptest! {
         for (i, ws) in m.workspaces.iter_mut().enumerate() {
             ws.floats.push(0xA000 + i as u32);
             ws.overview = i % 2 == 0;
-            ws.page_zoom = 1.0 + i as f32 * 0.125;
         }
 
         // Exercise pointer repair as part of the first reconciliation.
@@ -245,11 +244,6 @@ proptest! {
         let ids: Vec<ViewId> = m.workspaces.iter().map(|ws| ws.id).collect();
         let floats: Vec<Vec<u32>> = m.workspaces.iter().map(|ws| ws.floats.clone()).collect();
         let overview: Vec<bool> = m.workspaces.iter().map(|ws| ws.overview).collect();
-        let zoom_bits: Vec<u32> = m
-            .workspaces
-            .iter()
-            .map(|ws| ws.page_zoom.to_bits())
-            .collect();
         let current = m.view_navigator.current();
         let origin = m.view_navigator.origin();
 
@@ -269,14 +263,6 @@ proptest! {
             m.workspaces.iter().map(|ws| ws.overview).collect::<Vec<_>>(),
             overview,
             "a fixed-point reconcile changed View presentation state"
-        );
-        prop_assert_eq!(
-            m.workspaces
-                .iter()
-                .map(|ws| ws.page_zoom.to_bits())
-                .collect::<Vec<_>>(),
-            zoom_bits,
-            "a fixed-point reconcile changed View zoom state"
         );
         prop_assert_eq!(m.view_navigator.current(), current, "current moved at the fixed point");
         prop_assert_eq!(m.view_navigator.origin(), origin, "origin moved at the fixed point");

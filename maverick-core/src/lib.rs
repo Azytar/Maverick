@@ -72,5 +72,5 @@ pub use event::{CommandReport, Event, EventBus, EventHandler};
 pub use types::{
     Action, Camera, Carousel, Client, Column, Dir, Edge, Focus, FullscreenPolicy,
     FullscreenSnapshot, LayoutKind, Monitor, PendingFocus, Rect, ReservedArea, ReservedRegion,
-    SizeHints, State, ViewId, ViewNavigator, ViewportMode, WinFlags, WindowId, WindowMode,
+    SizeHints, State, ViewId, ViewNavigator, WinFlags, WindowId, WindowMode,
 };

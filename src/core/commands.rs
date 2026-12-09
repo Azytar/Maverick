@@ -2,7 +2,7 @@
 //!
 //! What owns: the `Command` trait (`&mut State, &DomainConfig` → `CommandReport`)
 //! plus every typed command (`FocusDirection`, `MoveWindow`, `ToggleFullscreen`,
-//! `ToggleMaximize`, `RestoreLayout`, `GrowColumn`, `ViewportZoom`, `PageSnap`, …) and the pure
+//! `ToggleMaximize`, `RestoreLayout`, `GrowColumn`, `PageSnap`, …) and the pure
 //! helpers they share (`apply_fullscreen_topology`, `apply_maximize`,
 //! `decide_manage_focus`, `reconcile_pending_focus_after_transition`).
 //!

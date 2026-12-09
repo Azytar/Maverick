@@ -1131,11 +1131,6 @@ mod proptests {
         focus_col: usize,
         cam: f32,
         overview: bool,
-        /// The viewport zoom axis, orthogonal to Overview: `Zoomed` feeds
-        /// `page_zoom` into `alpha` and a value above 1 deliberately enlarges
-        /// the ribbon past the workarea.
-        zoomed: bool,
-        page_zoom: f32,
         /// The stored Overview entry scale, projected verbatim while `overview`
         /// is set. Generated across the whole legal range so the properties
         /// cover reduced scales as well as the full-size one.
@@ -1169,8 +1164,6 @@ mod proptests {
             (camera_offset(), camera_offset()),
             (
                 any::<bool>(),
-                any::<bool>(),
-                1.0f32..=4.0,
                 crate::core::test_support::positive_f32(0.05, 1.0),
                 // The floor across its whole legal range plus both ends, so
                 // the property tests cover "no reduction allowed" and "reduce
@@ -1193,7 +1186,7 @@ mod proptests {
                     accordion_boost,
                     columns,
                     (cam, focus_seed),
-                    (overview, zoomed, page_zoom, oscale, floor),
+                    (overview, oscale, floor),
                 )| {
                     // Derive the focus pointer from a generated value so it is
                     // not correlated with the column count the shrinker also
@@ -1211,8 +1204,6 @@ mod proptests {
                         focus_col,
                         cam,
                         overview,
-                        zoomed,
-                        page_zoom,
                         oscale,
                         floor,
                     }
@@ -1250,9 +1241,6 @@ mod proptests {
                 ws.camera.position = self.cam;
                 ws.overview = self.overview;
                 ws.overview_scale = if self.overview { self.oscale } else { 1.0 };
-                // The mode is derived from the factor, so a non-zoomed fixture
-                // stores the settled factor.
-                ws.page_zoom = if self.zoomed { self.page_zoom } else { 1.0 };
             }
             for &(edge, thickness) in &self.reserved {
                 state.monitors[0].set_reserved_region(0xD0C, edge, thickness);
@@ -1448,9 +1436,6 @@ mod proptests {
         proptest!(|(r in ribbon())| {
             // These assertions describe client rectangles, not image placements.
             prop_assume!(!r.overview);
-            // The viewport zoom enlarges the ribbon past the workarea on
-            // purpose; the border contract is about the tiling path.
-            prop_assume!(!r.zoomed);
             let state = r.state();
             let cfg = r.cfg();
             let expected = cfg.border_w.min(MAX_CFG_BORDER as u32);
@@ -1503,10 +1488,7 @@ mod proptests {
         proptest!(|(r in ribbon())| {
             // These assertions describe client rectangles, not image placements.
             prop_assume!(!r.overview);
-            // `ViewportMode::Zoomed` with `page_zoom > 1` exists to enlarge the
-            // ribbon past the workarea, so containment is a property of the
-            // tiling path this module owns.
-            prop_assume!(!r.zoomed);
+            prop_assume!(!r.overview);
             let state = r.state();
             let cfg = r.cfg();
             let wa = inset_workarea(&state, &cfg);
@@ -1767,8 +1749,6 @@ mod proptests {
             focus_col: 11,
             cam: 0.0,
             overview: false,
-            zoomed: false,
-            page_zoom: 1.0,
             oscale: 1.0,
             floor: 0.25,
         };

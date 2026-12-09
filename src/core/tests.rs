@@ -58,17 +58,14 @@ mod unit_tests {
     }
 
     #[test]
-    fn overview_navigation_on_an_empty_view_resets_zoom_and_publishes() {
-        use crate::core::commands::{OverviewNav, ViewportZoom};
+    fn overview_navigation_on_an_empty_view_enters_overview_and_publishes() {
+        use crate::core::commands::OverviewNav;
         use crate::core::Effect;
-        use crate::types::{Dir, ViewportMode};
+        use crate::types::Dir;
         let mut engine = setup_engine();
-        engine.execute(ViewportZoom(1.0));
         let effects = engine.execute(OverviewNav(Dir::Right));
         let ws = engine.state.monitors[0].ws();
         assert!(ws.overview);
-        assert_eq!(ws.viewport_mode(), ViewportMode::Normal);
-        assert_eq!(ws.page_zoom, 1.0);
         assert!(effects
             .iter()
             .any(|e| matches!(e, Effect::ArrangeMonitor(0))));
@@ -509,86 +506,6 @@ mod unit_tests {
             .apply_move_dir(crate::types::Dir::Right, engine.cfg.layout().column_width);
         assert!(!changed, "move at rightmost boundary must return false");
         assert_eq!(engine.state.monitors[0].workspaces[0].columns.len(), 1);
-    }
-
-    // Viewport zoom and overview are mutually exclusive: both drive `alpha`, so
-    // whichever was entered last owns the scalar and the other axis must be
-    // cleared — otherwise one mode is a silent no-op or the projection reads a
-    // scale nobody asked for.
-    //
-    // The `== 1.0` compares below are exact on purpose, not approximate: both
-    // commands *assign* the literal `1.0` on the reset path, so 1.0 is the
-    // contract and a tolerance would hide a command that reset to 1.0000001.
-    #[test]
-    fn b1_viewport_then_overview_resets_viewport() {
-        use crate::core::commands::{ToggleOverview, ViewportZoom};
-        use crate::types::ViewportMode;
-        let mut engine = setup_two_columns();
-        engine.execute(ViewportZoom(1.0)); // page_zoom * 2 → enters Zoomed
-        let ws = &engine.state.monitors[0].workspaces[0];
-        assert_eq!(ws.viewport_mode(), ViewportMode::Zoomed);
-        assert!(ws.page_zoom > 1.0);
-        assert!(!ws.overview, "viewport zoom must clear overview");
-        engine.execute(ToggleOverview);
-        let ws = &engine.state.monitors[0].workspaces[0];
-        assert!(ws.overview);
-        assert_eq!(
-            ws.viewport_mode(),
-            ViewportMode::Normal,
-            "overview must exit viewport zoom"
-        );
-        assert_eq!(ws.page_zoom, 1.0, "overview must reset page_zoom");
-    }
-    #[test]
-    fn b1_overview_then_viewport_resets_overview() {
-        use crate::core::commands::{ToggleOverview, ViewportZoom};
-        use crate::types::ViewportMode;
-        let mut engine = setup_two_columns();
-        engine.execute(ToggleOverview);
-        assert!(engine.state.monitors[0].workspaces[0].overview);
-        engine.execute(ViewportZoom(0.5));
-        let ws = &engine.state.monitors[0].workspaces[0];
-        assert_eq!(ws.viewport_mode(), ViewportMode::Zoomed);
-        assert!(!ws.overview, "viewport zoom must clear overview (bug B1)");
-        // Nothing is stored for the Overview scale any more, so there is no
-        // field left to corrupt: the projection derives it from `overview`
-        // alone, and clearing the flag is the whole of the reset.
-    }
-
-    #[test]
-    fn b1_viewport_zoom_does_not_corrupt_live_zoom() {
-        use crate::core::commands::{ToggleOverview, ViewportZoom};
-        use crate::types::ViewportMode;
-        let mut engine = setup_two_columns();
-        engine.execute(ViewportZoom(1.0));
-        // Entering Overview after a viewport zoom must clear the viewport axis:
-        // the two are mutually exclusive, so `alpha` follows the stored
-        // Overview entry scale alone and the enlargement does not leak into
-        // the navigation viewport.
-        engine.execute(ToggleOverview);
-        let mi = engine.state.sel_mon;
-        let ws = &engine.state.monitors[0].workspaces[0];
-        assert!(ws.overview);
-        assert_eq!(ws.viewport_mode(), ViewportMode::Normal);
-        assert!(
-            (ws.page_zoom - 1.0).abs() < 0.01,
-            "entering Overview must reset the viewport zoom, got {}",
-            ws.page_zoom
-        );
-        // The projection must now be at the fixed entry scale and nowhere near
-        // the enlargement the viewport axis had been driving.
-        let g = ribbon_geom(
-            ws,
-            &engine.cfg.layout(),
-            engine.state.monitors[mi].workarea,
-            &FsCtx::default(),
-        );
-        assert!(ws.overview_scale > 0.0 && ws.overview_scale <= DEFAULT_OVERVIEW_SCALE);
-        assert!(
-            (g.alpha - ws.overview_scale).abs() < 1e-4,
-            "entering Overview must project at the entry scale, got alpha={}",
-            g.alpha
-        );
     }
 
     // ── Overview: a fixed-scale navigation viewport ───────────────────────────
@@ -1594,17 +1511,10 @@ mod unit_tests {
             "a healthy stored scale projects verbatim"
         );
         ws.overview = false;
-        ws.page_zoom = 0.5;
         assert_eq!(
             view_alpha(&ws, &cfg.layout(), 1908, 4000.0),
             1.0,
-            "a sub-normal page zoom reads as the settled view"
-        );
-        ws.page_zoom = 2.5;
-        assert_eq!(
-            view_alpha(&ws, &cfg.layout(), 1908, 4000.0),
-            2.5,
-            "the enlargement axis has no upper clamp"
+            "the settled view projects at exactly 1.0"
         );
     }
 
@@ -5312,139 +5222,6 @@ mod unit_tests {
     }
 
     #[test]
-    fn viewport_zoom_enters_zoomed_mode_and_enlarges_ribbon() {
-        use crate::core::layout::{fs_ctx, ribbon_geom};
-        use crate::types::{Action, Client, ViewportMode};
-        let cfg = default_cfg();
-        let mut engine = setup_engine();
-        let mi = engine.state.sel_mon;
-        let ws_i = engine.state.monitors[mi].active_index();
-        for win in 1..=2u32 {
-            engine
-                .state
-                .add_client(Client::new(win, mi, view_of(&engine.state, mi, ws_i)));
-            engine.state.monitors[mi].workspaces[ws_i].add_tiled(win, cfg.column_width);
-        }
-
-        engine.dispatch(Action::ViewportZoom(0.2));
-        let ws = &engine.state.monitors[mi].workspaces[ws_i];
-        assert_eq!(ws.viewport_mode(), ViewportMode::Zoomed);
-        assert!(ws.page_zoom > 1.0, "page_zoom target must grow past 1.0");
-
-        let ws = &engine.state.monitors[mi].workspaces[ws_i];
-        assert!(
-            ws.page_zoom > 1.0,
-            "the viewport zoom must enlarge past 1.0"
-        );
-
-        // `ribbon_geom` must feed the viewport factor into `alpha` so columns
-        // are enlarged (alpha > 1), independent of the Overview zoom.
-        let wa = engine.state.monitors[mi].workarea;
-        let fs = fs_ctx(&engine.state.clients, ws, engine.state.monitors[mi].screen);
-        let g = ribbon_geom(ws, &engine.cfg.layout(), wa, &fs);
-        assert!(
-            g.alpha > 1.0,
-            "a zoomed viewport must enlarge the ribbon (alpha > 1)"
-        );
-    }
-
-    /// A non-finite zoom delta is malformed input, not a request to change
-    /// nothing. Reading it as "no zoom change" used to fall through to the
-    /// branch that leaves `Normal` viewport mode — which clears Overview, resets
-    /// the zoom and publishes a layout change, so a garbage argument produced an
-    /// apparently successful operation with a real visible effect.
-    #[test]
-    fn a_non_finite_viewport_zoom_is_refused_without_touching_the_workspace() {
-        use crate::types::{Action, ViewportMode};
-        let mut engine = setup_engine();
-        let mi = engine.state.sel_mon;
-        let ws_i = engine.state.monitors[mi].active_index();
-
-        // Start in Overview: the branch a rejected request must not reach.
-        engine.state.monitors[mi].workspaces[ws_i].overview = true;
-        engine.state.monitors[mi].workspaces[ws_i].overview_scale = 0.4;
-
-        let snapshot = |e: &Engine| {
-            let ws = &e.state.monitors[mi].workspaces[ws_i];
-            format!(
-                "overview={} scale={} page_zoom={} mode={:?} cam={}",
-                ws.overview,
-                ws.overview_scale,
-                ws.page_zoom,
-                ws.viewport_mode(),
-                ws.camera.position
-            )
-        };
-        let before = snapshot(&engine);
-
-        for bad in [f32::NAN, f32::INFINITY, f32::NEG_INFINITY] {
-            let effects = engine.dispatch(Action::ViewportZoom(bad));
-            assert_eq!(
-                snapshot(&engine),
-                before,
-                "a non-finite delta ({bad}) must leave the workspace untouched"
-            );
-            assert!(
-                !effects
-                    .iter()
-                    .any(|e| matches!(e, crate::core::effect::Effect::ArrangeMonitor(_))),
-                "a refused request must not ask for an arrange (delta {bad})"
-            );
-            assert!(
-                engine.state.monitors[mi].workspaces[ws_i].viewport_mode() == ViewportMode::Normal,
-                "the workspace is untouched, so the mode is unchanged"
-            );
-        }
-    }
-
-    /// The same rejection must hold for a magnitude outside the documented
-    /// range, so the range guard is reached rather than dead code.
-    #[test]
-    fn an_out_of_range_viewport_zoom_is_refused_without_touching_the_workspace() {
-        use crate::types::Action;
-        let mut engine = setup_engine();
-        let mi = engine.state.sel_mon;
-        let ws_i = engine.state.monitors[mi].active_index();
-        engine.state.monitors[mi].workspaces[ws_i].overview = true;
-
-        let before = {
-            let ws = &engine.state.monitors[mi].workspaces[ws_i];
-            (ws.overview, ws.overview_scale, ws.page_zoom)
-        };
-        let effects = engine.dispatch(Action::ViewportZoom(1e30));
-        let ws = &engine.state.monitors[mi].workspaces[ws_i];
-        assert_eq!(
-            (ws.overview, ws.overview_scale, ws.page_zoom),
-            before,
-            "an out-of-range delta must leave the workspace untouched"
-        );
-        assert!(
-            !effects
-                .iter()
-                .any(|e| matches!(e, crate::core::effect::Effect::ArrangeMonitor(_))),
-            "a refused request must not ask for an arrange"
-        );
-    }
-
-    #[test]
-    fn viewport_zoom_out_returns_to_normal() {
-        use crate::types::{Action, ViewportMode};
-        let mut engine = setup_engine();
-        let mi = engine.state.sel_mon;
-        let ws_i = engine.state.monitors[mi].active_index();
-        engine.dispatch(Action::ViewportZoom(0.2));
-        assert_eq!(
-            engine.state.monitors[mi].workspaces[ws_i].viewport_mode(),
-            ViewportMode::Zoomed
-        );
-        // A large negative step drives the factor back to <= 1.0 → Normal.
-        engine.dispatch(Action::ViewportZoom(-0.5));
-        let ws = &engine.state.monitors[mi].workspaces[ws_i];
-        assert_eq!(ws.viewport_mode(), ViewportMode::Normal);
-        assert!((ws.page_zoom - 1.0).abs() < 1e-6);
-    }
-
-    #[test]
     fn page_snap_scrolls_camera_by_one_page() {
         use crate::types::{Action, Client, Dir};
         let cfg = default_cfg();
@@ -5474,6 +5251,7 @@ mod unit_tests {
 
     #[test]
     fn page_snap_does_not_jump_when_ribbon_fits() {
+        use crate::core::layout::{ideal_scroll, FsCtx};
         use crate::types::{Action, Client, Dir};
         let cfg = default_cfg();
         let mut engine = setup_engine();
@@ -5483,10 +5261,14 @@ mod unit_tests {
             .state
             .add_client(Client::new(1, mi, view_of(&engine.state, mi, ws_i)));
         engine.state.monitors[mi].workspaces[ws_i].add_tiled(1, cfg.column_width);
-        // Recompute the settled center through the same command used by zoom
-        // navigation, then install it as the current visual endpoint.
-        engine.dispatch(Action::ViewportZoom(0.0));
-        let center = engine.state.monitors[mi].workspaces[ws_i].camera.position;
+        // Install the settled center as the current visual endpoint.
+        let wa = engine.state.monitors[mi].workarea;
+        let center = ideal_scroll(
+            &engine.state.monitors[mi].workspaces[ws_i],
+            &engine.cfg.layout(),
+            wa,
+            FsCtx::default(),
+        );
         engine.state.monitors[mi].workspaces[ws_i]
             .camera
             .snap(center);
@@ -11494,7 +11276,7 @@ mod unit_tests {
             KillWindow, ManageFocusIntent, MoveResize, MoveToWorkspace, MoveWindow,
             MoveWindowToMonitor, NewColumn, OverviewEnter, OverviewNav, PageSnap, Quit, Restart,
             SetLayout, Spawn, ToggleFloat, ToggleFullscreen, ToggleMaximize, ToggleOverview,
-            ViewWorkspace, ViewportZoom,
+            ViewWorkspace,
         };
         use crate::core::effect::Effect;
         use crate::core::event::CommandReport;
@@ -11549,13 +11331,6 @@ mod unit_tests {
             }
         }
 
-        /// Any `f32` bit pattern, so NaN, ±inf and subnormals are all
-        /// reachable. `ViewportZoom` and `Camera::set_offset` both document
-        /// refusing exactly these values.
-        fn arb_f32_bits() -> impl Strategy<Value = f32> {
-            any::<u32>().prop_map(f32::from_bits)
-        }
-
         /// The typed command vocabulary, generated with arguments taken from each
         /// command's *legal* input space. Deliberately included are the inputs a
         /// hostile IPC/config channel can deliver and that the commands are
@@ -11575,7 +11350,6 @@ mod unit_tests {
             ToggleOverview,
             OverviewNav(u8),
             OverviewEnter,
-            ViewportZoom(u32),
             PageSnap(u8),
             Spawn(u32),
             FocusWindow(u32),
@@ -11616,7 +11390,6 @@ mod unit_tests {
                     Self::ToggleOverview => Box::new(ToggleOverview),
                     Self::OverviewNav(d) => Box::new(OverviewNav(dir_of(*d))),
                     Self::OverviewEnter => Box::new(OverviewEnter),
-                    Self::ViewportZoom(bits) => Box::new(ViewportZoom(f32::from_bits(*bits))),
                     Self::PageSnap(d) => Box::new(PageSnap(dir_of(*d))),
                     Self::Spawn(n) => Box::new(Spawn(vec![
                         "sh".to_string(),
@@ -11659,7 +11432,6 @@ mod unit_tests {
                 5 => (0u8..=12).prop_map(|i| Action::View(i as usize)),
                 5 => (0u8..=12).prop_map(|i| Action::MoveToWs(i as usize)),
                 6 => any::<i32>().prop_map(Action::GrowCol),
-                4 => arb_f32_bits().prop_map(Action::ViewportZoom),
                 3 => Just(Action::NewColumn),
                 3 => Just(Action::CollapseColumn),
                 3 => Just(Action::ToggleFloat),
@@ -11712,7 +11484,6 @@ mod unit_tests {
                 3 => Just(GenCmd::ToggleOverview),
                 3 => (0u8..=5).prop_map(GenCmd::OverviewNav),
                 3 => Just(GenCmd::OverviewEnter),
-                4 => any::<u32>().prop_map(GenCmd::ViewportZoom),
                 3 => (0u8..=5).prop_map(GenCmd::PageSnap),
                 1 => any::<u32>().prop_map(GenCmd::Spawn),
                 1 => Just(GenCmd::Quit),
@@ -11950,13 +11721,11 @@ mod unit_tests {
                 for (wi, ws) in mon.workspaces.iter().enumerate() {
                     let _ = writeln!(
                         d,
-                        "  ws{wi} id={} layout={:?} overview={} oscale={:.4} vz={:?} pz={:.4} pmax={:?} cam={:.4} floats={:?}",
+                        "  ws{wi} id={} layout={:?} overview={} oscale={:.4} pmax={:?} cam={:.4} floats={:?}",
                         ws.id,
                         ws.layout,
                         ws.overview,
                         ws.overview_scale,
-                        ws.viewport_mode(),
-                        ws.page_zoom,
                         ws.presented_maximize,
                         ws.camera.position,
                         ws.floats
@@ -13207,7 +12976,6 @@ mod unit_tests {
                 Action::SetLayout(_) => "column".to_string(),
                 Action::GrowCol(px) => px.to_string(),
                 Action::View(i) | Action::MoveToWs(i) => (i + 1).to_string(),
-                Action::ViewportZoom(z) => format!("{z}"),
                 _ => String::new(),
             };
             if arg.is_empty() {
@@ -13236,16 +13004,6 @@ mod unit_tests {
             /// 1-indexed on the wire.
             #[test]
             fn prop_action_vocabulary_round_trips(a in arb_action()) {
-                // `arb_action` draws `ViewportZoom` from raw bit patterns so the
-                // state-machine properties meet NaN and subnormals. A non-finite
-                // zoom is refused by the parser (see `parse_finite_f32`), so it
-                // has no spelling that parses back at all — it is not a value
-                // the vocabulary can carry, which is a stronger statement than
-                // "NaN does not compare equal to itself".
-                prop_assume!(
-                    !matches!(a, Action::ViewportZoom(z) if !z.is_finite()),
-                    "a non-finite zoom is rejected by the parser, so it cannot round-trip"
-                );
                 let text = canonical(&a).expect("every action has a canonical spelling");
                 let parsed = parse_action(&text);
                 prop_assert_eq!(

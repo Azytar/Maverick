@@ -27,20 +27,6 @@ pub enum LayoutKind {
     Column,
 }
 
-/// Workspace viewport display mode — a *display-state* axis of the workspace,
-/// orthogonal to both window fullscreen (`WinFlags::FULLSCREEN`, an EWMH window
-/// state) and the Overview navigation viewport. `Zoomed` enlarges the ribbon
-/// (`alpha > 1` in `core::layout::ribbon_geom`) so a column can be inspected up
-/// close, and `Action::PageSnap` then scrolls the camera by one screen-width.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-pub enum ViewportMode {
-    /// Normal (1.0) viewport.
-    #[default]
-    Normal,
-    /// Zoomed-in viewport for inspection.
-    Zoomed,
-}
-
 /// WM command dispatched from keybindings or IPC. Pure intent — the core
 /// decides placement/focus; the backend applies geometry/focus to X11.
 #[derive(Debug, Clone, PartialEq)]
@@ -156,11 +142,7 @@ pub enum Action {
     OverviewNav(Dir),
     /// Drop into the currently selected column, leaving Overview (scale back to 1.0).
     OverviewEnter,
-    /// Enlarge/shrink the workspace viewport (zoom in/out). Positive `f32` zooms
-    /// in, negative zooms out; enters `ViewportMode::Zoomed` and rescales
-    /// `page_zoom` immediately. This is display state, not window fullscreen.
-    ViewportZoom(f32),
     /// Scroll the camera by one screen-width in the given direction (a "page"
-    /// of the zoomed ribbon). Reuses `ideal_scroll`/`camera` — no focus change.
+    /// of the ribbon). Reuses `ideal_scroll`/`camera` — no focus change.
     PageSnap(Dir),
 }

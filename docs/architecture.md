@@ -84,8 +84,8 @@ that govern fullscreen *presentation* are the window manager's protocol surface:
   (`src/backend/x11/reconciler.rs:100`) is the single clamping function. No other
   code positions a managed client.
 - The camera is a plain `f32` scroll offset (`maverick-core/src/types.rs:367-370`)
-  and `Workspace::overview_scale` / `Workspace::page_zoom` are plain `f32`
-  values that a mutator assigns outright. Nothing eases toward a target, so
+  and `Workspace::overview_scale` is a plain `f32` value that a mutator assigns
+  outright. Nothing eases toward a target, so
   there is no second projection for a window's size to differ between.
   `overview_scale` is *fixed* when Overview is entered —
   `layout::overview_entry_scale_for` takes `Cfg::overview_scale` as the target

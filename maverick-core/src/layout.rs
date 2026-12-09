@@ -262,7 +262,6 @@ pub fn arrange_logical(
     let mut ws = mon.ws().clone();
     ws.overview = false;
     ws.overview_rects.clear();
-    ws.page_zoom = 1.0;
     arrange_columns(state, mon, &ws, cfg, out, scratch);
 }
 
@@ -347,11 +346,10 @@ fn arrange_overview(
 pub struct RibbonGeom<'a> {
     /// Workarea inset by `gaps_outer` on all four edges.
     pub wa: Rect,
-    /// The scale the world table below is projected at: the enlargement factor
-    /// of the viewport zoom, the stored entry scale of Overview, or `1.0`. See
-    /// [`view_alpha`]. It is read from the View, not derived from the table:
-    /// the Overview scale was fixed when the mode was entered and must not
-    /// follow the ribbon's width afterwards.
+    /// The scale the world table below is projected at: the stored entry scale
+    /// of Overview, or `1.0`. See [`view_alpha`]. It is read from the View, not
+    /// derived from the table: the Overview scale was fixed when the mode was
+    /// entered and must not follow the ribbon's width afterwards.
     pub alpha: f32,
     /// `wa.w * (1 - alpha) / 2` — horizontal zoom-around offset.
     pub cx: f32,
@@ -545,34 +543,27 @@ pub fn overview_entry_scale_for(
 
 /// The scale this View projects at.
 ///
-/// Three cases, never multiplied:
+/// Two cases, never multiplied:
 ///
-/// - `page_zoom > 1.0` — the *enlargement* axis, for close inspection
-///   of one column. Reads `page_zoom`, which the user drives directly.
 /// - `overview` — the *stored entry* scale, fixed when the mode was entered
 ///   ([`overview_entry_scale_for`]) and read back verbatim here, sanitized to
 ///   `[ALPHA_MIN, 1.0]`. Navigation pans the camera; it never writes this.
 /// - neither — the settled view, at exactly `1.0`.
 ///
-/// Keeping the two zoom axes as alternatives rather than a product is what lets
-/// `ViewportZoom` and `ToggleOverview` enforce their mutual exclusion as a
-/// total: whichever was entered last owns the scalar and the other axis is
-/// cleared. Reading the Overview scale from the View — instead of deriving it
-/// from the ribbon on every pass — is what keeps navigation from shrinking the
+/// Reading the Overview scale from the View — instead of deriving it from the
+/// ribbon on every pass — is what keeps navigation from shrinking the
 /// workspace: a column added, closed or resized while Overview is on changes
 /// the scrollable content, and the camera follows, but the scale stays where
 /// the entry put it.
 ///
-/// There is no upper clamp. An enlargement past the workarea is legitimate —
-/// the ribbon scrolls — so only the lower bound is enforced, and once. A
-/// stored scale that is non-finite or non-positive (a poisoned session
+/// There is no upper clamp. An enlargement past the workarea is legitimate
+/// while Overview reduces below 1.0 only, so the lower bound is enforced once.
+/// A stored scale that is non-finite or non-positive (a poisoned session
 /// restore, since nothing else can write one) reads as the configured entry
 /// scale, not as the settled view: the mode is on, so it must still look like
 /// Overview.
 pub fn view_alpha(ws: &Workspace, cfg: &LayoutConfig, _workarea_w: u32, _world_w: f32) -> f32 {
-    if ws.page_zoom > 1.0 {
-        ws.page_zoom
-    } else if ws.overview {
+    if ws.overview {
         sanitize_overview_scale(
             ws.overview_scale,
             sanitize_overview_target(cfg.overview_scale),

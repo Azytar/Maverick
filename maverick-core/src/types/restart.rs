@@ -32,8 +32,11 @@ impl RestartState {
                     ws.id.get(),
                     ws.focus.column_idx as u32,
                     ws.camera.position.to_bits(),
-                    u32::from(ws.page_zoom > 1.0),
-                    ws.page_zoom.to_bits(),
+                    // Historical Viewport Zoom words, retired. The canonical
+                    // settled values keep the stream readable by an older
+                    // image of the same WM.
+                    0,
+                    1.0f32.to_bits(),
                     ws.presented_maximize.unwrap_or(0),
                     ws.columns.len() as u32,
                 ]);
@@ -124,12 +127,12 @@ impl RestartState {
                 let mut ws = Workspace::new(ViewId::new(r.word()?));
                 ws.focus.column_idx = r.word()? as usize;
                 ws.camera = Camera::new(r.float()?);
-                // Historical Viewport Zoom flag. The mode is derived from
-                // `page_zoom` now, so the word is consumed to keep the format
-                // and then discarded; the factor below is authoritative.
-                r.boolean()?;
-                ws.page_zoom = r.float()?;
-                if ws.page_zoom < 1.0 {
+                // Historical Viewport Zoom flag and factor. The capability was
+                // retired, so both words are consumed to keep older snapshots
+                // readable and then discarded; the factor is still validated so
+                // a corrupt stream is rejected rather than silently adopted.
+                let _zoomed = r.boolean()?;
+                if r.float()? < 1.0 {
                     return None;
                 }
                 ws.presented_maximize = r.window()?;

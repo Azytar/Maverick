@@ -241,43 +241,11 @@ if command -v xterm >/dev/null 2>&1; then
     fi
 fi
 
-# ── Viewport zoom + page-snap ───────────────────────────────────────────────
-# Zoom is X11 geometry scaling: the layout's `alpha` multiplies tile widths
-# and the server is told the new rects. The invariant is a clean round-trip —
-# zoom in, then out, restores the exact original rect — because zoom rewrites
-# geometry rather than moving a camera over an unresized client.
+# ── Page-snap ───────────────────────────────────────────────────────────────
 if command -v xterm >/dev/null 2>&1; then
-    xterm -title ZOOMT -e sleep 120 &>/dev/null &
+    xterm -title PAGET -e sleep 120 &>/dev/null &
     sleep 1
-    T="$(xdotool search --name ZOOMT | head -1)"
-    read -r W0 _ < <(xwininfo -id "$T" 2>/dev/null | awk '/Width:/{print $2}')
-    # Focus via click and VERIFY it landed: `windowactivate --sync` fails
-    # against some clients (XGetWindowProperty error), silently sending the
-    # zoom key nowhere — or to the wrong window, producing mystery widths.
-    eval "$(xwininfo -id "$T" 2>/dev/null | awk '/Absolute upper-left X/{x=$4} /Absolute upper-left Y/{y=$4} /Width:/{w=$2} /Height:/{h=$2} END{print "CX="x+w/2" CY="y+h/2}')"
-    xdotool mousemove "$CX" "$CY" click 1 >/dev/null 2>&1; sleep 0.5
-    THEX="$(printf '0x%x' "$T")"
-    ACT="$(xprop -root -notype _NET_ACTIVE_WINDOW 2>/dev/null | grep -oE '0x[0-9a-f]+' | head -1)"
-    if [ "$ACT" != "$THEX" ]; then
-        bad "viewport zoom: focus never landed on T (active=$ACT, want $THEX) — key would hit the wrong window"
-    else
-        # Drive the zoom via IPC, NOT via xdotool keys: XTEST through a nested
-        # Xephyr on a live host produces phantom autorepeats (40ms cadence long
-        # after release), which the WM dutifully dispatches — making key-driven
-        # zoom counts nondeterministic. IPC gives exactly one step per command.
-        # Round-trip: zoom in, then back out, must restore the exact geometry.
-        "$MAVERICK_MSG" msg "viewport_zoom 0.2" >/dev/null 2>&1
-        sleep 0.8
-        read -r W1 _ < <(xwininfo -id "$T" 2>/dev/null | awk '/Width:/{print $2}')
-        "$MAVERICK_MSG" msg "viewport_zoom -0.2" >/dev/null 2>&1
-        sleep 0.8
-        read -r W2 _ < <(xwininfo -id "$T" 2>/dev/null | awk '/Width:/{print $2}')
-        if [ "${W1:-0}" -ne "${W0:-0}" ] && [ "${W2:-0}" -eq "${W0:-0}" ]; then
-            ok "viewport zoom scaled ${W0} -> ${W1} and restored ${W2}"
-        else
-            bad "viewport zoom round-trip broken (W0=${W0} in=${W1} out=${W2})"
-        fi
-    fi
+    T="$(xdotool search --name PAGET | head -1)"
     # Page-snap right should shift the camera without erroring.
     timeout 8 xdotool windowactivate --sync "$T" key super+bracketright
     sleep 0.4

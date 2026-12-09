@@ -80,7 +80,6 @@ pub static ACTIONS: &[(&str, ArgKind)] = &[
     ("toggle_overview", ArgKind::None),
     ("overview_nav", ArgKind::Dir),
     ("overview_enter", ArgKind::None),
-    ("viewport_zoom", ArgKind::F32Opt),
     ("page_snap", ArgKind::Dir),
 ];
 
@@ -130,7 +129,6 @@ pub fn name(a: &Action) -> &'static str {
         Action::ToggleOverview => "toggle_overview",
         Action::OverviewNav(_) => "overview_nav",
         Action::OverviewEnter => "overview_enter",
-        Action::ViewportZoom(_) => "viewport_zoom",
         Action::PageSnap(_) => "page_snap",
     }
 }
@@ -154,7 +152,6 @@ impl Action {
                 | Action::GrowCol(_)
                 | Action::GrowColPct(_)
                 | Action::ResizeRow(_)
-                | Action::ViewportZoom(_)
                 | Action::PageSnap(_)
                 | Action::OverviewNav(_)
                 | Action::ViewNext
@@ -462,10 +459,6 @@ pub fn parse(input: &str) -> Option<Action> {
             .flatten()
             .map(Action::OverviewNav),
         "overview_enter" => none_if_arg(has_arg, Action::OverviewEnter),
-        "viewport_zoom" => {
-            let delta = if has_arg { parse_finite_f32(arg)? } else { 0.2 };
-            Some(Action::ViewportZoom(delta))
-        }
         "page_snap" => has_arg
             .then(|| dir_from(arg))
             .flatten()
@@ -763,13 +756,6 @@ mod tests {
     #[test]
     fn a_non_finite_float_argument_is_rejected() {
         for s in [
-            "viewport_zoom:NaN",
-            "viewport_zoom:nan",
-            "viewport_zoom:inf",
-            "viewport_zoom:-inf",
-            "viewport_zoom:Infinity",
-            "viewport_zoom:1e400",
-            "viewport_zoom:-1e400",
             "grow_col_pct:NaN",
             "grow_col_pct:inf",
             "grow_col_pct:-inf",
@@ -790,7 +776,6 @@ mod tests {
             Action::GrowCol(-50),
             Action::FocusDir(Dir::Left),
             Action::PageSnap(Dir::Right),
-            Action::ViewportZoom(0.2),
         ] {
             assert!(action.is_repeatable(), "{action:?}");
         }
@@ -809,16 +794,6 @@ mod tests {
     /// rejection is about finiteness, not about size.
     #[test]
     fn a_large_but_finite_float_argument_is_still_accepted() {
-        assert_eq!(
-            parse("viewport_zoom:1000"),
-            Some(Action::ViewportZoom(1000.0)),
-            "a finite magnitude is a real request; range is the command's business"
-        );
         assert_eq!(parse("grow_col_pct:1000"), Some(Action::GrowColPct(1000.0)));
-        assert_eq!(parse("viewport_zoom:0.2"), Some(Action::ViewportZoom(0.2)));
-        assert_eq!(
-            parse("viewport_zoom:-1.5"),
-            Some(Action::ViewportZoom(-1.5))
-        );
     }
 }

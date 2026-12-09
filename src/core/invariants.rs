@@ -19,7 +19,7 @@
 
 use crate::config::Cfg;
 use crate::core::commands::{
-    Command, MoveWindow, PageSnap, ToggleMaximize, ToggleOverview, ViewWorkspace, ViewportZoom,
+    Command, MoveWindow, PageSnap, ToggleMaximize, ToggleOverview, ViewWorkspace,
 };
 use crate::core::layout::{
     arrange, column_screen_extents, fs_ctx, ideal_scroll, ribbon_geom, RibbonScratch,
@@ -519,21 +519,6 @@ fn overview_returns_to_settled() {
     let proj = focus_step(&mut engine, ToggleOverview);
     assert_all_tiled_match_settled(&engine, mi, &proj);
     let proj = focus_step(&mut engine, ToggleOverview);
-    assert_all_tiled_match_settled(&engine, mi, &proj);
-}
-
-#[test]
-fn viewport_zoom_returns_to_settled() {
-    let mut engine = engine_with_columns(3, 1);
-    let mi = engine.state.sel_mon;
-    let ws_i = engine.state.monitors[mi].active_index();
-    let first = engine.state.monitors[mi].workspaces[ws_i].columns[0].windows[0];
-    engine.state.monitors[mi].focused = Some(first);
-    engine.state.monitors[mi].focus_stack = vec![first];
-
-    let proj = focus_step(&mut engine, ViewportZoom(0.5));
-    assert_all_tiled_match_settled(&engine, mi, &proj);
-    let proj = focus_step(&mut engine, ViewportZoom(-1.0));
     assert_all_tiled_match_settled(&engine, mi, &proj);
 }
 

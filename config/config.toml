@@ -219,13 +219,7 @@ corner_radius = 0
 # key = "Mod4+e"
 # action = "overview_enter"
 
-# Viewport zoom and page navigation
-# [[keybindings]]
-# key = "Mod4+equal"
-# action = "viewport_zoom:0.2"     # enlarge the ribbon
-# [[keybindings]]
-# key = "Mod4+minus"
-# action = "viewport_zoom:-0.2"    # shrink it again, back toward Normal
+# Page navigation
 # [[keybindings]]
 # key = "Mod4+bracketright"
 # action = "page_snap:right"       # scroll the camera one screen-width right

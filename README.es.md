@@ -117,8 +117,7 @@ que mantiene a la vista la columna enfocada.
   se mueve sólo lo necesario para traerla a la vista. Es opcional, se aplica al
   layout Scroll y no cambia la cámara de Overview, fullscreen ni el cambio de
   View.
-- El zoom del viewport (`viewport_zoom`) agranda el ribbon para inspeccionarlo de
-  cerca, y `page_snap` mueve la cámara una pantalla cada vez.
+- `page_snap` mueve la cámara una pantalla cada vez.
 - Overview (`Super+O`, `toggle_overview`, `overview_nav`, `overview_enter`)
   muestra imágenes reducidas de las ventanas a una escala fija (`0.76` por
   defecto). La cámara desplaza esas imágenes sin redimensionar, mover ni

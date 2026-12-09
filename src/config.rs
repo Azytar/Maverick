@@ -295,8 +295,6 @@ pub fn compiled_config() -> Cfg {
     const XK_SPACE: u32 = 0x0020;
     const XK_F5: u32 = 0xffc2;
     const XK_TAB: u32 = 0xff09;
-    const XK_EQUAL: u32 = 0x003d;
-    const XK_MINUS: u32 = 0x002d;
     const XK_BRACKETRIGHT: u32 = 0x005d;
     const XK_BRACKETLEFT: u32 = 0x005b;
     // Printable keysyms are their own lowercase ASCII codepoint.
@@ -375,9 +373,7 @@ pub fn compiled_config() -> Cfg {
         (sup, k!(b'n'), Action::OverviewNav(Dir::Right)),
         (shs, k!(b'o'), Action::OverviewNav(Dir::Left)),
         (sup, k!(b'e'), Action::OverviewEnter),
-        // viewport (zoom-in inspection + page-snap scrolling)
-        (sup, XK_EQUAL, Action::ViewportZoom(0.2)), // Mod4+=  zoom viewport in
-        (sup, XK_MINUS, Action::ViewportZoom(-0.2)), // Mod4+-  zoom viewport out (back to Normal at 1.0)
+        // page-snap scrolling
         (sup, XK_BRACKETRIGHT, Action::PageSnap(Dir::Right)), // Mod4+]  scroll one page right
         (sup, XK_BRACKETLEFT, Action::PageSnap(Dir::Left)), // Mod4+[  scroll one page left
     ];

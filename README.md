@@ -108,9 +108,7 @@ focused column in view.
   is, and otherwise it moves only enough to bring the column into view. It is
   opt-in, applies to the Scroll layout, and leaves Overview, fullscreen and
   View-switch camera paths unchanged.
-- Viewport zoom (`viewport_zoom`) enlarges client window rectangles, so
-  applications receive new dimensions; it does not magnify their content.
-  `page_snap` scrolls the camera one screen-width at a time.
+- `page_snap` scrolls the camera one screen-width at a time.
 - Overview (`toggle_overview`, `overview_nav`, `overview_enter`) is a
   fixed-scale navigation viewport over the current View for picking a column.
   Entering it visibly reduces the tiles to the configured entry scale, with

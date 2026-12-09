@@ -23,7 +23,7 @@ use crate::core::commands::{
     MoveToWorkspace, MoveWindow, MoveWindowToMonitor, MoveWindowToWorkspace, NewColumn, NextView,
     OverviewEnter, OverviewNav, PageSnap, PreviousView, Quit, Reload, RemoveView, ResetRowHeight,
     ResizeRow, Restart, RestoreLayout, ReturnToOriginView, SetFullscreen, SetLayout, Spawn,
-    ToggleFloat, ToggleFullscreen, ToggleMaximize, ToggleOverview, ViewWorkspace, ViewportZoom,
+    ToggleFloat, ToggleFullscreen, ToggleMaximize, ToggleOverview, ViewWorkspace,
 };
 use crate::core::effect::Effect;
 use crate::core::event::{Event, EventBus, EventHandler};
@@ -321,7 +321,6 @@ impl Engine {
             Action::ToggleOverview => self.execute(ToggleOverview),
             Action::OverviewNav(dir) => self.execute(OverviewNav(dir)),
             Action::OverviewEnter => self.execute(OverviewEnter),
-            Action::ViewportZoom(delta) => self.execute(ViewportZoom(delta)),
             Action::PageSnap(dir) => self.execute(PageSnap(dir)),
         }
     }
