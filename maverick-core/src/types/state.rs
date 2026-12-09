@@ -539,7 +539,7 @@ impl State {
     /// Pure workspace rearrangement for `MoveDir` — no X11 calls. The caller
     /// follows up with arrange/focus. Returns `false` when there was nothing to
     /// do (float, empty workspace, boundary no-op).
-    pub fn apply_move_dir(&mut self, dir: Dir) -> bool {
+    pub fn apply_move_dir(&mut self, dir: Dir, column_width: f32) -> bool {
         if self.monitors.is_empty() {
             return false;
         }
@@ -552,7 +552,7 @@ impl State {
             Some(w) => w,
             None => return false,
         };
-        self.apply_move_dir_in(mi, ws_i, focused, dir)
+        self.apply_move_dir_in(mi, ws_i, focused, dir, column_width)
     }
 
     /// Apply a move in `dir` to one specific window, wherever it lives.
@@ -564,7 +564,7 @@ impl State {
     /// `active_ws`; a window the caller named has to be looked up in the tree
     /// it is actually tiled in, or the move lands on a column that does not
     /// contain it.
-    pub fn apply_move_dir_for(&mut self, win: WindowId, dir: Dir) -> bool {
+    pub fn apply_move_dir_for(&mut self, win: WindowId, dir: Dir, column_width: f32) -> bool {
         let Some(client) = self.clients.get(&win) else {
             return false;
         };
@@ -596,7 +596,7 @@ impl State {
         if !tiled {
             return false;
         }
-        self.apply_move_dir_in(mi, ws_i, win, dir)
+        self.apply_move_dir_in(mi, ws_i, win, dir, column_width)
     }
 
     /// The body of a directional move, with the monitor, the workspace and the
@@ -605,7 +605,14 @@ impl State {
     /// `mi`/`ws_i`/`target` are the resolved location of the window being
     /// moved: `sel_mon` + `active_ws` + the focused window for the keybinding
     /// path, and the client's own monitor/workspace for the targeted one.
-    fn apply_move_dir_in(&mut self, mi: usize, ws_i: usize, target: WindowId, dir: Dir) -> bool {
+    fn apply_move_dir_in(
+        &mut self,
+        mi: usize,
+        ws_i: usize,
+        target: WindowId,
+        dir: Dir,
+        column_width: f32,
+    ) -> bool {
         if self.monitors.is_empty() || mi >= self.monitors.len() {
             return false;
         }
@@ -639,10 +646,12 @@ impl State {
             return false;
         }
 
-        // Horizontal `MoveDir` on a column has two distinct meanings: a
-        // single-window column is *swapped* with its neighbour (the window stays
-        // put, the ribbon order changes), while a multi-window column is *split*
-        // — the target window is extracted into a new column beside it.
+        // Horizontal `MoveDir` has two meanings: a single-window column is
+        // *swapped* with its neighbour (the window stays put, the ribbon order
+        // changes), while a window inside a multi-window column is *extracted*
+        // into its own column beside it. Extraction is `expel_window`, which
+        // gives the new column the configured width; it never splits the
+        // source's weight, so a chain of moves cannot shrink the tiles.
         match dir {
             Dir::Left | Dir::Right => {
                 if col_len <= 1 {
@@ -660,33 +669,10 @@ impl State {
                     }
                 } else {
                     let ws = &mut self.monitors[mi].workspaces[ws_i];
-                    // No `Cfg` is reachable from here, so the split is fixed at an
-                    // even half/half; the caller can re-tune with grow/shrink.
-                    let ratio = 0.5;
-                    let src_w = ws.columns[ci].weight;
-                    ws.remove_window(target); // column keeps `src_w` (still non-empty)
-                    let index_in_ws = if dir == Dir::Left { ci } else { ci + 1 };
-                    let insert_pos = index_in_ws.min(ws.columns.len());
-                    // Spring-split the source column: it keeps `ratio` of its
-                    // weight, the extracted window takes the rest. Both halves
-                    // are re-clamped into the documented band, because a split is
-                    // a *derived* write like any other and the band binds every
-                    // stored column — halving a column already at the 0.05
-                    // minimum would otherwise store 0.025 on both halves, and
-                    // the `check_invariants` that runs after the next command
-                    // would abort a debug build. The clamp belongs here rather
-                    // than in `repair_degenerate_column_widths`, whose repair is deliberately a
-                    // no-op on a healthy weight: 0.025 is a healthy positive
-                    // number as far as it is concerned, so it would pass through
-                    // untouched. A chain of splits can only ever push a column
-                    // down to the floor, never below it.
-                    ws.columns[insert_pos.min(ci)].weight = band_weight(src_w * ratio);
-                    let mut new_col = Column::new(band_weight(src_w * (1.0 - ratio)));
-                    new_col.windows.push(target);
-                    new_col.focused = 0;
-                    ws.columns.insert(insert_pos, new_col);
-                    ws.focus.column_idx = insert_pos;
-                    ws.repair_degenerate_column_widths();
+                    // The source keeps its width: only membership changes. The
+                    // new column is sized by configuration, not by a fraction
+                    // of whatever the source happened to weigh.
+                    return ws.expel_window(target, dir, column_width);
                 }
             }
             Dir::Up | Dir::Down => {
@@ -700,10 +686,14 @@ impl State {
                     // column's focus slot: for a targeted move those can differ,
                     // and rotating from the wrong one moves a different window.
                     let ri = col.windows.iter().position(|w| *w == target).unwrap_or(0);
-                    let new_ri = if dir == Dir::Up {
-                        (ri + n - 1) % n
-                    } else {
-                        (ri + 1) % n
+                    // Reorder within the column, never across its ends: there
+                    // is no valid destination above the first row or below the
+                    // last, so those moves are no-ops rather than wraps or
+                    // implicit expels.
+                    let new_ri = match dir {
+                        Dir::Up if ri > 0 => ri - 1,
+                        Dir::Down if ri + 1 < n => ri + 1,
+                        _ => return false,
                     };
                     col.windows.swap(ri, new_ri);
                     col.focused = new_ri;

@@ -1105,7 +1105,7 @@ impl Command for MoveWindow {
         else {
             return CommandReport::new(cmds);
         };
-        if !state.apply_move_dir_for(self.0, self.1) {
+        if !state.apply_move_dir_for(self.0, self.1, cfg.layout().column_width) {
             return CommandReport::new(cmds);
         }
         let wa = state.monitors[mi].workarea;

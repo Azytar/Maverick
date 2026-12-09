@@ -484,7 +484,7 @@ proptest! {
                 let win = ws.columns[0].windows[0];
                 state.monitors[0].focused = Some(win);
             }
-            prop_assert!(state.apply_move_dir(Dir::Right), "the split did not happen");
+            prop_assert!(state.apply_move_dir(Dir::Right, 0.6), "the split did not happen");
             let ws = &state.monitors[0].workspaces[0];
             for (ci, col) in ws.columns.iter().enumerate() {
                 prop_assert!(
@@ -533,7 +533,7 @@ proptest! {
         let before_wins = window_set(&state, mi, ws_i);
         let shape_before = workspace_shape(&state, mi, ws_i);
 
-        let moved = state.apply_move_dir(dir);
+        let moved = state.apply_move_dir(dir, 0.6);
 
         let ws = &state.monitors[mi].workspaces[ws_i];
         prop_assert_eq!(window_set(&state, mi, ws_i), before_wins, "the move changed the window set");
@@ -575,7 +575,7 @@ proptest! {
         let shape = workspace_shape(&state, 0, 0);
 
         for dir in [Dir::Left, Dir::Right, Dir::Up, Dir::Down, Dir::Next, Dir::Prev] {
-            prop_assert!(!state.apply_move_dir(dir), "{dir:?} acted on a stale focus pointer");
+            prop_assert!(!state.apply_move_dir(dir, 0.6), "{dir:?} acted on a stale focus pointer");
         }
         prop_assert_eq!(workspace_shape(&state, 0, 0), shape, "a refused move still rearranged the tree");
     }
