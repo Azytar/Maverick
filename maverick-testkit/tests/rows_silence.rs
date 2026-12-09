@@ -28,8 +28,8 @@ const GROW_ROW: &[u32] = &[SUPER_L, CONTROL_L, b'k' as u32];
 const GROW_ROW_ALT: &[u32] = &[SUPER_L, CONTROL_L, b'y' as u32];
 const EQUALIZE: &[u32] = &[SUPER_L, CONTROL_L, b'e' as u32];
 const RESET: &[u32] = &[SUPER_L, CONTROL_L, b'w' as u32];
-const CONSUME_RIGHT: &[u32] = &[SUPER_L, CONTROL_L, 0x5d]; // bracketright
-const EXPEL_RIGHT: &[u32] = &[SUPER_L, ALT_L, 0x5d];
+const CONSUME_RIGHT: &[u32] = &[SUPER_L, ALT_L, b'l' as u32]; // consume right
+const EXPEL_RIGHT: &[u32] = &[SUPER_L, ALT_L, 0xffe1, b'l' as u32]; // expel right
 const TOGGLE_FLOAT: &[u32] = &[SUPER_L, 0xffe1, 0x20]; // Mod4+Shift+Space
 
 fn config() -> &'static str {

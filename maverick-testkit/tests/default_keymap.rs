@@ -15,6 +15,7 @@ use x11rb::protocol::xproto::Window;
 const SUPER_L: u32 = 0xffeb;
 const CONTROL_L: u32 = 0xffe3;
 const ALT_L: u32 = 0xffe9;
+const SHIFT_L: u32 = 0xffe1;
 
 const COLLAPSE: &[u32] = &[SUPER_L, CONTROL_L, b'c' as u32];
 const CTRL_H: &[u32] = &[SUPER_L, CONTROL_L, b'h' as u32];
@@ -23,8 +24,11 @@ const CTRL_K: &[u32] = &[SUPER_L, CONTROL_L, b'k' as u32];
 const CTRL_L: &[u32] = &[SUPER_L, CONTROL_L, b'l' as u32];
 const RESET: &[u32] = &[SUPER_L, CONTROL_L, b'w' as u32];
 const EQUALIZE: &[u32] = &[SUPER_L, CONTROL_L, b'e' as u32];
-const CONSUME_LEFT: &[u32] = &[SUPER_L, CONTROL_L, 0x5b];
-const EXPEL_RIGHT: &[u32] = &[SUPER_L, ALT_L, 0x5d];
+const CONSUME_LEFT: &[u32] = &[SUPER_L, ALT_L, b'h' as u32];
+const EXPEL_RIGHT: &[u32] = &[SUPER_L, ALT_L, SHIFT_L, b'l' as u32];
+// Transitional aliases for the previous bracket grammar.
+const CONSUME_LEFT_ALIAS: &[u32] = &[SUPER_L, CONTROL_L, 0x5b];
+const EXPEL_RIGHT_ALIAS: &[u32] = &[SUPER_L, ALT_L, 0x5d];
 
 /// An empty config file is the compiled default in every field.
 const DEFAULTS: &str = "";
@@ -185,6 +189,16 @@ fn default_tile_and_row_commands_are_bound() -> TestResult<()> {
 
     scenario.chord(EXPEL_RIGHT)?;
     scenario.wait("expel opens a new column", |_| {
+        Ok((x(&scenario, b)? > x(&scenario, a)?).then_some(()))
+    })?;
+
+    // The bracket grammar remains a working alias.
+    scenario.chord(CONSUME_LEFT_ALIAS)?;
+    scenario.wait("the consume alias merges back", |_| {
+        Ok((x(&scenario, a)? == x(&scenario, b)?).then_some(()))
+    })?;
+    scenario.chord(EXPEL_RIGHT_ALIAS)?;
+    scenario.wait("the expel alias opens a column", |_| {
         Ok((x(&scenario, b)? > x(&scenario, a)?).then_some(()))
     })?;
     Ok(())
