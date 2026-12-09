@@ -497,8 +497,8 @@ maverick --help
 ## Atajos
 
 `Super` es Mod4, normalmente la tecla Windows. La tabla siguiente es el conjunto
-**compilado por defecto**: 43 atajos explícitos más un `Super+<dígito>` y un
-`Super+Shift+<dígito>` por View, 61 en total con las nueve Views por defecto.
+**compilado por defecto**: 47 atajos explícitos más un `Super+<dígito>` y un
+`Super+Shift+<dígito>` por View, 65 en total con las nueve Views por defecto.
 
 | acción | atajo | comportamiento |
 | --- | --- | --- |
@@ -519,8 +519,8 @@ maverick --help
 | Plegar columna | `Super+Ctrl+C` | elimina la columna enfocada |
 | Restaurar altura de fila | `Super+Ctrl+W` | vuelve al peso neutro |
 | Igualar filas | `Super+Ctrl+E` | da a cada fila de la columna el peso neutro |
-| Consumir tile izquierda / derecha | `Super+Ctrl+[` / `]` | mueve el tile enfocado a la columna vecina |
-| Expulsar tile izquierda / derecha | `Super+Alt+[` / `]` | extrae el tile enfocado a su propia columna |
+| Consumir tile izquierda / derecha | `Super+Alt+H` / `L` (alias `Super+Ctrl+[` / `]`) | mueve el tile enfocado a la columna vecina |
+| Expulsar tile izquierda / derecha | `Super+Alt+Shift+H` / `L` (alias `Super+Alt+[` / `]`) | extrae el tile enfocado a su propia columna |
 | Fijar el layout | `Super+T` | `layout:column`; el único valor aceptado |
 | Salir | `Super+Shift+Q` | apagado ordenado: pide cerrar a los clientes, espera, fuerza el cierre del resto y limpia |
 | Reiniciar | `Super+Shift+R`, `Super+F5` | se reejecuta en el sitio con los mismos argumentos |
@@ -540,6 +540,13 @@ Los pasos del carousel (`view_next`, `view_prev`, `view_return`) y el ciclo de
 vida de las Views (`view_create`, `view_remove`) **no** vienen enlazados por
 defecto. Son accesibles por `maverickctl view`, o mediante una tabla
 `[[keybindings]]`.
+
+Mover en horizontal sobre una columna de una sola ventana intercambia ambas
+columnas; mover una ventana fuera de una columna con varias filas la extrae a su
+propia columna con `column_width`, sin tocar el ancho de origen. Los movimientos
+verticales solo reordenan filas y se detienen en los extremos. Consume agrupa en
+la columna vecina y expel extrae; ninguno reescribe el ancho de una columna
+superviviente.
 
 Los atajos se resuelven a través del layout XKB activo, así que una combinación
 coincide con lo que el teclado produce realmente y no con el código nominal. Una

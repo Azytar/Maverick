@@ -153,6 +153,20 @@ corner_radius = 0
 # key = "Mod4+Control+e"
 # action = "equalize_rows"
 # [[keybindings]]
+# key = "Mod4+Mod1+h"
+# action = "consume_window:left"
+# [[keybindings]]
+# key = "Mod4+Mod1+l"
+# action = "consume_window:right"
+# [[keybindings]]
+# key = "Mod4+Mod1+Shift+h"
+# action = "expel_window:left"
+# [[keybindings]]
+# key = "Mod4+Mod1+Shift+l"
+# action = "expel_window:right"
+# Transitional aliases for the previous bracket chords; remove them when the
+# new grammar is familiar.
+# [[keybindings]]
 # key = "Mod4+Control+bracketright"
 # action = "consume_window:right"
 # [[keybindings]]

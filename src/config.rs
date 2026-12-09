@@ -286,7 +286,8 @@ pub fn compiled_config() -> Cfg {
     let sup: u16 = MOD4;
     let shs: u16 = MOD4 | SHIFT;
     let sct: u16 = MOD4 | CONTROL;
-    let alt: u16 = MOD4 | (1 << 3); // Mod1/Alt
+    let m4alt: u16 = MOD4 | (1 << 3); // Mod4+Mod1/Alt
+    let m4alts: u16 = m4alt | SHIFT;
 
     // X11 keysym values.
     const XK_RETURN: u32 = 0xff0d;
@@ -346,11 +347,17 @@ pub fn compiled_config() -> Cfg {
         (sct, k!(b'w'), Action::ResetRowHeight),
         (sct, k!(b'e'), Action::EqualizeRows),
         // Tiles move between columns on the horizontal axis only: consume
-        // exports left/right, and expel refuses anything else by contract.
+        // merges into the neighbour, expel extracts into a new column.
+        (m4alt, k!(b'h'), Action::ConsumeWindow(Dir::Left)),
+        (m4alt, k!(b'l'), Action::ConsumeWindow(Dir::Right)),
+        (m4alts, k!(b'h'), Action::ExpelWindow(Dir::Left)),
+        (m4alts, k!(b'l'), Action::ExpelWindow(Dir::Right)),
+        // Transitional aliases for the previous bracket chords. They collide
+        // with nothing above and are kept until the new grammar has been used.
         (sct, XK_BRACKETRIGHT, Action::ConsumeWindow(Dir::Right)),
         (sct, XK_BRACKETLEFT, Action::ConsumeWindow(Dir::Left)),
-        (sup | alt, XK_BRACKETRIGHT, Action::ExpelWindow(Dir::Right)),
-        (sup | alt, XK_BRACKETLEFT, Action::ExpelWindow(Dir::Left)),
+        (m4alt, XK_BRACKETRIGHT, Action::ExpelWindow(Dir::Right)),
+        (m4alt, XK_BRACKETLEFT, Action::ExpelWindow(Dir::Left)),
         // layout
         (sup, k!(b't'), Action::SetLayout(LayoutKind::Column)),
         // session, monitor and restart

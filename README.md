@@ -524,8 +524,8 @@ maverick --help
 ## Keybindings
 
 `Super` is Mod4, normally the Windows key. The table below is the **compiled
-default** binding set: 43 explicit bindings plus one `Super+<digit>` and one
-`Super+Shift+<digit>` per View, 61 in total with the default nine Views.
+default** binding set: 47 explicit bindings plus one `Super+<digit>` and one
+`Super+Shift+<digit>` per View, 65 in total with the default nine Views.
 
 | action | binding | behaviour |
 | --- | --- | --- |
@@ -547,8 +547,8 @@ default** binding set: 43 explicit bindings plus one `Super+<digit>` and one
 | Collapse column | `Super+Ctrl+C` | removes the focused column |
 | Reset row height | `Super+Ctrl+W` | restores the neutral weight |
 | Equalize rows | `Super+Ctrl+E` | gives every row of the column the neutral weight |
-| Consume tile left / right | `Super+Ctrl+[` / `]` | moves the focused tile into the adjacent column |
-| Expel tile left / right | `Super+Alt+[` / `]` | extracts the focused tile into its own column |
+| Consume tile left / right | `Super+Alt+H` / `L` (alias `Super+Ctrl+[` / `]`) | moves the focused tile into the adjacent column |
+| Expel tile left / right | `Super+Alt+Shift+H` / `L` (alias `Super+Alt+[` / `]`) | extracts the focused tile into its own column |
 | Set the layout | `Super+T` | `layout:column`; the only accepted value |
 | Quit | `Super+Shift+Q` | orderly shutdown: ask clients to close, wait, force-kill the remainder, clean up |
 | Restart | `Super+Shift+R`, `Super+F5` | re-executes while preserving the live window layout |
@@ -567,6 +567,12 @@ the horizontal change moves the camera. `Super+Ctrl+C` merges the selected
 column into the one to its left, making several rows, and
 `Super+Shift+Return` splits the focused window into a new column. All
 shortcuts act on keysyms in the active keyboard layout.
+
+Moving horizontally across a single-window column swaps the two columns;
+moving a window out of a multi-row column extracts it into its own column of
+`column_width`, leaving the source width untouched. Vertical moves only
+reorder rows and stop at the column's ends. Consume merges into the neighbour
+and expel extracts; neither rewrites a surviving column's width.
 
 The generated digit bindings follow `n_tags`. Setting
 `auto_workspace_binds = false` in `[general]` suppresses them, leaving the digit

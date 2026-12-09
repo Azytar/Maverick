@@ -11,7 +11,7 @@ Release binary built from `engineering/spatial-coherence` with control IPC:
 
 ```text
 target/preview/maverick-preview
-sha256 7ac44a59ecbdd30881a70ee7fca944dd5feb60f0887a3fea0b98c6b30744e9ab
+sha256 58629b34e36b2080017a6be40cea6bca3fcc45351f4f84e0adc7f31c4568becc
 profile: control
 ```
 
@@ -53,8 +53,8 @@ attributable to that policy. Both set `ribbon_alignment = "center"`; edit it to
 | `Mod4+Ctrl+C` | collapse column |
 | `Mod4+Ctrl+W` | reset row height |
 | `Mod4+Ctrl+E` | equalize rows |
-| `Mod4+Ctrl+[` / `]` | consume tile left / right |
-| `Mod4+Alt+[` / `]` | expel tile left / right |
+| `Mod4+Alt+H` / `L` | consume tile left / right (alias `Mod4+Ctrl+[` / `]`) |
+| `Mod4+Alt+Shift+H` / `L` | expel tile left / right (alias `Mod4+Alt+[` / `]`) |
 | `Mod4+Shift+Return` | new column |
 | `Mod4+O` / `Mod4+E` | toggle Overview / enter Overview |
 | `Mod4+=` / `Mod4+-` | viewport zoom in / out |
