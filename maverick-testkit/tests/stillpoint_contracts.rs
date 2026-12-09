@@ -20,7 +20,7 @@ const CONTROL_L: u32 = 0xffe3;
 const RETURN: u32 = 0xff0d;
 
 const NEW_COLUMN: &[u32] = &[SUPER_L, SHIFT_L, RETURN];
-const COLLAPSE_COLUMN: &[u32] = &[SUPER_L, CONTROL_L, b'j' as u32];
+const COLLAPSE_COLUMN: &[u32] = &[SUPER_L, CONTROL_L, b'c' as u32];
 const GROW_COLUMN: &[u32] = &[SUPER_L, CONTROL_L, b'l' as u32];
 const TOGGLE_OVERVIEW: &[u32] = &[SUPER_L, b'o' as u32];
 const RESTART: &[u32] = &[SUPER_L, SHIFT_L, b'r' as u32];
