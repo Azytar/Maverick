@@ -17,10 +17,9 @@ pub enum Dir {
     Down,
 }
 
-/// Workspace layout kind, as reported over the control socket and set through
-/// `Action::SetLayout`. The scrolling column ribbon is the only layout that
-/// exists; it is an enum because that tag is part of the wire vocabulary a
-/// second layout would extend, not because arrangement is dispatched through it.
+/// Workspace layout kind, as reported over the control socket. The scrolling
+/// column ribbon is the only layout that exists; the enum is the wire
+/// vocabulary a second layout would extend. It is not stored per View.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum LayoutKind {
     /// Scrolling column ribbon (niri-style).
@@ -82,8 +81,9 @@ pub enum Action {
     ToggleMaximize,
     /// Leave fullscreen and both maximized axes without toggling normal windows.
     RestoreLayout,
-    /// Set layout kind for the active workspace.
-    SetLayout(LayoutKind),
+    /// Re-center the scroll camera on the focused column. This is the useful
+    /// half of the retired `SetLayout`: assigning the sole layout was a no-op.
+    CenterFocusedColumn,
     /// Grow/shrink the focused column by `i32` pixels.
     GrowCol(i32),
     /// Move the focused tile into the adjacent column in `Dir`.

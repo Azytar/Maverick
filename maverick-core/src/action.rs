@@ -21,7 +21,7 @@
 //! vocabulary). Unknown or malformed input yields `None` — the caller logs and
 //! ignores it rather than guessing.
 
-use crate::types::{Action, Dir, LayoutKind, Rect, WindowId};
+use crate::types::{Action, Dir, Rect, WindowId};
 
 /// What argument shape an action verb accepts. Used by the `ACTIONS` table as
 /// a machine-checkable contract of the vocabulary (see `tests` for the round
@@ -32,8 +32,6 @@ pub enum ArgKind {
     None,
     /// A `Dir` (`left`/`right`/`up`/`down`/`next`/`prev`).
     Dir,
-    /// A `LayoutKind` (`column`).
-    Layout,
     /// A signed integer (`i32`).
     I32,
     /// An optional float magnitude; a bare verb defaults to a sensible step.
@@ -56,7 +54,7 @@ pub static ACTIONS: &[(&str, ArgKind)] = &[
     ("toggle_fullscreen", ArgKind::None),
     ("toggle_maximize", ArgKind::None),
     ("restore_layout", ArgKind::None),
-    ("set_layout", ArgKind::Layout),
+    ("center_focused_column", ArgKind::None),
     ("grow_col", ArgKind::I32),
     ("consume_window", ArgKind::Dir),
     ("expel_window", ArgKind::Dir),
@@ -103,7 +101,7 @@ pub fn name(a: &Action) -> &'static str {
         Action::SetFullscreenWindow(..) => "set_fullscreen_window",
         Action::GrowColumnWindow(..) => "grow_col_window",
         Action::SetWindowGeometry(..) => "set_window_geometry",
-        Action::SetLayout(_) => "set_layout",
+        Action::CenterFocusedColumn => "center_focused_column",
         Action::GrowCol(_) => "grow_col",
         Action::GrowColPct(_) => "grow_col_pct",
         Action::ConsumeWindow(_) => "consume_window",
@@ -265,13 +263,6 @@ fn parse_percent(s: &str) -> Option<f32> {
     parse_finite_f32(s.trim().trim_end_matches('%').trim())
 }
 
-fn layout_from(s: &str) -> Option<LayoutKind> {
-    match s.trim().to_ascii_lowercase().as_str() {
-        "column" => Some(LayoutKind::Column),
-        _ => None,
-    }
-}
-
 /// Parse a 1-based workspace number into a 0-based index (`0` is rejected).
 fn ws_from(s: &str) -> Option<usize> {
     let n = s.trim().parse::<usize>().ok()?;
@@ -397,14 +388,7 @@ pub fn parse(input: &str) -> Option<Action> {
             .then(|| parse_percent(arg))
             .flatten()
             .map(Action::GrowColPct),
-        "set_layout" => has_arg
-            .then(|| layout_from(arg))
-            .flatten()
-            .map(Action::SetLayout),
-        "layout" => has_arg
-            .then(|| layout_from(arg))
-            .flatten()
-            .map(Action::SetLayout),
+        "center_focused_column" => none_if_arg(has_arg, Action::CenterFocusedColumn),
         "grow_col" => has_arg
             .then(|| arg.parse::<i32>().ok())
             .flatten()
@@ -496,7 +480,6 @@ mod tests {
             let sample = match kind {
                 ArgKind::None => String::new(),
                 ArgKind::Dir => ":left".to_string(),
-                ArgKind::Layout => ":column".to_string(),
                 ArgKind::I32 => ":-50".to_string(),
                 ArgKind::F32Opt => ":0.2".to_string(),
                 ArgKind::Ws => ":2".to_string(),
@@ -730,10 +713,21 @@ mod tests {
         assert_eq!(parse("view 3"), parse("view:3"));
         assert_eq!(parse("grow-col 40"), parse("grow_col:40"));
         assert_eq!(parse("spawn alacritty"), parse("spawn:alacritty"));
-        assert_eq!(parse("layout column"), parse("set_layout:column"));
         assert_eq!(parse("focus_mon next"), parse("focus_mon:next"));
         assert_eq!(parse("page_snap right"), parse("page_snap:right"));
         assert_eq!(parse("toggle_overview"), parse("toggle_overview"));
+    }
+
+    #[test]
+    fn the_retired_layout_verbs_are_rejected() {
+        // `set_layout`/`layout` only ever assigned the sole layout. Their useful
+        // effect (recentering the camera) is now `center_focused_column`.
+        assert!(parse("layout column").is_none());
+        assert!(parse("set_layout:column").is_none());
+        assert_eq!(
+            parse("center_focused_column"),
+            Some(Action::CenterFocusedColumn)
+        );
     }
 
     #[test]

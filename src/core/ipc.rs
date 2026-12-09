@@ -91,7 +91,7 @@ pub fn state_json(state: &State, cfg: &Cfg) -> String {
             write!(s, "\"active\":{},", wi == mon.active_index()).unwrap();
             write!(s, "\"occupied\":{},", !ws.is_empty()).unwrap();
             write!(s, "\"windows\":{n_wins},").unwrap();
-            write!(s, "\"layout\":\"{}\"", layout_name(ws.layout)).unwrap();
+            write!(s, "\"layout\":\"{}\"", layout_name(LayoutKind::Column)).unwrap();
             s.push('}');
         }
         s.push(']');
@@ -163,7 +163,7 @@ pub fn inspect_json(state: &State, cfg: &Cfg) -> String {
     write!(
         s,
         "\"layout\":{{\"type\":\"{}\",\"columns\":{columns},\"cameras\":{cameras},\"camera\":{}}},",
-        layout_name(ws.map_or(crate::types::LayoutKind::Column, |w| w.layout)),
+        layout_name(LayoutKind::Column),
         mon.map_or(0.0, |m| m.ws().camera.position),
     )
     .unwrap();
@@ -213,7 +213,7 @@ fn workspaces_json(state: &State, cfg: &Cfg) -> String {
             write!(s, "\"name\":\"{}\",", maverick_sys::json::json_escape(name)).unwrap();
             write!(s, "\"active\":{},", wi == mon.active_index()).unwrap();
             write!(s, "\"occupied\":{},", !ws.is_empty()).unwrap();
-            write!(s, "\"layout\":\"{}\",", layout_name(ws.layout)).unwrap();
+            write!(s, "\"layout\":\"{}\",", layout_name(LayoutKind::Column)).unwrap();
             s.push_str("\"windows\":[");
             let mut first = true;
             for w in ws
@@ -358,7 +358,7 @@ fn tree_json(state: &State) -> String {
             }
             s.push('{');
             write!(s, "\"index\":{wi},").unwrap();
-            write!(s, "\"layout\":\"{}\",", layout_name(ws.layout)).unwrap();
+            write!(s, "\"layout\":\"{}\",", layout_name(LayoutKind::Column)).unwrap();
             // A poisoned camera can hold a non-finite `position`. Emit 0 rather
             // than a bare `NaN`, which is not valid JSON and would break every
             // consumer parsing this snapshot.
@@ -575,10 +575,14 @@ mod tests {
     }
 
     #[test]
-    fn parses_layout_and_ws() {
+    fn parses_ws_and_rejects_the_retired_layout_verb() {
+        // `layout`/`set_layout` were retired; the surviving camera action has
+        // its own semantic name.
+        assert!(parse_action("layout column").is_none());
+        assert!(parse_action("set_layout:column").is_none());
         assert!(matches!(
-            parse_action("layout column"),
-            Some(Action::SetLayout(LayoutKind::Column))
+            parse_action("center_focused_column"),
+            Some(Action::CenterFocusedColumn)
         ));
         // view is 1-based externally, 0-based internally.
         assert!(matches!(parse_action("view 3"), Some(Action::View(2))));

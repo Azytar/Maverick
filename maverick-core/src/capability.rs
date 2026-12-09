@@ -82,12 +82,12 @@ impl<'a> Query<'a> {
     }
 
     /// Layout active on the selected monitor's active workspace.
+    ///
+    /// There is exactly one layout, so this is always `LayoutKind::Column`. It
+    /// stays in the read API so existing consumers keep compiling while the
+    /// stored per-View tag is gone.
     pub fn current_layout(&self) -> LayoutKind {
-        self.state
-            .monitors
-            .get(self.selected_monitor())
-            .and_then(|m| m.workspaces.get(m.active_index()))
-            .map_or(LayoutKind::Column, |w| w.layout)
+        LayoutKind::Column
     }
 
     /// Focused window on the selected monitor, if any.

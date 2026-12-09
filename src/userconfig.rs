@@ -2746,11 +2746,11 @@ commands = [["picom"], ["polybar", "main"]]
         let cfg = merge_config(compiled_config(), user, &mut diag);
         assert!(diag.is_clean(), "{diag:?}");
         let mut expected = default_config().keybinds;
-        // The sample intentionally omits the no-op layout selector.
+        // The sample intentionally omits the camera recenter binding.
         let omitted = (
             u16::from(ModMask::M4),
             u32::from(b't'),
-            Action::SetLayout(crate::types::LayoutKind::Column),
+            Action::CenterFocusedColumn,
         );
         assert!(expected.contains(&omitted));
         expected.retain(|binding| binding != &omitted);

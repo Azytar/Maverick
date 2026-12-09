@@ -2511,13 +2511,12 @@ mod tests {
     // but is neither fullscreen nor covering.
     #[test]
     fn covering_fullscreen_and_overlay_owner_are_distinct() {
-        use crate::types::{Client, LayoutKind, Monitor, Rect, State, WinFlags};
+        use crate::types::{Client, Monitor, Rect, State, WinFlags};
 
         let mut state = State::new();
         let mut mon = Monitor::new(Rect::new(0, 0, 800, 600), 1);
         mon.workarea = Rect::new(0, 0, 800, 600);
         // The covering concept is, by definition, a Column-ribbon participant.
-        mon.workspaces[0].layout = LayoutKind::Column;
         state.monitors.push(mon);
 
         // Window 1: a Column fullscreen tile.

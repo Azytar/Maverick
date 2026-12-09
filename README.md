@@ -132,8 +132,9 @@ focused column in view.
   Normal fullscreen exit, including a video's own exit control, restores the
   previous presentation instead: a previously maximized window stays maximized.
   Explicit restoration does not prevent a later video from requesting fullscreen.
-- `LayoutKind` has a single variant, `Column`. `set_layout` accepts only
-  `column`, and no second layout exists in this repository.
+- `LayoutKind` is wire vocabulary with a single variant, `Column`; there is no
+  second layout and no stored per-View layout tag. `layout`/`set_layout` were
+  retired, and `Mod4+T` now recenters the camera on the focused column.
 
 ### Overview is a navigation viewport
 
@@ -544,7 +545,7 @@ default** binding set: 47 explicit bindings plus one `Super+<digit>` and one
 | Equalize rows | `Super+Ctrl+E` | gives every row of the column the neutral weight |
 | Consume tile left / right | `Super+Alt+H` / `L` (alias `Super+Ctrl+[` / `]`) | moves the focused tile into the adjacent column |
 | Expel tile left / right | `Super+Alt+Shift+H` / `L` (alias `Super+Alt+[` / `]`) | extracts the focused tile into its own column |
-| Set the layout | `Super+T` | `layout:column`; the only accepted value |
+| Recenter the focused column | `Super+T` | `center_focused_column` |
 | Quit | `Super+Shift+Q` | orderly shutdown: ask clients to close, wait, force-kill the remainder, clean up |
 | Restart | `Super+Shift+R`, `Super+F5` | re-executes while preserving the live window layout |
 | Focus the next monitor | `Super+Tab` | cycles monitor enumeration order |

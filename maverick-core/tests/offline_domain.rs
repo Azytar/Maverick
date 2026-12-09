@@ -6,14 +6,14 @@
 //! the pure domain path is demonstrated by consumers, not asserted by name.
 
 use maverick_core::commands::{
-    Command, FocusDirection, GrowColumn, SetLayout, ToggleFloat, ToggleFullscreen,
+    Command, FocusDirection, GrowColumn, ToggleFloat, ToggleFullscreen,
 };
 use maverick_core::config::{DomainConfig, LayoutConfig};
 use maverick_core::desired::DesiredState;
 use maverick_core::layout::{arrange, Placements, RibbonScratch};
 use maverick_core::present::present_into;
 use maverick_core::types::{
-    Client, Dir, Focus, LayoutKind, Monitor, Rect, State, WinFlags, WindowId,
+    Client, Dir, Focus, Monitor, Rect, State, WinFlags, WindowId,
 };
 
 const SCREEN: Rect = Rect {
@@ -165,7 +165,6 @@ fn a_full_offline_session_keeps_the_domain_consistent() {
 fn views_are_geometrically_independent() {
     let mut state = state();
     add_tiled(&mut state, 1);
-    state.monitors[0].workspaces[0].layout = LayoutKind::Column;
 
     let second = state.monitors[0].create_view();
     state.add_client(Client::new(2, 0, second));
@@ -225,8 +224,7 @@ fn command_transitions_run_offline_through_the_domain_api() {
     assert_eq!(state.monitors[0].workspaces[0].focus.column_idx, 1);
     check(&state);
 
-    // Layout commands rewrite structural state, not X11.
-    let _ = SetLayout(LayoutKind::Column).execute(&mut state, &cfg);
+    // Column commands rewrite logical state, not X11.
     let _ = GrowColumn(1).execute(&mut state, &cfg);
     check(&state);
 

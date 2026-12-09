@@ -25,7 +25,7 @@ mod tests {
     // The tests configure layout in isolation; alias the domain config so their
     // field-level fixtures read exactly as they did against the full `Cfg`.
     use crate::types::{
-        Client, Column, Edge, Focus, LayoutKind, Monitor, Rect, State, ViewId, WinFlags, WindowId,
+        Client, Column, Edge, Focus, Monitor, Rect, State, ViewId, WinFlags, WindowId,
     };
     use maverick_core::config::LayoutConfig as Cfg;
 
@@ -255,10 +255,6 @@ mod tests {
             "a float must never appear in a column"
         );
 
-        // Changing the layout must not touch membership or floating state.
-        for ws in &mut state.monitors[0].workspaces {
-            ws.layout = LayoutKind::Column;
-        }
         assert!(state.clients[&9].is_float());
         assert_eq!(state.clients[&9].workspace, dst);
         assert!(state.clients[&8].is_float());
@@ -312,15 +308,11 @@ mod tests {
         assert_eq!(xs.len(), sorted.len(), "columns overlap: {xs:?}");
     }
 
-    /// Changing the layout changes geometry only — never View membership,
-    /// identity, the navigator pointers, floating state, or client identity.
-    ///
-    /// `LayoutKind` has exactly one variant today, so the transition itself is
-    /// not expressible yet; the invariant is therefore asserted at the
-    /// state/model level the campaign specifies, which is what a future Mosaic
-    /// will have to preserve.
+    /// Recentering the camera changes the scroll offset only — never View
+    /// membership, identity, the navigator pointer, floating state, or client
+    /// identity.
     #[test]
-    fn changing_layout_never_touches_logical_state() {
+    fn centering_never_touches_logical_state() {
         let mut state = State::new();
         state
             .monitors
@@ -353,9 +345,9 @@ mod tests {
             state.clients[&9].workspace,
         );
 
-        // Apply the layout change through the real command.
+        // Apply the camera command.
         crate::core::commands::Command::execute(
-            &mut crate::core::commands::SetLayout(LayoutKind::Column),
+            &mut crate::core::commands::CenterFocusedColumn,
             &mut state,
             &crate::config::Cfg::default().domain(),
         );
@@ -382,7 +374,7 @@ mod tests {
         );
         assert_eq!(
             before, after,
-            "changing the layout must leave membership, identity, the navigator and \
+            "recentering must leave membership, identity, the navigator and \
              floating state untouched"
         );
         state.check_invariants().expect("state invariants");
@@ -2172,7 +2164,7 @@ mod proptests {
 mod cross_monitor_float {
     use crate::core::commands::{Command, MoveWindowToMonitor};
     use crate::core::layout::{arrange, Placements, RibbonScratch};
-    use crate::types::{Client, Dir, LayoutKind, Monitor, Rect, State, ViewId, WinFlags, WindowId};
+    use crate::types::{Client, Dir, Monitor, Rect, State, ViewId, WinFlags, WindowId};
     use maverick_core::config::LayoutConfig as Cfg;
     use proptest::prelude::*;
 
@@ -2207,8 +2199,7 @@ mod cross_monitor_float {
     fn two_monitors_with_float(geom: Rect) -> State {
         let mut state = State::new();
         for screen in [Rect::new(0, 0, 1920, 1080), Rect::new(1920, 0, 1920, 1080)] {
-            let mut mon = Monitor::new(screen, 1);
-            mon.workspaces[0].layout = LayoutKind::Column;
+            let mon = Monitor::new(screen, 1);
             state.monitors.push(mon);
         }
         let mut c = Client::new(7, 0, ViewId::new(0));
@@ -2305,7 +2296,6 @@ mod cross_monitor_float {
         ] {
             let mut moved = two_monitors_with_float(Rect::new(2000, 300, 300, 200));
             moved.monitors[1] = Monitor::new(right, 1);
-            moved.monitors[1].workspaces[0].layout = LayoutKind::Column;
             assert_eq!(
                 rect_of(&arrange_for(&moved, 0), 7),
                 Some(reference),
@@ -2382,8 +2372,7 @@ mod cross_monitor_float {
         ) {
             let mut state = State::new();
             for screen in [home, other] {
-                let mut mon = Monitor::new(screen, 1);
-                mon.workspaces[0].layout = LayoutKind::Column;
+                let mon = Monitor::new(screen, 1);
                 state.monitors.push(mon);
             }
             let mut c = Client::new(7, 0, ViewId::new(0));

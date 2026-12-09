@@ -22,8 +22,8 @@ use crate::core::commands::{
     FocusMonitor, FocusWindow, GrowColumn, GrowColumnForWindow, KillWindow, MoveResize,
     MoveToWorkspace, MoveWindow, MoveWindowToMonitor, MoveWindowToWorkspace, NewColumn, NextView,
     OverviewEnter, OverviewNav, PageSnap, PreviousView, Quit, Reload, RemoveView, ResetRowHeight,
-    ResizeRow, Restart, RestoreLayout, SetFullscreen, SetLayout, Spawn,
-    ToggleFloat, ToggleFullscreen, ToggleMaximize, ToggleOverview, ViewWorkspace,
+    ResizeRow, Restart, RestoreLayout, SetFullscreen, Spawn,
+    CenterFocusedColumn, ToggleFloat, ToggleFullscreen, ToggleMaximize, ToggleOverview, ViewWorkspace,
 };
 use crate::core::effect::Effect;
 use crate::core::event::{Event, EventBus, EventHandler};
@@ -210,7 +210,7 @@ impl Engine {
     /// resolves the focused window when an action needs one.
     pub fn dispatch(&mut self, action: Action) -> Vec<Effect> {
         match action {
-            Action::SetLayout(lk) => self.execute(SetLayout(lk)),
+            Action::CenterFocusedColumn => self.execute(CenterFocusedColumn),
             Action::FocusDir(dir) => self.execute(FocusDirection(dir)),
             Action::MoveDir(dir) => match self
                 .state

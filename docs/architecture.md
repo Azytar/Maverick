@@ -285,10 +285,10 @@ Recovery is deliberately one-directional and safe:
   directory in the tree, and not named by any manifest. There is no
   `compositor-vulkan` feature to select: `[features]` in `Cargo.toml:59-63` holds
   exactly the two diagnostic trace features.
-- **No second layout.** `LayoutKind` (`maverick-core/src/types.rs:1584-1587`) has
-  exactly one variant, `Column`, and `layout_from`
-  (`src/core/action.rs:181-188`) accepts no other name. There is no Mosaic layout
-  in this tree; the ViewNavigator already answers navigation independently of
+- **No second layout.** `LayoutKind` (`maverick-core/src/types/action.rs`) has
+  exactly one variant, `Column`, and is kept as wire vocabulary for the IPC
+  `layout` field. There is no stored per-View layout and no Mosaic layout in
+  this tree; the ViewNavigator answers navigation independently of
   `LayoutKind`, so adding one would not touch it.
 - **No feature that selects a backend.** A build has one shape. `cargo build`
   and `cargo build --no-default-features` compile the same code, and the

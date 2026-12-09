@@ -137,8 +137,9 @@ que mantiene a la vista la columna enfocada.
   (`present::present_into`), no layouts aparte. Una ventana que toma un
   fullscreen exclusivo real también recibe `_NET_WM_BYPASS_COMPOSITOR`
   publicado, para que un compositor externo se aparte de ella.
-- `LayoutKind` tiene una sola variante, `Column`. `set_layout` sólo acepta
-  `column`, y no existe un segundo layout en este repositorio.
+- `LayoutKind` es vocabulario de protocolo con una sola variante, `Column`; no
+  existe un segundo layout ni una etiqueta de layout por View. `layout`/`set_layout`
+  se retiraron, y `Mod4+T` recentra la cámara en la columna enfocada.
 
 ### Clientes flotantes
 
@@ -516,7 +517,7 @@ maverick --help
 | Igualar filas | `Super+Ctrl+E` | da a cada fila de la columna el peso neutro |
 | Consumir tile izquierda / derecha | `Super+Alt+H` / `L` (alias `Super+Ctrl+[` / `]`) | mueve el tile enfocado a la columna vecina |
 | Expulsar tile izquierda / derecha | `Super+Alt+Shift+H` / `L` (alias `Super+Alt+[` / `]`) | extrae el tile enfocado a su propia columna |
-| Fijar el layout | `Super+T` | `layout:column`; el único valor aceptado |
+| Recentrar la columna enfocada | `Super+T` | `center_focused_column` |
 | Salir | `Super+Shift+Q` | apagado ordenado: pide cerrar a los clientes, espera, fuerza el cierre del resto y limpia |
 | Reiniciar | `Super+Shift+R`, `Super+F5` | se reejecuta en el sitio con los mismos argumentos |
 | Enfocar el monitor siguiente | `Super+Tab` | cicla por el orden de enumeración de monitores |

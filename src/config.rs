@@ -22,7 +22,7 @@ use std::path::Path;
 
 use maverick_core::config::{DomainConfig, LayoutConfig};
 
-use crate::types::{Action, Dir, LayoutKind, RibbonAlignment};
+use crate::types::{Action, Dir, RibbonAlignment};
 
 /// Root window-manager configuration, built from [`compiled_config`] and an
 /// optional TOML overlay via [`load_config`].
@@ -348,7 +348,7 @@ pub fn compiled_config() -> Cfg {
         (m4alt, XK_BRACKETRIGHT, Action::ExpelWindow(Dir::Right)),
         (m4alt, XK_BRACKETLEFT, Action::ExpelWindow(Dir::Left)),
         // layout
-        (sup, k!(b't'), Action::SetLayout(LayoutKind::Column)),
+        (sup, k!(b't'), Action::CenterFocusedColumn),
         // session, monitor and restart
         // Mod4+Shift+Q quits Maverick immediately without confirmation.
         // The shutdown path runs the normal teardown: ask clients to close,

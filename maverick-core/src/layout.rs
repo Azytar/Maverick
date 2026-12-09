@@ -28,7 +28,7 @@ use crate::config::ALPHA_MIN;
 use crate::config::DEFAULT_OVERVIEW_SCALE;
 
 use crate::types::{
-    Client, LayoutKind, Monitor, Rect, RibbonAlignment, SizeHints, State, WindowId, Workspace,
+    Client, Monitor, Rect, RibbonAlignment, SizeHints, State, WindowId, Workspace,
 };
 
 /// Scratch placements cleared on every call. Normal rectangles become
@@ -126,7 +126,7 @@ pub fn fs_ctx(
     ws: &Workspace,
     screen: Rect,
 ) -> FsCtx {
-    if ws.layout != LayoutKind::Column || ws.overview {
+    if ws.overview {
         return FsCtx::default();
     }
     let mut cols: Vec<usize> = Vec::new();
@@ -993,7 +993,7 @@ pub fn ideal_scroll(ws: &Workspace, cfg: &LayoutConfig, workarea: Rect, fs: FsCt
     let cam_min = g.cx / g.alpha;
     let cam_max = g.total_w - (waw - g.cx) / g.alpha;
 
-    if fs.cols.contains(&i) && ws.layout == LayoutKind::Column {
+    if fs.cols.contains(&i) {
         // The focused column is the fullscreen one: align its left edge exactly
         // to `screen.x` instead of centering it in the workarea. Centering would
         // leave a residual offset of `strut_left/2` with asymmetric struts (a
@@ -1091,7 +1091,7 @@ pub fn stillpoint_scroll(ws: &Workspace, cfg: &LayoutConfig, workarea: Rect, fs:
         return ws.camera.position;
     }
     let i = ws.focus.column_idx.min(g.cols.len() - 1);
-    if (fs.cols.contains(&i) && ws.layout == LayoutKind::Column) || ws.overview {
+    if fs.cols.contains(&i) || ws.overview {
         return ideal_scroll(ws, cfg, workarea, fs);
     }
     let waw = g.wa.w as f32;

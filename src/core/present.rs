@@ -36,7 +36,7 @@ pub fn present(state: &State, mon: &Monitor, placements: &mut Placements) {
 mod tests {
     use super::*;
     use crate::core::layout::RibbonScratch;
-    use crate::types::{Client, LayoutKind, Monitor, Rect, State, ViewId, WinFlags, WindowId};
+    use crate::types::{Client, Monitor, Rect, State, ViewId, WinFlags, WindowId};
     use maverick_core::config::LayoutConfig as Cfg;
 
     fn setup() -> (State, Cfg) {
@@ -47,7 +47,6 @@ mod tests {
         // overlay path by asking for exclusive fullscreen
         // (`FullscreenPolicy::True`, set per test) — so the layout stays
         // `Column` and a non-exclusive fullscreen would join the ribbon.
-        mon.workspaces[0].layout = LayoutKind::Column;
         state.monitors.push(mon);
         (state, Cfg::default())
     }

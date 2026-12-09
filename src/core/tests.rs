@@ -356,20 +356,6 @@ mod unit_tests {
     }
 
     #[test]
-    fn test_cycle_layout_wraps_around() {
-        let mut engine = setup_engine();
-        assert_eq!(
-            engine.state.monitors[0].workspaces[0].layout,
-            LayoutKind::Column
-        );
-        let _ = engine.execute(crate::core::commands::SetLayout(LayoutKind::Column));
-        assert_eq!(
-            engine.state.monitors[0].workspaces[0].layout,
-            LayoutKind::Column
-        );
-    }
-
-    #[test]
     fn test_window_created_produces_layout_placement() {
         use crate::core::layout::{arrange, Placements};
         use crate::types::Client;
@@ -402,14 +388,6 @@ mod unit_tests {
             placed,
             "a newly managed window must receive a layout placement"
         );
-    }
-
-    #[test]
-    fn test_workspace_cycle_layout_helper_wraps() {
-        use crate::types::Workspace;
-        let ws = Workspace::new(ViewId::new(0));
-        assert_eq!(ws.layout, LayoutKind::Column);
-        assert_eq!(ws.layout, LayoutKind::Column);
     }
 
     fn setup_two_columns() -> Engine {
@@ -1804,18 +1782,14 @@ mod unit_tests {
     // rather than waking every IPC subscriber.
 
     #[test]
-    fn test_set_layout_command_emits_arrange() {
+    fn test_center_focused_column_command_emits_arrange() {
         let mut engine = setup_engine();
-        let effects = engine.execute(crate::core::commands::SetLayout(LayoutKind::Column));
-        assert_eq!(
-            engine.state.monitors[0].workspaces[0].layout,
-            LayoutKind::Column
-        );
+        let effects = engine.execute(crate::core::commands::CenterFocusedColumn);
         assert!(
             effects
                 .iter()
                 .any(|e| matches!(e, crate::core::Effect::ArrangeMonitor(0))),
-            "SetLayout must emit ArrangeMonitor for the selected monitor"
+            "CenterFocusedColumn must emit ArrangeMonitor for the selected monitor"
         );
         // The engine appends a state publish so IPC subscribers stay in sync.
         assert!(
@@ -1896,8 +1870,6 @@ mod unit_tests {
         // installs a logical focus, and the contract says the publish carries it.
         let mut engine = setup_engine();
         let mi = engine.state.sel_mon;
-        let ws_i = engine.state.monitors[mi].active_index();
-        engine.state.monitors[mi].workspaces[ws_i].layout = LayoutKind::Column;
         t_manage(&mut engine, 1);
         t_set_fullscreen(&mut engine, 1, true);
         assert!(
@@ -1955,7 +1927,7 @@ mod unit_tests {
     // `State`, so a handler sees the post-command state.
     #[test]
     fn test_event_bus_notifies_subscribers() {
-        use crate::core::commands::SetLayout;
+        use crate::core::commands::CenterFocusedColumn;
         use crate::core::event::{Event, EventHandler};
         // A handler that counts via a shared Mutex, so the test can read the
         // count after `subscribe` hands the box over to the engine.
@@ -1969,17 +1941,17 @@ mod unit_tests {
         let mut engine = setup_engine();
         engine.subscribe(Box::new(CountingHandler(counter.clone())));
 
-        engine.execute(SetLayout(LayoutKind::Column));
+        engine.execute(CenterFocusedColumn);
         assert_eq!(
             *counter.lock().unwrap(),
             1,
-            "SetLayout must notify with one LayoutChanged event"
+            "CenterFocusedColumn must notify with one LayoutChanged event"
         );
     }
 
     #[test]
     fn test_execute_batch_publishes_state_once() {
-        use crate::core::commands::{FocusDirection, GrowColumn, SetLayout};
+        use crate::core::commands::{CenterFocusedColumn, FocusDirection, GrowColumn};
         use crate::types::Dir;
         let mut engine = setup_engine();
         // Seed a column so the commands actually mutate state.
@@ -1999,7 +1971,7 @@ mod unit_tests {
         engine.state.monitors[0].focused = Some(10);
 
         let batch: Vec<Box<dyn crate::core::commands::Command>> = vec![
-            Box::new(SetLayout(LayoutKind::Column)),
+            Box::new(CenterFocusedColumn),
             Box::new(GrowColumn(50)),
             Box::new(FocusDirection(Dir::Down)),
         ];
@@ -2038,7 +2010,6 @@ mod unit_tests {
             ws.focus = Focus { column_idx: 0 };
         }
         engine.state.monitors[0].focused = Some(42);
-        engine.state.monitors[0].workspaces[0].layout = LayoutKind::Column;
         engine
     }
 
@@ -2156,7 +2127,6 @@ mod unit_tests {
             crate::types::FullscreenPolicy::True;
         // Overlay ownership comes from `FullscreenPolicy::True`, not from the
         // workspace layout: `presented_overlay_owner` never reads `LayoutKind`.
-        engine.state.monitors[0].workspaces[0].layout = LayoutKind::Column;
         // Focus history: 42 was peeked most recently, 7 was fullscreen before.
         engine.state.monitors[0].focus_stack = vec![7, 42];
 
@@ -3394,7 +3364,6 @@ mod unit_tests {
         c.flags.clear(WinFlags::MAXIMIZED);
         c.flags.set(WinFlags::FULLSCREEN);
         c.fullscreen_policy = crate::types::FullscreenPolicy::True;
-        engine.state.monitors[mi].workspaces[0].layout = LayoutKind::Column;
         assert_eq!(engine.state.best_focus(mi), Some(1));
     }
 
@@ -3460,21 +3429,11 @@ mod unit_tests {
         let mut engine = setup_engine();
         let mi = engine.state.sel_mon;
 
-        // `LayoutKind` has exactly one variant today, so the "same answer under
-        // every layout" half cannot be exercised by switching — it is instead
-        // asserted as the absence of layout knowledge. Both checks below fail if a
-        // layout branch is ever added to navigation.
-        let layout = |e: &Engine| e.state.monitors[mi].ws().layout;
-        let _before = layout(&engine);
-
+        // Navigation carries no layout branch: the only layout is Column, and
+        // the navigator never consults it.
         NextView.execute_with_cfg(&mut engine.state, &engine.cfg);
         let after_next = engine.state.monitors[mi].active_index();
         assert_ne!(after_next, 0, "next must actually move");
-        assert_eq!(
-            layout(&engine),
-            _before,
-            "navigation must not change the layout"
-        );
 
         // Deterministic: the same command from the same state gives the same
         // View, which is what "instantaneous" means for a state machine — there
@@ -3502,7 +3461,6 @@ mod unit_tests {
             after_next,
             "a full lap of previous() must be the identity"
         );
-        assert_eq!(layout(&engine), _before);
         engine.state.check_invariants().expect("state invariants");
     }
 
@@ -5082,7 +5040,6 @@ mod unit_tests {
         }
         {
             let ws = &mut engine.state.monitors[mi].workspaces[ws_i];
-            ws.layout = LayoutKind::Column;
             for win in 1..=2u32 {
                 ws.add_tiled(win, cfg.column_width);
             }
@@ -5244,11 +5201,11 @@ mod unit_tests {
     fn property_invariants_hold_under_chaos() {
         use crate::core::commands::{
             CollapseColumn, Command, FocusDirection, FocusMonitor, GrowColumn, NewColumn,
-            OverviewNav, SetLayout, ToggleFloat, ToggleFullscreen, ToggleMaximize, ToggleOverview,
+            OverviewNav, ToggleFloat, ToggleFullscreen, ToggleMaximize, ToggleOverview,
         };
         use crate::core::effect::Effect;
         use crate::core::layout::{arrange, Placements, RibbonScratch};
-        use crate::types::{Client, Dir, LayoutKind, WinFlags, WindowId};
+        use crate::types::{Client, Dir, WinFlags, WindowId};
 
         const SEED: u64 = 0x56ec_73ed_1234_5678;
         const STEPS: u32 = 12_000;
@@ -5366,15 +5323,6 @@ mod unit_tests {
                     run_cmd(&mut engine, crate::core::commands::MoveToWorkspace(ws));
                 }
                 15 => {
-                    run_cmd(&mut engine, SetLayout(LayoutKind::Column));
-                }
-                16 => {
-                    // `LayoutKind` has one variant, so there is nothing to draw
-                    // at random: this arm only exists to keep `SetLayout` in the
-                    // command mix at its own weight.
-                    run_cmd(&mut engine, SetLayout(LayoutKind::Column));
-                }
-                17 => {
                     let dx = if rng.below(2) == 0 { 20 } else { -20 };
                     run_cmd(&mut engine, GrowColumn(dx));
                 }
@@ -5616,8 +5564,6 @@ mod unit_tests {
     fn fullscreen_column_normal_new_window_receives_focus() {
         let mut engine = setup_engine();
         let mi = engine.state.sel_mon;
-        let ws_i = engine.state.monitors[mi].active_index();
-        engine.state.monitors[mi].workspaces[ws_i].layout = LayoutKind::Column;
         t_manage(&mut engine, 1);
         t_set_fullscreen(&mut engine, 1, true);
         engine.state.clients.get_mut(&1).unwrap().fullscreen_policy =
@@ -5689,8 +5635,6 @@ mod unit_tests {
     fn fullscreen_a_create_b_destroy_b_focus_returns_to_a() {
         let mut engine = setup_engine();
         let mi = engine.state.sel_mon;
-        let ws_i = engine.state.monitors[mi].active_index();
-        engine.state.monitors[mi].workspaces[ws_i].layout = LayoutKind::Column;
         t_manage(&mut engine, 1);
         t_set_fullscreen(&mut engine, 1, true);
         assert_eq!(engine.state.presented_overlay_owner(mi), Some(1));
@@ -5714,8 +5658,6 @@ mod unit_tests {
         use crate::core::effect::Effect;
         let mut engine = setup_engine();
         let mi = engine.state.sel_mon;
-        let ws_i = engine.state.monitors[mi].active_index();
-        engine.state.monitors[mi].workspaces[ws_i].layout = LayoutKind::Column;
         t_manage(&mut engine, 1);
         t_set_fullscreen(&mut engine, 1, true);
         assert!(!t_manage(&mut engine, 2));
@@ -5780,7 +5722,6 @@ mod unit_tests {
     fn workspace_switch_does_not_steal_focus_via_pending() {
         let mut engine = setup_engine();
         let mi = engine.state.sel_mon;
-        engine.state.monitors[mi].workspaces[0].layout = LayoutKind::Column;
         t_manage(&mut engine, 1);
         t_set_fullscreen(&mut engine, 1, true);
         assert!(
@@ -5814,7 +5755,6 @@ mod unit_tests {
     fn focus_fullscreen_create_destroy_never_leaves_invalid_focus() {
         let mut engine = setup_engine();
         let mi = engine.state.sel_mon;
-        engine.state.monitors[mi].workspaces[0].layout = LayoutKind::Column;
         t_manage(&mut engine, 1);
         t_manage(&mut engine, 2);
         t_focus(&mut engine, 1);
@@ -5852,7 +5792,7 @@ mod unit_tests {
         use crate::core::commands::{
             FocusMonitor, ToggleFloat, ToggleFullscreen, ToggleMaximize, ViewWorkspace,
         };
-        use crate::types::{Dir, LayoutKind};
+        use crate::types::Dir;
 
         const SEED: u64 = 0x0BAD_C0DE_D15E_A5E5;
         const STEPS: u32 = 400;
@@ -5903,9 +5843,9 @@ mod unit_tests {
                 );
                 assert!(
                     s.presented_overlay_owner(pf.monitor) == Some(pf.owner)
-                        || s.monitors.get(pf.monitor).and_then(|m| m.workspaces.iter().find(|ws| ws.id == pf.workspace)).is_some_and(|ws| {
+                        || s.monitors.get(pf.monitor).and_then(|m| m.workspaces.iter().find(|ws| ws.id == pf.workspace)).is_some_and(|_ws| {
                             s.clients.get(&pf.owner).is_some_and(|c| c.monitor == pf.monitor && c.workspace == pf.workspace
-                                && (c.is_fullscreen() && (ws.layout == LayoutKind::Column || c.is_true_fullscreen())
+                                && (c.is_fullscreen()
                                     || ((c.is_maximized_v() || c.is_maximized_h()) && s.monitors[pf.monitor].focused == Some(pf.owner))))
                         }),
                     "seed {SEED:#x} step {step} op {op}: pending_focus owner {} not a presented overlay on mon {} ws {}",
@@ -6048,7 +5988,6 @@ mod unit_tests {
         let mut engine = setup_engine();
         let mi = engine.state.sel_mon;
         let ws_i = engine.state.monitors[mi].active_index();
-        engine.state.monitors[mi].workspaces[ws_i].layout = LayoutKind::Column;
         t_manage(&mut engine, 1);
         t_set_fullscreen(&mut engine, 1, true);
         t_add(&mut engine, 2);
@@ -6106,7 +6045,6 @@ mod unit_tests {
         let mut engine = setup_engine();
         let mi = engine.state.sel_mon;
         let ws_i = engine.state.monitors[mi].active_index();
-        engine.state.monitors[mi].workspaces[ws_i].layout = LayoutKind::Column;
         t_manage(&mut engine, 1);
         t_set_fullscreen(&mut engine, 1, true);
         engine.state.pending_focus = Some(crate::types::PendingFocus {
@@ -6132,8 +6070,6 @@ mod unit_tests {
     fn destroy_overlay_owner_consumes_pending() {
         let mut engine = setup_engine();
         let mi = engine.state.sel_mon;
-        let ws_i = engine.state.monitors[mi].active_index();
-        engine.state.monitors[mi].workspaces[ws_i].layout = LayoutKind::Column;
         t_manage(&mut engine, 1);
         t_set_fullscreen(&mut engine, 1, true);
         assert!(!t_manage(&mut engine, 2));
@@ -6160,7 +6096,6 @@ mod unit_tests {
     fn orphan_defer_not_lost_when_overlay_destroyed_on_non_active_ws() {
         let mut engine = setup_engine_multi();
         let mon0 = 0;
-        engine.state.monitors[mon0].workspaces[0].layout = LayoutKind::Column;
         t_manage(&mut engine, 1);
         t_set_fullscreen(&mut engine, 1, true);
         assert!(
@@ -6195,7 +6130,6 @@ mod unit_tests {
         use crate::core::effect::Effect;
         let mut engine = setup_engine_multi();
         let mon0 = 0;
-        engine.state.monitors[mon0].workspaces[0].layout = LayoutKind::Column;
         t_manage(&mut engine, 1);
         t_set_fullscreen(&mut engine, 1, true);
         assert!(
@@ -6230,7 +6164,6 @@ mod unit_tests {
     fn orphan_defer_not_lost_when_overlay_destroyed_on_non_selected_monitor() {
         let mut engine = setup_engine_multi();
         let mon0 = 0;
-        engine.state.monitors[mon0].workspaces[0].layout = LayoutKind::Column;
         t_manage(&mut engine, 1);
         t_set_fullscreen(&mut engine, 1, true);
         assert!(
@@ -6269,7 +6202,6 @@ mod unit_tests {
             target_ws < engine.state.monitors[mi].workspaces.len(),
             "test needs a second workspace"
         );
-        engine.state.monitors[mi].workspaces[ws_i].layout = LayoutKind::Column;
         t_manage(&mut engine, 1);
         t_set_fullscreen(&mut engine, 1, true);
         t_add(&mut engine, 2);
@@ -6303,7 +6235,6 @@ mod unit_tests {
         let mut engine = setup_engine_multi();
         let mon0 = 0;
         let ws_i = engine.state.monitors[mon0].active_index();
-        engine.state.monitors[mon0].workspaces[ws_i].layout = LayoutKind::Column;
         t_manage(&mut engine, 1);
         t_set_fullscreen(&mut engine, 1, true);
         t_add(&mut engine, 2);
@@ -6347,7 +6278,6 @@ mod unit_tests {
             other_ws < engine.state.monitors[mi].workspaces.len(),
             "test needs a second workspace"
         );
-        engine.state.monitors[mi].workspaces[ws_i].layout = LayoutKind::Column;
         t_manage(&mut engine, 1);
         t_set_fullscreen(&mut engine, 1, true);
         t_add(&mut engine, 2);
@@ -6382,7 +6312,6 @@ mod unit_tests {
         let mut engine = setup_engine_multi();
         let mon0 = 0;
         let ws_i = engine.state.monitors[mon0].active_index();
-        engine.state.monitors[mon0].workspaces[ws_i].layout = LayoutKind::Column;
         t_manage(&mut engine, 1);
         t_set_fullscreen(&mut engine, 1, true);
         t_add(&mut engine, 2);
@@ -6419,7 +6348,6 @@ mod unit_tests {
         let mut engine = setup_engine();
         let mi = engine.state.sel_mon;
         let ws_i = engine.state.monitors[mi].active_index();
-        engine.state.monitors[mi].workspaces[ws_i].layout = LayoutKind::Column;
         t_manage(&mut engine, 1);
         t_focus(&mut engine, 1);
         crate::core::commands::apply_maximize(&mut engine.state, 1, Some(true), Some(true));
@@ -6471,8 +6399,6 @@ mod unit_tests {
         let case = |owner_fullscreen: bool, vert: Option<bool>, horiz: Option<bool>| {
             let mut engine = setup_engine();
             let mi = engine.state.sel_mon;
-            let ws_i = engine.state.monitors[mi].active_index();
-            engine.state.monitors[mi].workspaces[ws_i].layout = LayoutKind::Column;
             t_manage(&mut engine, 1);
             t_focus(&mut engine, 1);
             if owner_fullscreen {
@@ -6621,11 +6547,8 @@ mod unit_tests {
 
     #[test]
     fn overlay_desired_geometry_matches_layout() {
-        use crate::types::LayoutKind;
         let mut engine = setup_engine();
         let mi = engine.state.sel_mon;
-        let ws_i = engine.state.monitors[mi].active_index();
-        engine.state.monitors[mi].workspaces[ws_i].layout = LayoutKind::Column;
         t_manage(&mut engine, 1);
         t_set_fullscreen(&mut engine, 1, true);
 
@@ -6647,11 +6570,8 @@ mod unit_tests {
 
     #[test]
     fn fullscreen_desired_geometry() {
-        use crate::types::LayoutKind;
         let mut engine = setup_engine();
         let mi = engine.state.sel_mon;
-        let ws_i = engine.state.monitors[mi].active_index();
-        engine.state.monitors[mi].workspaces[ws_i].layout = LayoutKind::Column;
         t_manage(&mut engine, 1);
         t_manage(&mut engine, 2);
         t_focus(&mut engine, 1);
@@ -7357,7 +7277,7 @@ mod unit_tests {
         use crate::core::commands::{
             MoveResize, ToggleFloat, ToggleFullscreen, ToggleMaximize, ViewWorkspace,
         };
-        use crate::types::{LayoutKind, WindowId};
+        use crate::types::WindowId;
 
         const SEED: u64 = 0xFEED_C0DE_1357_9B00;
         const STEPS: u32 = 200;
@@ -7507,12 +7427,8 @@ mod unit_tests {
                         crate::core::commands::focus_logical_on(&mut engine.state, m, b);
                     }
                 }
-                // LayoutChange (set the layout on a random workspace).
-                _ => {
-                    let m = rng.below(nmon as u32) as usize;
-                    let ws_i = rng.below(engine.state.monitors[m].workspaces.len() as u32) as usize;
-                    engine.state.monitors[m].workspaces[ws_i].layout = LayoutKind::Column;
-                }
+                // A retired op (was LayoutChange): nothing left to do.
+                _ => {}
             }
 
             // Geometry contract checks.
@@ -7610,8 +7526,7 @@ mod unit_tests {
                     .iter()
                     .find(|ws| ws.id == c.workspace)
                     .expect("client is placed in an existing View");
-                let is_overlay = (c.is_fullscreen()
-                    && (ws.layout == LayoutKind::Column || c.is_true_fullscreen()))
+                let is_overlay = c.is_fullscreen()
                     || ws.presented_maximize == Some(d.window);
                 if is_overlay {
                     continue;
@@ -7768,8 +7683,6 @@ mod unit_tests {
         };
         let mut engine = setup_engine();
         let mi = engine.state.sel_mon;
-        let ws_i = engine.state.monitors[mi].active_index();
-        engine.state.monitors[mi].workspaces[ws_i].layout = LayoutKind::Column;
         t_manage(&mut engine, 1);
         t_set_fullscreen(&mut engine, 1, true);
 
@@ -8046,8 +7959,6 @@ mod unit_tests {
     fn audit_p2_fullscreen_lifecycle_no_orphan_overlay() {
         let mut engine = setup_engine();
         let mi = engine.state.sel_mon;
-        let ws_i = engine.state.monitors[mi].active_index();
-        engine.state.monitors[mi].workspaces[ws_i].layout = LayoutKind::Column;
         t_manage(&mut engine, 1);
         t_set_fullscreen(&mut engine, 1, true);
         assert_eq!(engine.state.presented_overlay_owner(mi), Some(1));
@@ -8106,8 +8017,6 @@ mod unit_tests {
         };
         let mut engine = setup_engine();
         let mi = engine.state.sel_mon;
-        let ws_i = engine.state.monitors[mi].active_index();
-        engine.state.monitors[mi].workspaces[ws_i].layout = LayoutKind::Column;
         t_manage(&mut engine, 1);
         t_set_fullscreen(&mut engine, 1, true);
         assert!(
@@ -8167,8 +8076,6 @@ mod unit_tests {
     fn audit_p2_column_normal_fullscreen_is_ribbon_tile() {
         let mut engine = setup_engine();
         let mi = engine.state.sel_mon;
-        let ws_i = engine.state.monitors[mi].active_index();
-        engine.state.monitors[mi].workspaces[ws_i].layout = LayoutKind::Column;
         t_manage(&mut engine, 1);
         t_set_fullscreen(&mut engine, 1, true);
         engine.state.clients.get_mut(&1).unwrap().fullscreen_policy =
@@ -8333,7 +8240,6 @@ mod unit_tests {
         let mut engine = setup_engine();
         let mi = engine.state.sel_mon;
         let ws_i = engine.state.monitors[mi].active_index();
-        engine.state.monitors[mi].workspaces[ws_i].layout = LayoutKind::Column;
         t_manage(&mut engine, 1);
         t_set_fullscreen(&mut engine, 1, true);
         assert_eq!(engine.state.presented_overlay_owner(mi), Some(1));
@@ -8594,9 +8500,7 @@ mod unit_tests {
     fn r5_build_chain(depth: u32, maximized: bool) -> Engine {
         let mut engine = setup_engine();
         let mi = engine.state.sel_mon;
-        let ws_i = engine.state.monitors[mi].active_index();
         if !maximized {
-            engine.state.monitors[mi].workspaces[ws_i].layout = LayoutKind::Column;
         }
         t_manage(&mut engine, 1);
         if maximized {
@@ -8781,7 +8685,6 @@ mod unit_tests {
         let m0 = 0;
         let m1 = 1;
         engine.state.sel_mon = m0;
-        engine.state.monitors[m0].workspaces[0].layout = LayoutKind::Column;
         t_manage(&mut engine, 1);
         t_set_fullscreen(&mut engine, 1, true);
         assert_eq!(engine.state.presented_overlay_owner(m0), Some(1));
@@ -8885,7 +8788,6 @@ mod unit_tests {
         let mut engine = setup_engine_multi();
         let m0 = 0;
         engine.state.sel_mon = m0;
-        engine.state.monitors[m0].workspaces[0].layout = LayoutKind::Column;
         t_manage(&mut engine, 1);
         t_set_fullscreen(&mut engine, 1, true);
         assert!(!t_manage(&mut engine, 2), "B deferred");
@@ -8974,7 +8876,7 @@ mod unit_tests {
             FocusMonitor, MoveResize, MoveToWorkspace, MoveWindowToMonitor, ToggleFloat,
             ToggleFullscreen, ToggleMaximize, ViewWorkspace,
         };
-        use crate::types::{Dir, LayoutKind, WindowId};
+        use crate::types::{Dir, WindowId};
 
         const SEED: u64 = 0x1234_5678_ABCD_EF01;
         const STEPS: u32 = 1500;
@@ -9127,12 +9029,8 @@ mod unit_tests {
                     };
                     engine.execute(FocusMonitor(dir));
                 }
-                _ => {
-                    // LayoutChange on a random monitor/workspace.
-                    let m = rng.below(nmon as u32) as usize;
-                    let ws_i = rng.below(engine.state.monitors[m].workspaces.len() as u32) as usize;
-                    engine.state.monitors[m].workspaces[ws_i].layout = LayoutKind::Column;
-                }
+                // A retired op (was LayoutChange): nothing left to do.
+                _ => {}
             }
 
             assert!(
@@ -9362,7 +9260,6 @@ mod unit_tests {
     fn audit_p9e_fullscreen_owner_destroyed_resolves_pending() {
         let mut engine = setup_engine();
         let mi = engine.state.sel_mon;
-        engine.state.monitors[mi].workspaces[0].layout = LayoutKind::Column;
         t_manage(&mut engine, 1);
         t_set_fullscreen(&mut engine, 1, true);
         assert!(!t_manage(&mut engine, 2), "B deferred");
@@ -9674,13 +9571,11 @@ mod unit_tests {
                     m.workspaces
                         .iter()
                         .find(|ws| ws.id == pf.workspace)
-                        .is_some_and(|ws| {
+                        .is_some_and(|_ws| {
                             engine.state.clients.get(&pf.owner).is_some_and(|c| {
                                 c.monitor == pf.monitor
                                     && c.workspace == pf.workspace
-                                    && ((c.is_fullscreen()
-                                        && (ws.layout == LayoutKind::Column
-                                            || c.is_true_fullscreen()))
+                                    && (c.is_fullscreen()
                                         || ((c.is_maximized_v() || c.is_maximized_h())
                                             && focused == Some(pf.owner)))
                             })
@@ -10207,8 +10102,7 @@ mod unit_tests {
                             .iter()
                             .find(|ws| ws.id == c.workspace)
                             .expect("client is placed in an existing View");
-                        let is_overlay = (c.is_fullscreen()
-                            && (ws.layout == LayoutKind::Column || c.is_true_fullscreen()))
+                        let is_overlay = c.is_fullscreen()
                             || ws.presented_maximize == Some(*win);
                         if !is_overlay {
                             let wa = mon.workarea;
@@ -10241,13 +10135,11 @@ mod unit_tests {
                     m.workspaces
                         .iter()
                         .find(|ws| ws.id == pf.workspace)
-                        .is_some_and(|ws| {
+                        .is_some_and(|_ws| {
                             engine.state.clients.get(&pf.owner).is_some_and(|c| {
                                 c.monitor == pf.monitor
                                     && c.workspace == pf.workspace
-                                    && ((c.is_fullscreen()
-                                        && (ws.layout == LayoutKind::Column
-                                            || c.is_true_fullscreen()))
+                                    && (c.is_fullscreen()
                                         || ((c.is_maximized_v() || c.is_maximized_h())
                                             && focused == Some(pf.owner)))
                             })
@@ -10369,12 +10261,11 @@ mod unit_tests {
             classify_configure, AppliedWindow, ConfigureObservation,
         };
         use crate::core::commands::ToggleFullscreen;
-        use crate::types::{Action, LayoutKind, Rect, WindowId};
+        use crate::types::{Rect, WindowId};
 
         let mut engine = setup_engine();
         // `ToggleFullscreen` below promotes the policy to `True`, which is what
         // makes the window a presented overlay owner.
-        engine.dispatch(Action::SetLayout(LayoutKind::Column));
 
         let w: WindowId = 1;
         t_manage(&mut engine, w);
@@ -11228,7 +11119,7 @@ mod unit_tests {
             CollapseColumn, Command, FocusDirection, FocusMonitor, FocusWindow, GrowColumn,
             KillWindow, ManageFocusIntent, MoveResize, MoveToWorkspace, MoveWindow,
             MoveWindowToMonitor, NewColumn, OverviewEnter, OverviewNav, PageSnap, Quit, Restart,
-            SetLayout, Spawn, ToggleFloat, ToggleFullscreen, ToggleMaximize, ToggleOverview,
+            Spawn, ToggleFloat, ToggleFullscreen, ToggleMaximize, ToggleOverview,
             ViewWorkspace,
         };
         use crate::core::effect::Effect;
@@ -11237,7 +11128,7 @@ mod unit_tests {
         use crate::core::test_support::ExecuteWithCfg;
         use crate::core::Engine;
         use crate::types::{
-            Action, Client, Dir, LayoutKind, PendingFocus, Rect, State, ViewId, WinFlags, WindowId,
+            Action, Client, Dir, PendingFocus, Rect, State, ViewId, WinFlags, WindowId,
         };
         use proptest::prelude::*;
         use std::fmt::Write as _;
@@ -11299,7 +11190,6 @@ mod unit_tests {
             NewColumn,
             CollapseColumn,
             FocusMonitor(u8),
-            SetLayout,
             ToggleOverview,
             OverviewNav(u8),
             OverviewEnter,
@@ -11339,7 +11229,6 @@ mod unit_tests {
                     Self::NewColumn => Box::new(NewColumn),
                     Self::CollapseColumn => Box::new(CollapseColumn),
                     Self::FocusMonitor(d) => Box::new(FocusMonitor(dir_of(*d))),
-                    Self::SetLayout => Box::new(SetLayout(LayoutKind::Column)),
                     Self::ToggleOverview => Box::new(ToggleOverview),
                     Self::OverviewNav(d) => Box::new(OverviewNav(dir_of(*d))),
                     Self::OverviewEnter => Box::new(OverviewEnter),
@@ -11393,7 +11282,6 @@ mod unit_tests {
                 2 => Just(Action::ToggleOverview),
                 2 => Just(Action::OverviewEnter),
                 2 => Just(Action::Kill),
-                1 => Just(Action::SetLayout(LayoutKind::Column)),
                 1 => (0u32..64).prop_map(|n| Action::Spawn(vec!["sh".into(), n.to_string()])),
             ]
         }
@@ -11433,8 +11321,7 @@ mod unit_tests {
                 5 => Just(GenCmd::NewColumn),
                 4 => Just(GenCmd::CollapseColumn),
                 4 => (0u8..=5).prop_map(GenCmd::FocusMonitor),
-                2 => Just(GenCmd::SetLayout),
-                3 => Just(GenCmd::ToggleOverview),
+                2 => Just(GenCmd::ToggleOverview),
                 3 => (0u8..=5).prop_map(GenCmd::OverviewNav),
                 3 => Just(GenCmd::OverviewEnter),
                 3 => (0u8..=5).prop_map(GenCmd::PageSnap),
@@ -11674,9 +11561,8 @@ mod unit_tests {
                 for (wi, ws) in mon.workspaces.iter().enumerate() {
                     let _ = writeln!(
                         d,
-                        "  ws{wi} id={} layout={:?} overview={} oscale={:.4} pmax={:?} cam={:.4} floats={:?}",
+                        "  ws{wi} id={} overview={} oscale={:.4} pmax={:?} cam={:.4} floats={:?}",
                         ws.id,
-                        ws.layout,
                         ws.overview,
                         ws.overview_scale,
                         ws.presented_maximize,
@@ -12040,8 +11926,6 @@ mod unit_tests {
         #[test]
         fn a_monitor_move_resolves_the_deferral_its_focus_request_orphans() {
             let mut engine = setup_engine_multi();
-            let mon0 = 0;
-            engine.state.monitors[mon0].workspaces[0].layout = LayoutKind::Column;
             // Window 1 maximizes on mon0 and holds its focus, so it is the
             // presented overlay; window 2 is deferred behind it.
             t_manage(&mut engine, 1);
@@ -12439,7 +12323,6 @@ mod unit_tests {
         /// application.
         #[derive(Debug, Clone)]
         enum Absorb {
-            SetLayout,
             ViewCurrent,
             MoveToCurrent,
             FullscreenTopology { pick: u32, entering: bool },
@@ -12449,7 +12332,6 @@ mod unit_tests {
 
         fn arb_absorb() -> impl Strategy<Value = Absorb> {
             prop_oneof![
-                2 => Just(Absorb::SetLayout),
                 3 => Just(Absorb::ViewCurrent),
                 3 => Just(Absorb::MoveToCurrent),
                 6 => (
@@ -12539,9 +12421,6 @@ mod unit_tests {
                 }
             };
             match op {
-                Absorb::SetLayout => {
-                    out.effects = kinds(&engine.execute(SetLayout(LayoutKind::Column)));
-                }
                 Absorb::ViewCurrent => {
                     let Some(mon) = engine.state.monitors.get(engine.state.sel_mon) else {
                         return out;
@@ -12926,7 +12805,6 @@ mod unit_tests {
                 | Action::MoveMon(d)
                 | Action::OverviewNav(d)
                 | Action::PageSnap(d) => dir_name(*d).to_string(),
-                Action::SetLayout(_) => "column".to_string(),
                 Action::GrowCol(px) => px.to_string(),
                 Action::View(i) | Action::MoveToWs(i) => (i + 1).to_string(),
                 _ => String::new(),

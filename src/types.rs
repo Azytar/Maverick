@@ -62,11 +62,9 @@ impl StateExt for State {
         // `FullscreenPolicy::True` overlays, which `presented_overlay_owner`
         // reports instead — the two helpers stay disjoint, so a caller can union
         // them without double-counting a window.
-        if ws.layout == LayoutKind::Column {
-            let fs = crate::core::layout::fs_ctx(&self.clients, ws, mon.screen);
-            if fs.win.is_some() {
-                return fs.win;
-            }
+        let fs = crate::core::layout::fs_ctx(&self.clients, ws, mon.screen);
+        if fs.win.is_some() {
+            return fs.win;
         }
         None
     }

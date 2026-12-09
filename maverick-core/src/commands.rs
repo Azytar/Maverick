@@ -48,7 +48,7 @@ use crate::layout::{
 use crate::navigation::{clamp_index, next_index, previous_index};
 
 use crate::types::{
-    Column, Dir, FullscreenPolicy, FullscreenSnapshot, LayoutKind, Rect, State, WinFlags, WindowId,
+    Column, Dir, FullscreenPolicy, FullscreenSnapshot, Rect, State, WinFlags, WindowId,
     WindowMode, Workspace,
 };
 
@@ -105,7 +105,7 @@ fn scroll_to_focused(state: &mut State, cfg: &DomainConfig, mi: usize, ws_i: usi
 fn follow_scroll(ws: &Workspace, cfg: &DomainConfig, wa: Rect, fs: FsCtx) -> f32 {
     if ws.overview {
         overview_scroll(ws, &cfg.layout(), wa, fs)
-    } else if cfg.layout().stillpoint && ws.layout == LayoutKind::Column {
+    } else if cfg.layout().stillpoint {
         stillpoint_scroll(ws, &cfg.layout(), wa, fs)
     } else {
         ideal_scroll(ws, &cfg.layout(), wa, fs)
@@ -660,7 +660,7 @@ impl Command for PageSnap {
         let wa = state.monitors[mi].workarea;
         let fs = fs_of(state, mi, ws_i);
         let ws = &mut state.monitors[mi].workspaces[ws_i];
-        if ws.layout != LayoutKind::Column || ws.columns.is_empty() {
+        if ws.columns.is_empty() {
             return CommandReport::new(cmds);
         }
         let g = ribbon_geom(ws, &cfg.layout(), wa, &fs);
@@ -1428,9 +1428,9 @@ impl Command for MoveResize {
 }
 
 #[derive(Debug, Clone, Copy)]
-pub struct SetLayout(pub LayoutKind);
+pub struct CenterFocusedColumn;
 
-impl Command for SetLayout {
+impl Command for CenterFocusedColumn {
     fn execute(&mut self, state: &mut State, cfg: &DomainConfig) -> CommandReport {
         let mut cmds = Vec::new();
         let mi = state.sel_mon;
@@ -1439,19 +1439,15 @@ impl Command for SetLayout {
             if ws_i >= state.monitors[mi].workspaces.len() {
                 return CommandReport::new(cmds);
             }
-            state.monitors[mi].workspaces[ws_i].layout = self.0;
-            // Deterministic scroll after a layout switch: re-center the camera
-            // on the focused column in the new layout so the focused window is
-            // visible at rest even when the camera was displaced.
-            if self.0 == LayoutKind::Column {
-                let wa = state.monitors[mi].workarea;
-                let fs = fs_of(state, mi, ws_i);
-                let scroll =
-                    ideal_scroll(&state.monitors[mi].workspaces[ws_i], &cfg.layout(), wa, fs);
-                state.monitors[mi].workspaces[ws_i]
-                    .camera
-                    .set_offset(scroll);
-            }
+            // Deterministic scroll: re-center the camera on the focused column
+            // so the focused window is visible at rest even when the camera was
+            // displaced (a page snap or a pointer scroll).
+            let wa = state.monitors[mi].workarea;
+            let fs = fs_of(state, mi, ws_i);
+            let scroll = ideal_scroll(&state.monitors[mi].workspaces[ws_i], &cfg.layout(), wa, fs);
+            state.monitors[mi].workspaces[ws_i]
+                .camera
+                .set_offset(scroll);
             cmds.push(Effect::ArrangeMonitor(mi));
             return CommandReport::with_event(
                 cmds,
@@ -2596,7 +2592,6 @@ impl Command for ToggleOverview {
             return CommandReport::new(cmds);
         }
         let ws_i = state.monitors[mi].active_index();
-        let layout = state.monitors[mi].workspaces[ws_i].layout;
         let wa = state.monitors[mi].workarea;
         let enter = !state.monitors[mi].workspaces[ws_i].overview;
         if enter {
@@ -2608,11 +2603,7 @@ impl Command for ToggleOverview {
         }
         let fs = fs_of(state, mi, ws_i);
         let ws = &mut state.monitors[mi].workspaces[ws_i];
-        let scroll = if layout == LayoutKind::Column {
-            follow_scroll(ws, cfg, wa, fs)
-        } else {
-            0.0
-        };
+        let scroll = follow_scroll(ws, cfg, wa, fs);
         ws.camera.set_offset(scroll);
         cmds.push(Effect::ArrangeMonitor(mi));
         CommandReport::with_event(
@@ -2643,7 +2634,6 @@ impl Command for OverviewNav {
             return CommandReport::new(cmds);
         }
         let ws_i = state.monitors[mi].active_index();
-        let layout = state.monitors[mi].workspaces[ws_i].layout;
         let wa = state.monitors[mi].workarea;
         // Entering Overview (it may already be on — this doubles as "show the
         // viewport"). The entry scale is fixed only on the entering half:
@@ -2674,11 +2664,7 @@ impl Command for OverviewNav {
             _ => cur,
         };
         ws.focus.column_idx = new;
-        let scroll = if layout == LayoutKind::Column {
-            follow_scroll(ws, cfg, wa, fs)
-        } else {
-            0.0
-        };
+        let scroll = follow_scroll(ws, cfg, wa, fs);
         ws.camera.set_offset(scroll);
         cmds.push(Effect::ArrangeMonitor(mi));
         // Overview navigation must also move the real input focus to the window
@@ -2716,18 +2702,13 @@ impl Command for OverviewEnter {
             return CommandReport::new(cmds);
         }
         let ws_i = state.monitors[mi].active_index();
-        let layout = state.monitors[mi].workspaces[ws_i].layout;
         let wa = state.monitors[mi].workarea;
         let fs = fs_of(state, mi, ws_i);
         let ws = &mut state.monitors[mi].workspaces[ws_i];
         ws.overview = false;
         ws.overview_scale = 1.0;
         ws.overview_rects.clear();
-        let scroll = if layout == LayoutKind::Column {
-            ideal_scroll(ws, &cfg.layout(), wa, fs)
-        } else {
-            0.0
-        };
+        let scroll = ideal_scroll(ws, &cfg.layout(), wa, fs);
         ws.camera.set_offset(scroll);
         cmds.push(Effect::ArrangeMonitor(mi));
         // "Enter" drops into the selected column: move the real focus there too,

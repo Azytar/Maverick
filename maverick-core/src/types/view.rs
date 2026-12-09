@@ -226,8 +226,6 @@ pub struct Workspace {
     /// Floating windows on this View (excluded from column layout; `Client::geom`
     /// authoritative).
     pub floats: Vec<WindowId>,
-    /// Layout mode for this specific View — independent of every other View.
-    pub layout: LayoutKind,
     /// Overview (spatial-navigation viewport) mode active for this View.
     ///
     /// A flag plus the scale the mode was entered at. The scale is computed
@@ -272,7 +270,6 @@ impl Workspace {
             focus: Focus { column_idx: 0 },
             camera: Camera::new(0.0),
             floats: Vec::new(),
-            layout: LayoutKind::Column,
             overview: false,
             overview_scale: 1.0,
             overview_rects: HashMap::new(),
