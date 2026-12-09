@@ -19,9 +19,13 @@ impl RestartState {
         let mut out = vec![1, state.sel_mon as u32, state.monitors.len() as u32];
         for mon in &state.monitors {
             put_rect(&mut out, mon.screen);
+            let current = mon.view_navigator.current?;
+            // The second View word was the retired origin View. Writing the
+            // current View keeps the stream valid for an older reader, where
+            // "return to origin" then simply stays put.
             out.extend([
-                mon.view_navigator.current?.get(),
-                mon.view_navigator.origin?.get(),
+                current.get(),
+                current.get(),
                 mon.view_navigator.next_id,
                 mon.focused.unwrap_or(0),
             ]);
@@ -115,9 +119,12 @@ impl RestartState {
         state.sel_mon = r.word()? as usize;
         for _ in 0..r.count()? {
             let mut mon = Monitor::new(r.rect()?, 1);
+            let current = ViewId::new(r.word()?);
+            // Historical origin View, retired: consume the word so snapshots
+            // from the compatible candidate stay readable, then discard it.
+            let _origin = r.word()?;
             mon.view_navigator = ViewNavigator {
-                current: Some(ViewId::new(r.word()?)),
-                origin: Some(ViewId::new(r.word()?)),
+                current: Some(current),
                 next_id: r.word()?,
             };
             mon.focused = r.window()?;

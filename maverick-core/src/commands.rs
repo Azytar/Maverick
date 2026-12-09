@@ -1561,28 +1561,6 @@ impl Command for PreviousView {
     }
 }
 
-/// Select the origin View — the explicit return point pinned where the session
-/// started on this monitor. See [`NextView`] for the "no layout branch" contract.
-#[derive(Debug, Clone, Copy)]
-pub struct ReturnToOriginView;
-
-impl Command for ReturnToOriginView {
-    fn execute(&mut self, state: &mut State, cfg: &DomainConfig) -> CommandReport {
-        let mi = state.sel_mon;
-        let Some(mon) = state.monitors.get(mi) else {
-            return CommandReport::new(Vec::new());
-        };
-        let from = mon.active_index();
-        if mon.view_navigator.current() == mon.view_navigator.origin() {
-            return CommandReport::new(Vec::new());
-        }
-        if !state.monitors[mi].return_to_origin() {
-            return CommandReport::new(Vec::new());
-        }
-        finish_view_switch(state, cfg, mi, from)
-    }
-}
-
 #[derive(Debug, Clone, Copy)]
 enum ViewStep {
     Next,
@@ -1653,7 +1631,7 @@ fn finish_view_switch(
 /// Append a new empty View on the selected monitor.
 ///
 /// The **create** lifecycle operation. It is a pure logical transition: no X11
-/// window, pixmap or slot is created, and the current/origin View is left alone
+/// window, pixmap or slot is created, and the current View is left alone
 /// (creating a View must not move the user off what they were looking at).
 ///
 /// The count ceiling is the one already enforced by config parsing for `n_tags`,
@@ -2837,7 +2815,6 @@ mod view_removal_tests {
         assert!(report.event.is_none());
         assert_eq!(state.monitors[0].workspaces.len(), 1);
         assert_eq!(state.monitors[0].view_navigator.current(), Some(only));
-        assert_eq!(state.monitors[0].view_navigator.origin(), Some(only));
     }
 }
 

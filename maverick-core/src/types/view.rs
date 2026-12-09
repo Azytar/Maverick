@@ -1,7 +1,7 @@
 use super::*;
 
-/// Logical navigator over a monitor's Views: which View is **current**, which is
-/// the **origin**, and how to move between them.
+/// Logical navigator over a monitor's Views: which View is **current** and how
+/// to move between them.
 ///
 /// # Contract
 ///
@@ -18,10 +18,9 @@ use super::*;
 ///
 /// # Invariants
 ///
-/// - `current` and `origin` are `Some` **exactly when at least one View
-///   exists**, and then both name an existing View. This is what makes
-///   [`Self::return_to_origin`] total: it can never select a deleted View.
-/// - Both pointers are repaired on every lifecycle change ([`Self::attach`] /
+/// - `current` is `Some` **exactly when at least one View exists**, and then it
+///   names an existing View.
+/// - The pointer is repaired on every lifecycle change ([`Self::attach`] /
 ///   [`Self::detach`]), so no operation below can leave a dangling identifier.
 /// - Navigation refuses (`false`) when `views` is empty rather than inventing a
 ///   fallback; invalid state is surfaced by `State::check_invariants`, not
@@ -36,8 +35,6 @@ use super::*;
 pub struct ViewNavigator {
     /// The currently selected View.
     pub(super) current: Option<ViewId>,
-    /// The explicit return point, pinned when the navigator was first populated.
-    pub(super) origin: Option<ViewId>,
     /// Next never-reused id. Monotonic; only [`Self::mint`] advances it.
     pub(super) next_id: u32,
 }
@@ -70,11 +67,10 @@ fn successor(views: &[Workspace], pos: usize) -> Option<ViewId> {
 }
 
 impl ViewNavigator {
-    /// A navigator with no Views: no current, no origin, next id 0.
+    /// A navigator with no Views: no current, next id 0.
     pub const fn new() -> Self {
         ViewNavigator {
             current: None,
-            origin: None,
             next_id: 0,
         }
     }
@@ -84,14 +80,9 @@ impl ViewNavigator {
         self.current
     }
 
-    /// The return point. `Some` exactly when at least one View exists.
-    pub const fn origin(&self) -> Option<ViewId> {
-        self.origin
-    }
-
-    /// True when no View exists, i.e. `current`/`origin` are both `None`.
+    /// True when no View exists, i.e. `current` is `None`.
     pub const fn is_empty(&self) -> bool {
-        self.current.is_none() && self.origin.is_none()
+        self.current.is_none()
     }
 
     /// Mint the id of a newly created View: strictly increasing for the lifetime
@@ -112,43 +103,32 @@ impl ViewNavigator {
 
     /// Register `id` as an existing View after it was pushed onto `views`.
     ///
-    /// A newly created View only takes over `current`/`origin` when it is the
-    /// *first* one — that is the empty → non-empty transition. Creating a View
-    /// while others exist must not move the user away from what they were looking
-    /// at; membership changes and navigation are separate concerns.
+    /// A newly created View only takes over `current` when it is the *first*
+    /// one — that is the empty → non-empty transition. Creating a View while
+    /// others exist must not move the user away from what they were looking at;
+    /// membership changes and navigation are separate concerns.
     pub fn attach(&mut self, id: ViewId) {
         if self.current.is_none() {
             self.current = Some(id);
         }
-        if self.origin.is_none() {
-            self.origin = Some(id);
-        }
     }
 
-    /// Repair both pointers after the View that used to sit at navigator position
+    /// Repair the pointer after the View that used to sit at navigator position
     /// `pos` was removed, where `removed` is its id and `views` is the list
     /// **after** removal.
     ///
     /// A pointer naming the removed View adopts `successor`; any other pointer
     /// is left alone (it still names an existing View, and its *position* simply
     /// shifted, which is why membership is keyed by id and not by index). Removing
-    /// the last View defines the empty state explicitly: both pointers become
+    /// the last View defines the empty state explicitly: the pointer becomes
     /// `None` rather than dangling.
-    ///
-    /// `current` and `origin` are repaired independently, so removing the origin
-    /// while sitting on a different View moves only the origin.
     pub fn detach(&mut self, views: &[Workspace], removed: ViewId, pos: usize) {
         if views.is_empty() {
             self.current = None;
-            self.origin = None;
             return;
         }
-        let fallback = successor(views, pos);
         if self.current == Some(removed) {
-            self.current = fallback;
-        }
-        if self.origin == Some(removed) {
-            self.origin = fallback;
+            self.current = successor(views, pos);
         }
     }
 
@@ -201,23 +181,6 @@ impl ViewNavigator {
         // own guard, and only the latter overflows `usize` when `i == 0`.
         let j = (i as isize + delta).rem_euclid(n as isize) as usize;
         self.current = Some(views[j].id);
-        true
-    }
-
-    /// Select the origin.
-    ///
-    /// The containment check is the contract, not a defensive nicety: `origin` is
-    /// repaired on every detach, so an origin that names no View is a broken
-    /// invariant — and returning `false` here is what keeps
-    /// `return_to_origin()` from ever selecting a deleted View.
-    pub fn return_to_origin(&mut self, views: &[Workspace]) -> bool {
-        let Some(origin) = self.origin else {
-            return false;
-        };
-        if self.index_of(views, origin).is_none() {
-            return false;
-        }
-        self.current = Some(origin);
         true
     }
 }

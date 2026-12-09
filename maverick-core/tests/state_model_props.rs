@@ -41,13 +41,11 @@ proptest! {
             !st.monitors[0].workspaces.is_empty(),
             "a monitor built for {n_tags} tags has no workspace to work on"
         );
-        // The first View minted is both the current and the origin View, so a
-        // fresh session can always `return_to_origin()`.
+        // The first View minted is the current View.
         let first = st.monitors[0].workspaces[0].id;
         prop_assert_eq!(st.monitors[0].ws().id, first);
         prop_assert_eq!(st.monitors[0].active_index(), 0);
         prop_assert_eq!(st.monitors[0].view_navigator.current(), Some(first));
-        prop_assert_eq!(st.monitors[0].view_navigator.origin(), Some(first));
         // Ids are unique and dense from zero, and every pointer resolves.
         let ids: Vec<u32> = st.monitors[0].workspaces.iter().map(|w| w.id.get()).collect();
         let n = ids.len() as u32;
@@ -1029,7 +1027,6 @@ enum NavigatorOp {
     Next,
     Prev,
     GotoFirst,
-    ReturnToOrigin,
     /// Append a fresh View.
     Create,
     /// Remove the View at a generated position.
@@ -1046,7 +1043,6 @@ fn arb_navigator_op() -> BoxedStrategy<NavigatorOp> {
         4 => Just(NavigatorOp::Next),
         4 => Just(NavigatorOp::Prev),
         2 => Just(NavigatorOp::GotoFirst),
-        2 => Just(NavigatorOp::ReturnToOrigin),
         2 => Just(NavigatorOp::Create),
     ]
     .boxed();
@@ -1122,20 +1118,6 @@ proptest! {
                     prop_assert!(m.goto_view(ring[0]), "goto of a live View refused");
                     prop_assert_eq!(m.view_navigator.current(), Some(ring[0]));
                 }
-                NavigatorOp::ReturnToOrigin => {
-                    let origin = m.view_navigator.origin();
-                    // The contract: `return_to_origin` can only ever succeed onto
-                    // an *existing* View, and that View is the one origin names.
-                    let moved = m.return_to_origin();
-                    match origin {
-                        Some(o) => {
-                            prop_assert!(m.view_index(o).is_some(), "origin names a dead View");
-                            prop_assert!(moved, "return refused a valid origin");
-                            prop_assert_eq!(m.view_navigator.current(), Some(o), "return landed off the origin");
-                        }
-                        None => prop_assert!(!moved, "return selected a View in the empty state"),
-                    }
-                }
                 NavigatorOp::Create => {
                     let id = m.create_view();
                     prop_assert!(m.view_index(id).is_some(), "created View is not in the list");
@@ -1153,7 +1135,6 @@ proptest! {
                     if m.workspaces.is_empty() {
                         prop_assert!(m.view_navigator.is_empty(), "an emptied navigator kept a pointer");
                         prop_assert_eq!(m.remove_view_at(0), None, "remove invented a View");
-                        prop_assert!(!m.return_to_origin());
                         prop_assert!(!m.next_view());
                         prop_assert!(!m.previous_view());
                         continue;
@@ -1163,21 +1144,15 @@ proptest! {
                     let removed = m.remove_view_at(pos);
                     prop_assert_eq!(removed, Some(victim), "remove returned the wrong View");
                     ring.remove(pos);
-                    // The load-bearing invariant: after ANY removal both pointers
-                    // still name existing Views (or both are None in the empty
+                    // The load-bearing invariant: after ANY removal the pointer
+                    // still names an existing View (or is None in the empty
                     // state), and the surviving Views keep their ids.
-                    match (m.view_navigator.current(), m.view_navigator.origin()) {
-                        (None, None) => prop_assert_eq!(ring.len(), 0, "pointers cleared while Views remain"),
-                        (c, o) => {
-                            prop_assert!(c.is_some(), "current is None while Views exist");
-                            prop_assert!(o.is_some(), "origin is None while Views exist");
+                    match m.view_navigator.current() {
+                        None => prop_assert_eq!(ring.len(), 0, "pointer cleared while Views remain"),
+                        Some(c) => {
                             prop_assert!(
-                                c.is_some_and(|id| m.view_index(id).is_some()),
+                                m.view_index(c).is_some(),
                                 "current {:?} names no existing View", c
-                            );
-                            prop_assert!(
-                                o.is_some_and(|id| m.view_index(id).is_some()),
-                                "origin {:?} names no existing View", o
                             );
                             // Navigation must still work from the repaired pointer.
                             if !ring.is_empty() {

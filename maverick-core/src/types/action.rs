@@ -112,8 +112,6 @@ pub enum Action {
     ViewNext,
     /// Select the previous View on the circular navigator (wraps to the last).
     ViewPrev,
-    /// Select the origin View — the explicit return point.
-    ViewReturn,
     /// Append a new empty View on the selected monitor.
     ViewCreate,
     /// Drop View `n` from the selected monitor. Refused while it holds clients

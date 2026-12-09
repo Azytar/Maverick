@@ -399,7 +399,7 @@ impl State {
     ///
     /// This is the *safe* removal: it is the only path that may destroy a
     /// populated View, and it guarantees the surviving state is internally
-    /// consistent — `current`/`origin` name existing Views and every client is
+    /// consistent — `current` names an existing View and every client is
     /// still placed exactly once. `Monitor::remove_view_at` remains available for
     /// the empty case.
     ///
@@ -725,28 +725,22 @@ impl State {
     pub fn check_invariants(&self) -> Result<(), Vec<String>> {
         let mut v = Vec::new();
 
-        // 1. ViewNavigator pointers are valid, and `ViewId`s are unique per monitor.
+        // 1. ViewNavigator pointer is valid, and `ViewId`s are unique per monitor.
         //
-        //    `current`/`origin` must name an existing View whenever any View
-        //    exists — that is what makes `return_to_origin()` total and stops a
-        //    removed View's id from silently resolving to nothing. The empty state
-        //    is the one legal `None` pair.
+        //    `current` must name an existing View whenever any View exists, which
+        //    stops a removed View's id from silently resolving to nothing. The
+        //    empty state is the one legal `None`.
         for (mi, mon) in self.monitors.iter().enumerate() {
             let n = mon.workspaces.len();
-            match (mon.view_navigator.current(), mon.view_navigator.origin()) {
-                (None, None) if n == 0 => {}
-                (None, None) => v.push(format!(
-                    "monitor {mi}: navigator has no current/origin View but {n} exist"
+            match mon.view_navigator.current() {
+                None if n == 0 => {}
+                None => v.push(format!(
+                    "monitor {mi}: navigator has no current View but {n} exist"
                 )),
-                (c, o) => {
-                    if let Some(c) = c.filter(|id| mon.view_index(*id).is_none()) {
+                Some(c) => {
+                    if mon.view_index(c).is_none() {
                         v.push(format!(
                             "monitor {mi}: navigator current {c} names no existing View"
-                        ));
-                    }
-                    if let Some(o) = o.filter(|id| mon.view_index(*id).is_none()) {
-                        v.push(format!(
-                            "monitor {mi}: navigator origin {o} names no existing View"
                         ));
                     }
                 }

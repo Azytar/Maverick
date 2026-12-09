@@ -3402,7 +3402,7 @@ mod unit_tests {
     //
     // The five semantic contracts below are stated as behaviour, not as
     // restatements of the implementation: navigation is circular, instantaneous
-    // and layout-independent; `origin` stays valid; deletion is deterministic;
+    // and layout-independent; deletion is deterministic;
     // membership survives a move; and floating clients are excluded from tiled
     // layout input.
 
@@ -3506,69 +3506,6 @@ mod unit_tests {
         engine.state.check_invariants().expect("state invariants");
     }
 
-    /// `origin` is the return point, it stays valid, and `return_to_origin()` can
-    /// never select a deleted View.
-    #[test]
-    fn origin_is_pinned_and_return_never_selects_a_deleted_view() {
-        use crate::core::commands::{NextView, ReturnToOriginView, ViewWorkspace};
-        let mut engine = setup_engine();
-        let mi = engine.state.sel_mon;
-        engine.state.monitors[mi].reconcile_workspaces(4);
-        let n = engine.state.monitors[mi].workspaces.len();
-        let origin = engine.state.monitors[mi].workspaces[0].id;
-        assert_eq!(
-            engine.state.monitors[mi].view_navigator.origin(),
-            Some(origin),
-            "a fresh monitor's origin is its first View"
-        );
-
-        // Walking the whole navigator leaves origin untouched.
-        for _ in 0..n {
-            NextView.execute_with_cfg(&mut engine.state, &engine.cfg);
-        }
-        assert_eq!(
-            engine.state.monitors[mi].view_navigator.origin(),
-            Some(origin),
-            "navigation must not move the origin"
-        );
-
-        // A full lap lands back on the origin, so move off it before returning —
-        // otherwise the return is correctly absorbed and the test proves nothing.
-        NextView.execute_with_cfg(&mut engine.state, &engine.cfg);
-        assert_ne!(engine.state.monitors[mi].active_index(), 0);
-        assert!(!ReturnToOriginView
-            .execute_with_cfg(&mut engine.state, &engine.cfg)
-            .effects
-            .is_empty());
-        assert_eq!(engine.state.monitors[mi].active_index(), 0);
-
-        // Deleting the origin must not leave it naming a dead View, and returning
-        // must then land on whatever inherited the position. The fixture Views are
-        // empty, so `RemoveView` accepts this one.
-        ViewWorkspace(n - 1).execute_with_cfg(&mut engine.state, &engine.cfg);
-        let mut cmd = crate::core::commands::RemoveView(0);
-        assert!(
-            !cmd.execute_with_cfg(&mut engine.state, &engine.cfg)
-                .effects
-                .is_empty(),
-            "removing an empty View must succeed"
-        );
-        let removed = engine.state.monitors[mi].view_index(origin);
-        assert!(removed.is_none(), "the origin View must be gone");
-        let repaired = engine.state.monitors[mi].view_navigator.origin();
-        assert!(
-            repaired.is_some_and(|o| engine.state.monitors[mi].view_index(o).is_some()),
-            "origin must be repaired to a surviving View, got {repaired:?}"
-        );
-        assert_ne!(
-            repaired,
-            Some(origin),
-            "origin must not still name the deleted View"
-        );
-        assert!(engine.state.monitors[mi].return_to_origin());
-        engine.state.check_invariants().expect("state invariants");
-    }
-
     /// Deleting the **current** View selects a deterministic replacement, and
     /// deleting the **final** View defines the empty state explicitly.
     #[test]
@@ -3615,7 +3552,7 @@ mod unit_tests {
         assert_eq!(
             engine.state.monitors[mi].workspaces[0].id,
             engine.state.monitors[mi].view_navigator.current().unwrap(),
-            "the single surviving View must be both current and origin"
+            "the single surviving View must be current"
         );
         engine.state.check_invariants().expect("state invariants");
     }

@@ -22,7 +22,7 @@ use crate::core::commands::{
     FocusMonitor, FocusWindow, GrowColumn, GrowColumnForWindow, KillWindow, MoveResize,
     MoveToWorkspace, MoveWindow, MoveWindowToMonitor, MoveWindowToWorkspace, NewColumn, NextView,
     OverviewEnter, OverviewNav, PageSnap, PreviousView, Quit, Reload, RemoveView, ResetRowHeight,
-    ResizeRow, Restart, RestoreLayout, ReturnToOriginView, SetFullscreen, SetLayout, Spawn,
+    ResizeRow, Restart, RestoreLayout, SetFullscreen, SetLayout, Spawn,
     ToggleFloat, ToggleFullscreen, ToggleMaximize, ToggleOverview, ViewWorkspace,
 };
 use crate::core::effect::Effect;
@@ -224,7 +224,6 @@ impl Engine {
             Action::View(ws_idx) => self.execute(ViewWorkspace(ws_idx)),
             Action::ViewNext => self.execute(NextView),
             Action::ViewPrev => self.execute(PreviousView),
-            Action::ViewReturn => self.execute(ReturnToOriginView),
             Action::ViewCreate => self.execute(CreateView),
             Action::ViewRemove(pos) => self.execute(RemoveView(pos)),
             Action::MoveToWs(ws_idx) => self.execute(MoveToWorkspace(ws_idx)),

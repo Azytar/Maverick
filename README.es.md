@@ -84,10 +84,6 @@ mantenerlas separadas:
 - `view_next` / `view_prev` avanzan un puesto en un navegador **circular**: desde
   la última View, `next` es la primera; desde la primera, `previous` es la
   última.
-- `view_return` selecciona el `origin` — la View a la que quedó anclado el
-  navegador cuando se creó la primera View de ese monitor. Es una operación total:
-  `origin` se repara en cada eliminación, así que nunca puede nombrar una View
-  borrada.
 - `view <n>` selecciona una View por su posición en la lista del monitor,
   resuelta a través del ViewNavigator, de modo que el cambio es de identidad de View y
   no de índice posicional.
@@ -535,7 +531,7 @@ Los atajos de dígitos generados siguen a `n_tags`. Fijar
 `auto_workspace_binds = false` en `[general]` los suprime, dejando la fila de
 dígitos completamente sin gestionar.
 
-Los pasos del navegador (`view_next`, `view_prev`, `view_return`) y el ciclo de
+Los pasos del navegador (`view_next`, `view_prev`) y el ciclo de
 vida de las Views (`view_create`, `view_remove`) **no** vienen enlazados por
 defecto. Son accesibles por `maverickctl view`, o mediante una tabla
 `[[keybindings]]`.

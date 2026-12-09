@@ -144,8 +144,8 @@ removal shifts every later position without invalidating any reference.
 and it is handed the monitor's list on every call rather than keeping a second
 copy of it. It has no `match layout` and no `LayoutKind` in it
 (`maverick-core/src/types.rs:461-464`): navigation must answer the same question
-whichever layout is installed. Both pointers are repaired by `attach`/`detach`
-(`maverick-core/src/types.rs:559,580`), so `return_to_origin` is total.
+whichever layout is installed. The pointer is repaired by `attach`/`detach`
+(`maverick-core/src/types.ts`), so `current` always names a live View.
 
 **Scroll does not own View navigation.** `arrange`
 (`src/core/layout.rs:210-236`) is the layout's only entry point, consumes

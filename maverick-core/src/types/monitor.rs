@@ -63,10 +63,10 @@ impl ReservedArea {
 ///
 /// - `workarea` is derived from `screen` and `reserved`; never set directly
 ///   except via `recalc_geometry`.
-/// - `navigator.current` and `navigator.origin` both name an existing View in
-///   `workspaces` whenever `workspaces` is non-empty (guaranteed by
-///   `ViewNavigator::attach`/`detach` on every lifecycle change, and re-checked by
-///   `State::check_invariants`). `ViewId`s are unique within this monitor.
+/// - `navigator.current` names an existing View in `workspaces` whenever
+///   `workspaces` is non-empty (guaranteed by `ViewNavigator::attach`/`detach` on
+///   every lifecycle change, and re-checked by `State::check_invariants`).
+///   `ViewId`s are unique within this monitor.
 /// - `focus_stack` contains no duplicates and only known clients.
 #[derive(Debug, Clone)]
 pub struct Monitor {
@@ -79,9 +79,9 @@ pub struct Monitor {
     /// Collapsed per-edge totals, derived from `reserved_regions`.
     pub reserved: ReservedArea,
     /// This monitor's Views, in navigator order. Existence and order live here;
-    /// the [`ViewNavigator`] only names which of them is current and which is origin.
+    /// the [`ViewNavigator`] only names which of them is current.
     pub workspaces: Vec<Workspace>,
-    /// Navigation state: which View is current, which is the origin.
+    /// Navigation state: which View is current.
     pub view_navigator: ViewNavigator,
     /// Logically focused window on this monitor (WM intent; may be `None`).
     pub focused: Option<WindowId>,
@@ -100,9 +100,7 @@ impl Monitor {
     /// backend's RandR/Xinerama detection and session restore both reach this
     /// constructor, so the floor belongs here rather than at each call site.
     ///
-    /// The first View minted becomes both the current and the origin View: the
-    /// origin is the explicit return point, pinned where the session started on
-    /// this monitor.
+    /// The first View minted becomes the current View.
     pub fn new(screen: Rect, n_tags: usize) -> Self {
         let mut navigator = ViewNavigator::new();
         let workspaces = (0..n_tags.max(1))
@@ -197,15 +195,10 @@ impl Monitor {
         self.view_navigator.previous(&self.workspaces)
     }
 
-    /// Select the origin View — see [`ViewNavigator::return_to_origin`].
-    pub fn return_to_origin(&mut self) -> bool {
-        self.view_navigator.return_to_origin(&self.workspaces)
-    }
-
     /// Append a new empty View and return its id.
     ///
     /// The View is a pure logical container: no X11 window, pixmap or slot is
-    /// created, and the current/origin View are left alone unless this is the
+    /// created, and the current View is left alone unless this is the
     /// first View (see [`ViewNavigator::attach`]).
     pub fn create_view(&mut self) -> ViewId {
         let id = self.view_navigator.mint();
@@ -214,12 +207,12 @@ impl Monitor {
         id
     }
 
-    /// Drop the View at navigator position `pos`, repairing `current`/`origin`.
+    /// Drop the View at navigator position `pos`, repairing `current`.
     ///
     /// `pos` is the position **before** removal. Returns the removed View's id.
     ///
     /// This is the single place a View is destroyed, so `detach` is guaranteed to
-    /// run and no deletion path can leave `current` or `origin` dangling.
+    /// run and no deletion path can leave `current` dangling.
     ///
     /// The View's *clients* are not touched here — a `Monitor` has no access to
     /// `State::clients`, and re-homing them needs both halves. Removal that
@@ -320,7 +313,7 @@ impl Monitor {
     /// clamped to the last surviving View by the caller). `n_tags == 0` is
     /// clamped to 1: zero Views would make every subsequent `ws()` panic.
     ///
-    /// Shrinking goes through [`ViewNavigator::detach`], so a `current` or `origin`
+    /// Shrinking goes through [`ViewNavigator::detach`], so a `current`
     /// pointing at a dropped View is repaired by the same deterministic rule as an
     /// explicit removal instead of the old bare clamp.
     pub fn reconcile_workspaces(&mut self, n_tags: usize) {

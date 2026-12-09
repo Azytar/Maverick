@@ -33,10 +33,10 @@
 //! B. `Client::monitor` and `Client::workspace` agree with the placement tree:
 //!    a client's `(monitor, ViewId)` names the View that actually references it.
 //!    `ViewId`s are never reused, so a dangling reference is detectable.
-//! B2. `ViewNavigator::current` and `ViewNavigator::origin` both name an existing View
-//!    whenever the monitor has at least one View (and are both `None` only when
-//!    it has none). View identity is independent of navigator position and of any
-//!    X11 window id, and navigation is independent of `LayoutKind`.
+//! B2. `ViewNavigator::current` names an existing View whenever the monitor
+//!    has at least one View (and is `None` only when it has none). View identity
+//!    is independent of navigator position and of any X11 window id, and
+//!    navigation is independent of `LayoutKind`.
 //! C. The scroll camera is an *input* to the projection, not a source of
 //!    truth: `arrange_columns` derives each column's x from `camera.position`,
 //!    so the layout is a pure function of the state. `position` is checked

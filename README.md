@@ -79,9 +79,6 @@ them apart:
 
 - `view_next` / `view_prev` step one place around a **circular** navigator: next
   from the last View is the first, previous from the first is the last.
-- `view_return` selects the `origin` — the View the navigator was pinned to when
-  that monitor's first View was created. It is a total operation: `origin` is
-  repaired on every removal, so it can never name a deleted View.
 - `view <n>` selects a View by its position in the monitor's list, resolved
   through the ViewNavigator, so the switch is a change of View identity rather than a
   positional index.
@@ -576,7 +573,7 @@ The generated digit bindings follow `n_tags`. Setting
 `auto_workspace_binds = false` in `[general]` suppresses them, leaving the digit
 row entirely unmanaged.
 
-ViewNavigator stepping (`view_next`, `view_prev`, `view_return`) and View lifecycle
+ViewNavigator stepping (`view_next`, `view_prev`) and View lifecycle
 (`view_create`, `view_remove`) are **not** bound by default. They are reachable
 through `maverickctl view`, or through a `[[keybindings]]` table.
 

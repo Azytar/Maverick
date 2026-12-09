@@ -68,7 +68,6 @@ pub static ACTIONS: &[(&str, ArgKind)] = &[
     ("view", ArgKind::Ws),
     ("view_next", ArgKind::None),
     ("view_prev", ArgKind::None),
-    ("view_return", ArgKind::None),
     ("view_create", ArgKind::None),
     ("view_remove", ArgKind::Ws),
     ("move_to_ws", ArgKind::Ws),
@@ -117,7 +116,6 @@ pub fn name(a: &Action) -> &'static str {
         Action::View(_) => "view",
         Action::ViewNext => "view_next",
         Action::ViewPrev => "view_prev",
-        Action::ViewReturn => "view_return",
         Action::ViewCreate => "view_create",
         Action::ViewRemove(_) => "view_remove",
         Action::MoveToWs(_) => "move_to_ws",
@@ -432,7 +430,6 @@ pub fn parse(input: &str) -> Option<Action> {
         "view" => has_arg.then(|| ws_from(arg)).flatten().map(Action::View),
         "view_next" => none_if_arg(has_arg, Action::ViewNext),
         "view_prev" => none_if_arg(has_arg, Action::ViewPrev),
-        "view_return" => none_if_arg(has_arg, Action::ViewReturn),
         "view_create" => none_if_arg(has_arg, Action::ViewCreate),
         "view_remove" => has_arg
             .then(|| ws_from(arg))

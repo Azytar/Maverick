@@ -334,7 +334,6 @@ mod tests {
         // Snapshot every piece of logical state the invariant names.
         let before = (
             state.monitors[0].view_navigator.current(),
-            state.monitors[0].view_navigator.origin(),
             state.monitors[0]
                 .workspaces
                 .iter()
@@ -363,7 +362,6 @@ mod tests {
 
         let after = (
             state.monitors[0].view_navigator.current(),
-            state.monitors[0].view_navigator.origin(),
             state.monitors[0]
                 .workspaces
                 .iter()
