@@ -11,6 +11,15 @@ before it makes no compatibility promise.
 
 ## [Unreleased]
 
+Nothing yet.
+
+## [2.0.0-rc.1] - not released
+
+Maverick 2.0 is a major release: the public Rust API, action vocabulary and
+layout behaviour changed incompatibly. This is a release candidate; the final
+version and date belong to the actually published revision. See
+[docs/migration-2.0.md](docs/migration-2.0.md) for migration.
+
 ### Changed
 
 - The View selector is now `ViewNavigator` (`Monitor::view_navigator`);
@@ -72,6 +81,12 @@ before it makes no compatibility promise.
   by the minimum needed to bring the column into view. The default remains the
   Scroll centering policy, and Overview, fullscreen and View switches keep
   their own camera paths.
+- Weighted row tiling (RIBBON): a column is a stack of rows with individual
+  weights, and new row actions resize (`resize_row`), reset and equalize them.
+- `consume_window` and `expel_window` move the focused tile into the adjacent
+  column or out into its own column, without rewriting a surviving column's
+  width. Default chords are `Super+Alt+H/L` and `Super+Alt+Shift+H/L`, with the
+  previous bracket chords kept as aliases.
 
 ### Fixed
 
@@ -225,6 +240,21 @@ before it makes no compatibility promise.
   to the root while the protocol is offered, and the echo of that offer
   settles quietly instead of repairing a second time (which could land after
   the client's self-take and yank the focus back off it).
+
+### Removed
+
+- Accordion's focus-driven column widening (`accordion_boost`). The key is
+  still recognized but ignored with a diagnostic; use explicit `grow_col` /
+  `grow_column_pct` or STILLPOINT instead.
+- Viewport Zoom as stored workspace state. The viewport mode is derived from
+  `page_zoom`; the restart word order is unchanged.
+- `Action::ViewReturn` and the origin View. The restart handoff still reads and
+  validates the origin slot but discards it.
+- The `layout` and `set_layout` action verbs. `LayoutKind::Column` remains the
+  single wire variant, and `Super+T` now runs `center_focused_column`.
+- `Workspace::layout` from the Rust API. `Monitor::carousel` is now
+  `Monitor::view_navigator`; `Carousel` remains a type alias for
+  `ViewNavigator`.
 
 ## [1.1.1] - 2026-10-05
 
