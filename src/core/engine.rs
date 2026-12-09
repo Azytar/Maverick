@@ -18,12 +18,12 @@
 
 use crate::config::Cfg;
 use crate::core::commands::{
-    CollapseColumn, Command, ConsumeWindow, CreateView, EqualizeRows, ExpelWindow, FocusDirection,
-    FocusMonitor, FocusWindow, GrowColumn, GrowColumnForWindow, KillWindow, MoveResize,
-    MoveToWorkspace, MoveWindow, MoveWindowToMonitor, MoveWindowToWorkspace, NewColumn, NextView,
-    OverviewEnter, OverviewNav, PageSnap, PreviousView, Quit, Reload, RemoveView, ResetRowHeight,
-    ResizeRow, Restart, RestoreLayout, SetFullscreen, Spawn,
-    CenterFocusedColumn, ToggleFloat, ToggleFullscreen, ToggleMaximize, ToggleOverview, ViewWorkspace,
+    CenterFocusedColumn, CollapseColumn, Command, ConsumeWindow, CreateView, EqualizeRows,
+    ExpelWindow, FocusDirection, FocusMonitor, FocusWindow, GrowColumn, GrowColumnForWindow,
+    KillWindow, MoveResize, MoveToWorkspace, MoveWindow, MoveWindowToMonitor,
+    MoveWindowToWorkspace, NewColumn, NextView, OverviewEnter, OverviewNav, PageSnap, PreviousView,
+    Quit, Reload, RemoveView, ResetRowHeight, ResizeRow, Restart, RestoreLayout, SetFullscreen,
+    Spawn, ToggleFloat, ToggleFullscreen, ToggleMaximize, ToggleOverview, ViewWorkspace,
 };
 use crate::core::effect::Effect;
 use crate::core::event::{Event, EventBus, EventHandler};

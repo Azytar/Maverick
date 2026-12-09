@@ -3144,26 +3144,18 @@ mod tests {
             any::<bool>(),
         )
             .prop_map(
-                |(
-                    screen,
-                    workarea,
-                    wins,
-                    cam,
-                    oscale,
-                    overview,
-                    gaps,
-                    border,
-                    smart_gaps,
-                )| Scenario {
-                    screen,
-                    workarea,
-                    wins,
-                    cam,
-                    oscale,
-                    overview,
-                    gaps,
-                    border,
-                    smart_gaps,
+                |(screen, workarea, wins, cam, oscale, overview, gaps, border, smart_gaps)| {
+                    Scenario {
+                        screen,
+                        workarea,
+                        wins,
+                        cam,
+                        oscale,
+                        overview,
+                        gaps,
+                        border,
+                        smart_gaps,
+                    }
                 },
             )
     }

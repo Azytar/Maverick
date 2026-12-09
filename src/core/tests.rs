@@ -1008,7 +1008,7 @@ mod unit_tests {
         use crate::core::commands::ToggleOverview;
         for n in [1usize, 2, 3, 6, 9] {
             let mut engine = ribbon_engine(n, 0.25);
-                settle(&mut engine);
+            settle(&mut engine);
             let mi = engine.state.sel_mon;
             let ws_i = engine.state.monitors[mi].active_index();
             let settled: Vec<(u32, u32)> =
@@ -7526,8 +7526,7 @@ mod unit_tests {
                     .iter()
                     .find(|ws| ws.id == c.workspace)
                     .expect("client is placed in an existing View");
-                let is_overlay = c.is_fullscreen()
-                    || ws.presented_maximize == Some(d.window);
+                let is_overlay = c.is_fullscreen() || ws.presented_maximize == Some(d.window);
                 if is_overlay {
                     continue;
                 }
@@ -8500,8 +8499,6 @@ mod unit_tests {
     fn r5_build_chain(depth: u32, maximized: bool) -> Engine {
         let mut engine = setup_engine();
         let mi = engine.state.sel_mon;
-        if !maximized {
-        }
         t_manage(&mut engine, 1);
         if maximized {
             t_set_maximized(&mut engine, 1);
@@ -10102,8 +10099,7 @@ mod unit_tests {
                             .iter()
                             .find(|ws| ws.id == c.workspace)
                             .expect("client is placed in an existing View");
-                        let is_overlay = c.is_fullscreen()
-                            || ws.presented_maximize == Some(*win);
+                        let is_overlay = c.is_fullscreen() || ws.presented_maximize == Some(*win);
                         if !is_overlay {
                             let wa = mon.workarea;
                             assert!(
@@ -11119,8 +11115,7 @@ mod unit_tests {
             CollapseColumn, Command, FocusDirection, FocusMonitor, FocusWindow, GrowColumn,
             KillWindow, ManageFocusIntent, MoveResize, MoveToWorkspace, MoveWindow,
             MoveWindowToMonitor, NewColumn, OverviewEnter, OverviewNav, PageSnap, Quit, Restart,
-            Spawn, ToggleFloat, ToggleFullscreen, ToggleMaximize, ToggleOverview,
-            ViewWorkspace,
+            Spawn, ToggleFloat, ToggleFullscreen, ToggleMaximize, ToggleOverview, ViewWorkspace,
         };
         use crate::core::effect::Effect;
         use crate::core::event::CommandReport;

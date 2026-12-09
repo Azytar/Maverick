@@ -48,8 +48,8 @@ use crate::layout::{
 use crate::navigation::{clamp_index, next_index, previous_index};
 
 use crate::types::{
-    Column, Dir, FullscreenPolicy, FullscreenSnapshot, Rect, State, WinFlags, WindowId,
-    WindowMode, Workspace,
+    Column, Dir, FullscreenPolicy, FullscreenSnapshot, Rect, State, WinFlags, WindowId, WindowMode,
+    Workspace,
 };
 
 /// Ceiling on Views per monitor, for `CreateView`.

@@ -27,9 +27,7 @@ use crate::config::LayoutConfig;
 use crate::config::ALPHA_MIN;
 use crate::config::DEFAULT_OVERVIEW_SCALE;
 
-use crate::types::{
-    Client, Monitor, Rect, RibbonAlignment, SizeHints, State, WindowId, Workspace,
-};
+use crate::types::{Client, Monitor, Rect, RibbonAlignment, SizeHints, State, WindowId, Workspace};
 
 /// Scratch placements cleared on every call. Normal rectangles become
 /// DesiredState; Overview rectangles describe images and never configure clients.

@@ -523,7 +523,6 @@ maverick --help
 | Enfocar el monitor siguiente | `Super+Tab` | cicla por el orden de enumeración de monitores |
 | Mover la ventana al monitor siguiente | `Super+Shift+Tab` | cicla por el orden de enumeración de monitores |
 | Overview: alternar / entrar / siguiente / anterior | `Super+O` / `Super+E` / `Super+N` / `Super+Shift+O` | viewport de escala fija para elegir columna |
-| Zoom del viewport dentro / fuera | `Super+=` / `Super+-` | agranda o restaura el ribbon |
 | Page-snap derecha / izquierda | `Super+]` / `Super+[` | mueve la cámara una pantalla |
 | Seleccionar View | `Super+1` … `Super+9` | generados por View, hasta `n_tags` |
 | Enviar ventana a una View | `Super+Shift+1` … `Super+Shift+9` | generados por View |

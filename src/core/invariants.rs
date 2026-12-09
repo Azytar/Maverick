@@ -1053,10 +1053,7 @@ fn layout_switch_with_displaced_camera_recenters_focused_column() {
         wa,
         fs,
     );
-    let _proj = focus_step(
-        &mut engine,
-        crate::core::commands::CenterFocusedColumn,
-    );
+    let _proj = focus_step(&mut engine, crate::core::commands::CenterFocusedColumn);
 
     let cam = engine.state.monitors[mi].workspaces[ws_i].camera.position;
     assert!(

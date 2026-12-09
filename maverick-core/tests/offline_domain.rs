@@ -5,16 +5,12 @@
 //! `layout::arrange`, `present::present_into`) rather than a parallel model, so
 //! the pure domain path is demonstrated by consumers, not asserted by name.
 
-use maverick_core::commands::{
-    Command, FocusDirection, GrowColumn, ToggleFloat, ToggleFullscreen,
-};
+use maverick_core::commands::{Command, FocusDirection, GrowColumn, ToggleFloat, ToggleFullscreen};
 use maverick_core::config::{DomainConfig, LayoutConfig};
 use maverick_core::desired::DesiredState;
 use maverick_core::layout::{arrange, Placements, RibbonScratch};
 use maverick_core::present::present_into;
-use maverick_core::types::{
-    Client, Dir, Focus, Monitor, Rect, State, WinFlags, WindowId,
-};
+use maverick_core::types::{Client, Dir, Focus, Monitor, Rect, State, WinFlags, WindowId};
 
 const SCREEN: Rect = Rect {
     x: 0,

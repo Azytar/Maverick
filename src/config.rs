@@ -366,7 +366,7 @@ pub fn compiled_config() -> Cfg {
         (sup, k!(b'e'), Action::OverviewEnter),
         // page-snap scrolling
         (sup, XK_BRACKETRIGHT, Action::PageSnap(Dir::Right)), // Mod4+]  scroll one page right
-        (sup, XK_BRACKETLEFT, Action::PageSnap(Dir::Left)), // Mod4+[  scroll one page left
+        (sup, XK_BRACKETLEFT, Action::PageSnap(Dir::Left)),   // Mod4+[  scroll one page left
     ];
 
     Cfg {

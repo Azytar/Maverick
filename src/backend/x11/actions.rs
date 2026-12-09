@@ -448,9 +448,7 @@ impl WindowManager {
                     .and_then(|m| m.focused),
             };
             let origin = match &action {
-            Action::View(_) | Action::ViewNext | Action::ViewPrev => {
-                    "VIEW_CHANGE"
-                }
+                Action::View(_) | Action::ViewNext | Action::ViewPrev => "VIEW_CHANGE",
                 _ => "USER_ACTION",
             };
             win.map(|win| (win, origin))

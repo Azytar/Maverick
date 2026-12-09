@@ -551,7 +551,6 @@ default** binding set: 47 explicit bindings plus one `Super+<digit>` and one
 | Focus the next monitor | `Super+Tab` | cycles monitor enumeration order |
 | Move window to the next monitor | `Super+Shift+Tab` | cycles monitor enumeration order |
 | Overview toggle / enter / next / previous | `Super+O` / `Super+E` / `Super+N` / `Super+Shift+O` | fixed-scale navigation viewport for picking a column |
-| Viewport zoom in / out | `Super+=` / `Super+-` | enlarges or restores the ribbon |
 | Page-snap right / left | `Super+]` / `Super+[` | scrolls the camera one screen-width |
 | Select View | `Super+1` … `Super+9` | generated per View, up to `n_tags` |
 | Send window to View | `Super+Shift+1` … `Super+Shift+9` | generated per View |

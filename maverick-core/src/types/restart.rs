@@ -649,6 +649,43 @@ mod tests {
     }
 
     #[test]
+    fn a_legacy_snapshot_with_viewport_zoom_still_decodes_and_drops_it() {
+        // The compatible candidate encoded an active Viewport Zoom as a mode
+        // flag plus a factor above 1.0. Both words are still consumed and the
+        // factor validated, but the zoom itself is retired.
+        let original = layout();
+        let canonical = RestartState::encode(&original).unwrap();
+        let mut words = canonical.clone();
+
+        // Walk the fixed prefix to the first workspace's zoom words.
+        let mut i = 0;
+        i += 3; // version, sel_mon, monitor count
+        i += 4; // screen rect
+        i += 4; // current, origin, next_id, focused
+        let stack_len = words[i] as usize;
+        i += 1 + stack_len; // focus stack
+        i += 1; // workspace count
+        i += 3; // View id, focus column, camera
+        let zoom_flag = i;
+        let page_zoom = i + 1;
+        assert_eq!(words[zoom_flag], 0, "canonical snapshots carry no zoom");
+        assert_eq!(words[page_zoom], 1.0f32.to_bits());
+
+        words[zoom_flag] = 1;
+        words[page_zoom] = 2.0f32.to_bits();
+        let decoded = RestartState::decode(&words).expect("a zoomed snapshot is readable");
+        assert_eq!(
+            RestartState::encode(&decoded.0).unwrap(),
+            canonical,
+            "the retired zoom must not survive the handoff"
+        );
+
+        // A corrupt factor is still rejected rather than silently adopted.
+        words[page_zoom] = 0.5f32.to_bits();
+        assert!(RestartState::decode(&words).is_none());
+    }
+
+    #[test]
     fn malformed_handoffs_are_rejected_before_state_is_applied() {
         let mut original = layout();
         let words = RestartState::encode(&original).unwrap();
