@@ -10,7 +10,7 @@ mod unit_tests {
         WindowId,
     };
 
-    /// The `ViewId` of carousel position `ws_i` on monitor `mi` of `st`.
+    /// The `ViewId` of navigator position `ws_i` on monitor `mi` of `st`.
     ///
     /// Membership is keyed by identity, but a test reasons about "workspace 2",
     /// so every fixture resolves the position it means into the View that occupies
@@ -2352,7 +2352,7 @@ mod unit_tests {
         }
     }
 
-    /// `tree`'s `workspace` is the carousel index of the View the client sits in,
+    /// `tree`'s `workspace` is the navigator index of the View the client sits in,
     /// as a bare number — never the `view#N` the `ViewId` renders as.
     ///
     /// `maverickctl`'s `workspace_of` reads the field with `as_u64` and falls
@@ -2381,7 +2381,7 @@ mod unit_tests {
         assert_eq!(
             entry.get("workspace").and_then(Json::as_u64),
             Some(ws_i as u64),
-            "workspace must be the carousel index of the client's View: {doc}"
+            "workspace must be the navigator index of the client's View: {doc}"
         );
     }
 
@@ -3510,7 +3510,7 @@ mod unit_tests {
         assert_eq!(engine.state.best_focus(mi), Some(1));
     }
 
-    // --- carousel navigation -------------------------------------------------
+    // --- navigator navigation -------------------------------------------------
     //
     // The five semantic contracts below are stated as behaviour, not as
     // restatements of the implementation: navigation is circular, instantaneous
@@ -3600,7 +3600,7 @@ mod unit_tests {
             "navigation must be deterministic, not time-dependent"
         );
         assert!(
-            engine.state.monitors[mi].carousel.current().is_some(),
+            engine.state.monitors[mi].view_navigator.current().is_some(),
             "current must name a View"
         );
 
@@ -3629,17 +3629,17 @@ mod unit_tests {
         let n = engine.state.monitors[mi].workspaces.len();
         let origin = engine.state.monitors[mi].workspaces[0].id;
         assert_eq!(
-            engine.state.monitors[mi].carousel.origin(),
+            engine.state.monitors[mi].view_navigator.origin(),
             Some(origin),
             "a fresh monitor's origin is its first View"
         );
 
-        // Walking the whole carousel leaves origin untouched.
+        // Walking the whole navigator leaves origin untouched.
         for _ in 0..n {
             NextView.execute_with_cfg(&mut engine.state, &engine.cfg);
         }
         assert_eq!(
-            engine.state.monitors[mi].carousel.origin(),
+            engine.state.monitors[mi].view_navigator.origin(),
             Some(origin),
             "navigation must not move the origin"
         );
@@ -3667,7 +3667,7 @@ mod unit_tests {
         );
         let removed = engine.state.monitors[mi].view_index(origin);
         assert!(removed.is_none(), "the origin View must be gone");
-        let repaired = engine.state.monitors[mi].carousel.origin();
+        let repaired = engine.state.monitors[mi].view_navigator.origin();
         assert!(
             repaired.is_some_and(|o| engine.state.monitors[mi].view_index(o).is_some()),
             "origin must be repaired to a surviving View, got {repaired:?}"
@@ -3696,7 +3696,7 @@ mod unit_tests {
         let successor = engine.state.monitors[mi].workspaces[3].id;
         engine.state.remove_view(mi, 2);
         assert_eq!(
-            engine.state.monitors[mi].carousel.current(),
+            engine.state.monitors[mi].view_navigator.current(),
             Some(successor),
             "removing the current View must select the one that took its place"
         );
@@ -3713,7 +3713,7 @@ mod unit_tests {
         engine.state.monitors[mi].goto_view(at_last);
         engine.state.remove_view(mi, last);
         assert_eq!(
-            engine.state.monitors[mi].carousel.current(),
+            engine.state.monitors[mi].view_navigator.current(),
             Some(tail),
             "removing the last View must select the new tail"
         );
@@ -3726,7 +3726,7 @@ mod unit_tests {
         assert_eq!(engine.state.monitors[mi].workspaces.len(), 1);
         assert_eq!(
             engine.state.monitors[mi].workspaces[0].id,
-            engine.state.monitors[mi].carousel.current().unwrap(),
+            engine.state.monitors[mi].view_navigator.current().unwrap(),
             "the single surviving View must be both current and origin"
         );
         engine.state.check_invariants().expect("state invariants");
@@ -3841,9 +3841,9 @@ mod unit_tests {
     }
 
     /// Creating a View is a purely logical transition: it must not move the
-    /// current View, and a removal of the *current* View re-points the carousel.
+    /// current View, and a removal of the *current* View re-points the navigator.
     #[test]
-    fn view_creation_and_removal_respect_the_carousel() {
+    fn view_creation_and_removal_respect_the_navigator() {
         use crate::core::commands::{CreateView, RemoveView};
         let mut engine = setup_engine();
         let mi = engine.state.sel_mon;
@@ -3851,7 +3851,7 @@ mod unit_tests {
         // `n_tags = 9`, which is exactly the ceiling.
         engine.state.monitors[mi].reconcile_workspaces(3);
         let before = engine.state.monitors[mi].workspaces.len();
-        let current = engine.state.monitors[mi].carousel.current().unwrap();
+        let current = engine.state.monitors[mi].view_navigator.current().unwrap();
 
         CreateView.execute_with_cfg(&mut engine.state, &engine.cfg);
         assert_eq!(
@@ -3860,7 +3860,7 @@ mod unit_tests {
             "CreateView must append a View"
         );
         assert_eq!(
-            engine.state.monitors[mi].carousel.current(),
+            engine.state.monitors[mi].view_navigator.current(),
             Some(current),
             "creating a View must not move the user off what they were looking at"
         );
@@ -3871,7 +3871,10 @@ mod unit_tests {
         let r = RemoveView(before).execute_with_cfg(&mut engine.state, &engine.cfg);
         assert!(!r.effects.is_empty(), "removing an empty View must succeed");
         assert_eq!(engine.state.monitors[mi].workspaces.len(), before);
-        assert_eq!(engine.state.monitors[mi].carousel.current(), Some(current));
+        assert_eq!(
+            engine.state.monitors[mi].view_navigator.current(),
+            Some(current)
+        );
 
         // A removal that would leave no View at all is refused by the state API's
         // own clamp path, so the monitor always has something to activate.
@@ -6183,7 +6186,7 @@ mod unit_tests {
                 {
                     match s.clients.get(&w) {
                         Some(c) if c.is_maximized()
-                            && Some(c.workspace) == m.carousel.current() => {}
+                            && Some(c.workspace) == m.view_navigator.current() => {}
                         _ => panic!("seed {SEED:#x} step {step} op {op}: presented_maximize {w} on mon {mi} invalid"),
                     }
                 }
@@ -6265,7 +6268,7 @@ mod unit_tests {
                         let target = (rng.next() % nmon as u64) as usize;
                         let tws = (rng.next() % nws as u64) as usize;
                         engine.state.sel_mon = target;
-                        // Switching Views is a carousel goto, not a positional
+                        // Switching Views is a navigator goto, not a positional
                         // write — the same public path the command uses.
                         if let Some(view) = engine.state.monitors[target].view_id(tws) {
                             engine.state.monitors[target].goto_view(view);
@@ -7681,7 +7684,7 @@ mod unit_tests {
                         let tws = rng.below(engine.state.monitors[target].workspaces.len() as u32)
                             as usize;
                         engine.state.sel_mon = target;
-                        // Switching Views is a carousel goto, not a positional
+                        // Switching Views is a navigator goto, not a positional
                         // write — the same public path the command uses.
                         if let Some(view) = engine.state.monitors[target].view_id(tws) {
                             engine.state.monitors[target].goto_view(view);
@@ -9282,7 +9285,7 @@ mod unit_tests {
                         let tws = rng.below(engine.state.monitors[target].workspaces.len() as u32)
                             as usize;
                         engine.state.sel_mon = target;
-                        // Switching Views is a carousel goto, not a positional
+                        // Switching Views is a navigator goto, not a positional
                         // write — the same public path the command uses.
                         if let Some(view) = engine.state.monitors[target].view_id(tws) {
                             engine.state.monitors[target].goto_view(view);
@@ -10908,7 +10911,7 @@ mod unit_tests {
                 state
                     .clients
                     .get(&w)
-                    .is_some_and(|c| Some(c.workspace) == m.carousel.current())
+                    .is_some_and(|c| Some(c.workspace) == m.view_navigator.current())
             }));
         }
     }
@@ -10934,7 +10937,7 @@ mod unit_tests {
             m.focused.is_none_or(|w| {
                 st.clients
                     .get(&w)
-                    .is_some_and(|c| Some(c.workspace) == m.carousel.current())
+                    .is_some_and(|c| Some(c.workspace) == m.view_navigator.current())
             }),
             "focused must live on the active workspace after ViewWorkspace"
         );

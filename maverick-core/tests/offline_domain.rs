@@ -200,7 +200,7 @@ fn empty_and_stale_monitors_project_nothing_instead_of_panicking() {
 
     state.monitors.push(Monitor::new(SCREEN, 1));
     state.monitors[0].workspaces.clear();
-    state.monitors[0].carousel = Default::default();
+    state.monitors[0].view_navigator = Default::default();
     arrange(
         &state,
         0,

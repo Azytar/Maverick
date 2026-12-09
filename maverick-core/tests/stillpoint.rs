@@ -46,7 +46,7 @@ fn workspace() -> State {
     ));
     let view = st.monitors[0].workspaces[0].id;
     let mon = &mut st.monitors[0];
-    assert!(mon.carousel.goto(&mon.workspaces, view));
+    assert!(mon.view_navigator.goto(&mon.workspaces, view));
     for n in 1..=COLUMNS as WindowId {
         st.add_client(Client::new(n, 0, view));
         st.monitors[0].workspaces[0].add_tiled(n, WEIGHT);

@@ -217,7 +217,7 @@ proptest! {
 //
 // Config reload and monitor preservation can call this repeatedly with the same
 // count. A second call must not mint fresh identities, repair already-valid
-// carousel pointers, or rewrite View payload: doing so would turn an idempotent
+// navigator pointers, or rewrite View payload: doing so would turn an idempotent
 // state reconciliation into hidden work on every repeated notification.
 proptest! {
     #[test]
@@ -250,8 +250,8 @@ proptest! {
             .iter()
             .map(|ws| ws.page_zoom.to_bits())
             .collect();
-        let current = m.carousel.current();
-        let origin = m.carousel.origin();
+        let current = m.view_navigator.current();
+        let origin = m.view_navigator.origin();
 
         m.reconcile_workspaces(target);
 
@@ -278,12 +278,12 @@ proptest! {
             zoom_bits,
             "a fixed-point reconcile changed View zoom state"
         );
-        prop_assert_eq!(m.carousel.current(), current, "current moved at the fixed point");
-        prop_assert_eq!(m.carousel.origin(), origin, "origin moved at the fixed point");
+        prop_assert_eq!(m.view_navigator.current(), current, "current moved at the fixed point");
+        prop_assert_eq!(m.view_navigator.origin(), origin, "origin moved at the fixed point");
     }
 }
 
-// Views stay a non-empty list, growing and shrinking through the carousel, and
+// Views stay a non-empty list, growing and shrinking through the navigator, and
 // growing or shrinking keeps the Views that survive *by identity*.
 //
 // The point of keying on `ViewId` rather than on list position: a shrink must
@@ -308,7 +308,7 @@ proptest! {
             .iter()
             .map(|ws| (ws.id, ws.floats.clone()))
             .collect();
-        // Put the carousel on the *last* View, so a shrink that drops it has to
+        // Put the navigator on the *last* View, so a shrink that drops it has to
         // repair `current`, and `origin` (still the first View) has to survive.
         let picked = m.workspaces[m.workspaces.len() - 1].id;
         m.goto_view(picked);
@@ -340,12 +340,12 @@ proptest! {
         }
         // Every pointer names an existing View.
         prop_assert!(
-            m.carousel.current().is_some_and(|c| m.view_index(c).is_some()),
-            "current {:?} names no existing View", m.carousel.current()
+            m.view_navigator.current().is_some_and(|c| m.view_index(c).is_some()),
+            "current {:?} names no existing View", m.view_navigator.current()
         );
         prop_assert!(
-            m.carousel.origin().is_some_and(|o| m.view_index(o).is_some()),
-            "origin {:?} names no existing View", m.carousel.origin()
+            m.view_navigator.origin().is_some_and(|o| m.view_index(o).is_some()),
+            "origin {:?} names no existing View", m.view_navigator.origin()
         );
     }
 }
@@ -370,13 +370,13 @@ proptest! {
 
         // A fresh monitor's origin is its first View, so `return_to_origin` has
         // something real to return to and is *expected* to succeed here.
-        prop_assert_eq!(m.carousel.origin(), Some(live[0]), "origin is not the first View");
+        prop_assert_eq!(m.view_navigator.origin(), Some(live[0]), "origin is not the first View");
 
         // A full lap returns to the starting View: `next` is a permutation of the
         // cycle, so `tags` steps are the identity.
         let start = live[0];
         for _ in 0..tags {
-            prop_assert!(m.next_view(), "next() refused on a non-empty carousel");
+            prop_assert!(m.next_view(), "next() refused on a non-empty navigator");
         }
         prop_assert_eq!(m.ws().id, start, "a full lap of next() did not return");
 
@@ -386,50 +386,50 @@ proptest! {
         for _ in 0..steps {
             prop_assert!(m.previous_view(), "previous() refused");
             prop_assert!(m.next_view(), "next() refused");
-            prop_assert_eq!(m.carousel.current(), Some(start), "previous+next did not cancel");
+            prop_assert_eq!(m.view_navigator.current(), Some(start), "previous+next did not cancel");
             prop_assert!(m.next_view(), "next() refused");
             prop_assert!(m.previous_view(), "previous() refused");
-            prop_assert_eq!(m.carousel.current(), Some(start), "next+previous did not cancel");
+            prop_assert_eq!(m.view_navigator.current(), Some(start), "next+previous did not cancel");
         }
 
         // An id this monitor never minted cannot be navigated to, and the
-        // refusal leaves the carousel exactly where it was.
+        // refusal leaves the navigator exactly where it was.
         let max_live = live.iter().map(|v| v.get()).max().unwrap_or(0);
         let stale = ViewId::new(stale_raw.max(max_live) + 1);
         prop_assert!(m.view_index(stale).is_none(), "fixture id is not actually stale");
         prop_assert!(!m.goto_view(stale), "goto() installed a stale id");
-        prop_assert_eq!(m.carousel.current(), Some(start), "a refused goto moved current");
+        prop_assert_eq!(m.view_navigator.current(), Some(start), "a refused goto moved current");
         // `origin` is a live View here, so returning is legal and must succeed —
         // and must land on the origin, not on whatever the pointer used to be.
         prop_assert!(m.return_to_origin(), "return_to_origin refused a live origin");
         prop_assert_eq!(
-            m.carousel.current(),
-            m.carousel.origin(),
+            m.view_navigator.current(),
+            m.view_navigator.origin(),
             "return_to_origin did not land on the origin"
         );
-        prop_assert!(m.view_index(m.carousel.current().unwrap()).is_some());
-        prop_assert!(m.view_index(m.carousel.origin().unwrap()).is_some());
+        prop_assert!(m.view_index(m.view_navigator.current().unwrap()).is_some());
+        prop_assert!(m.view_index(m.view_navigator.origin().unwrap()).is_some());
 
         // With the origin *deleted*, it must not still name the dead View.
         // Removing it is the only public route to that state, and `detach` is what
         // re-points it. A single-View monitor would go empty instead, which is the
         // one documented case where both pointers are legitimately `None`.
-        let origin = m.carousel.origin().unwrap();
+        let origin = m.view_navigator.origin().unwrap();
         let origin_pos = m.view_index(origin).unwrap();
         m.remove_view_at(origin_pos);
         if m.workspaces.is_empty() {
-            prop_assert!(m.carousel.is_empty(), "an emptied monitor kept a pointer");
-            prop_assert_eq!(m.carousel.current(), None);
-            prop_assert_eq!(m.carousel.origin(), None);
+            prop_assert!(m.view_navigator.is_empty(), "an emptied monitor kept a pointer");
+            prop_assert_eq!(m.view_navigator.current(), None);
+            prop_assert_eq!(m.view_navigator.origin(), None);
             prop_assert!(!m.return_to_origin(), "return selected a View in the empty state");
             prop_assert!(!m.next_view(), "next navigated in the empty state");
             prop_assert!(!m.previous_view(), "previous navigated in the empty state");
         } else {
-            let repaired = m.carousel.origin().unwrap();
+            let repaired = m.view_navigator.origin().unwrap();
             prop_assert!(m.view_index(repaired).is_some(), "origin dangles after a delete");
             prop_assert_ne!(repaired, origin, "origin still names the deleted View");
             prop_assert!(m.return_to_origin(), "return refused the repaired origin");
-            prop_assert_eq!(m.carousel.current(), Some(repaired));
+            prop_assert_eq!(m.view_navigator.current(), Some(repaired));
         }
     }
 }

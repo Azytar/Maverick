@@ -1547,13 +1547,13 @@ impl Command for SetLayout {
     }
 }
 
-/// Select View `self.0` (carousel position) on the selected monitor.
+/// Select View `self.0` (navigator position) on the selected monitor.
 ///
-/// The **goto** half of the carousel. It addresses a position rather than a
+/// The **goto** half of the navigator. It addresses a position rather than a
 /// `ViewId` because that is what the wire vocabulary already carries
 /// (`Action::View(n)`, EWMH `_NET_CURRENT_DESKTOP`, the generated `Mod4+N`
 /// binds), and the mapping from one to the other happens here — exactly once,
-/// at the boundary. The carousel itself only ever speaks `ViewId`.
+/// at the boundary. The navigator itself only ever speaks `ViewId`.
 ///
 /// Refuses when the position names no View, and when it is already current: a
 /// no-op switch would re-arrange and re-focus the monitor for nothing.
@@ -1573,10 +1573,10 @@ impl Command for ViewWorkspace {
         let Some(target) = mon.view_id(ws_idx) else {
             return CommandReport::new(cmds);
         };
-        if Some(target) == mon.carousel.current() {
+        if Some(target) == mon.view_navigator.current() {
             return CommandReport::new(cmds);
         }
-        // Resolved through the carousel, so the switch is a View-identity change
+        // Resolved through the navigator, so the switch is a View-identity change
         // and never a positional index the layout might disagree with.
         if !state.monitors[mi].goto_view(target) {
             return CommandReport::new(cmds);
@@ -1618,11 +1618,11 @@ impl Command for ViewWorkspace {
     }
 }
 
-/// Advance the carousel one step on the selected monitor.
+/// Advance the navigator one step on the selected monitor.
 ///
 /// The **next** half: purely logical and instantaneous, wrapping from the last
-/// View to the first. It contains no layout branch — `Carousel::next` decides,
-/// and `Carousel` knows nothing about `LayoutKind`.
+/// View to the first. It contains no layout branch — `ViewNavigator::next` decides,
+/// and `ViewNavigator` knows nothing about `LayoutKind`.
 #[derive(Debug, Clone, Copy)]
 pub struct NextView;
 
@@ -1632,7 +1632,7 @@ impl Command for NextView {
     }
 }
 
-/// Step the carousel backwards one place, wrapping from the first View to the
+/// Step the navigator backwards one place, wrapping from the first View to the
 /// last. See [`NextView`].
 #[derive(Debug, Clone, Copy)]
 pub struct PreviousView;
@@ -1655,7 +1655,7 @@ impl Command for ReturnToOriginView {
             return CommandReport::new(Vec::new());
         };
         let from = mon.active_index();
-        if mon.carousel.current() == mon.carousel.origin() {
+        if mon.view_navigator.current() == mon.view_navigator.origin() {
             return CommandReport::new(Vec::new());
         }
         if !state.monitors[mi].return_to_origin() {
@@ -1671,7 +1671,7 @@ enum ViewStep {
     Prev,
 }
 
-/// Move the carousel by one relative step and settle the monitor.
+/// Move the navigator by one relative step and settle the monitor.
 ///
 /// Shared by [`NextView`] and [`PreviousView`] so the two cannot drift: both
 /// take exactly the same post-switch path, and neither inspects `LayoutKind`.
@@ -1685,7 +1685,7 @@ fn select_relative_view(state: &mut State, cfg: &DomainConfig, step: ViewStep) -
         ViewStep::Next => state.monitors[mi].next_view(),
         ViewStep::Prev => state.monitors[mi].previous_view(),
     };
-    // A single-View carousel refuses to step: there is nowhere to go, and
+    // A single-View navigator refuses to step: there is nowhere to go, and
     // re-arranging for a no-op would only cost a frame.
     if !moved {
         return CommandReport::new(Vec::new());
@@ -1759,7 +1759,7 @@ impl Command for CreateView {
     }
 }
 
-/// Drop a View by carousel position on the selected monitor.
+/// Drop a View by navigator position on the selected monitor.
 ///
 /// The **remove** lifecycle operation. Removing is refused outright when the
 /// View still holds clients: where they would go is a policy decision the
@@ -1767,7 +1767,7 @@ impl Command for CreateView {
 /// the more surprising outcome. Empty it first (or move its clients out) and the
 /// removal goes through.
 ///
-/// `Carousel::detach` repairs `current` and `origin` inside
+/// `ViewNavigator::detach` repairs `current` and `origin` inside
 /// `Monitor::remove_view_at`, so this command cannot leave either dangling.
 #[derive(Debug, Clone, Copy)]
 pub struct RemoveView(pub usize);
@@ -1782,7 +1782,7 @@ impl Command for RemoveView {
         let Some(view) = mon.workspaces.get(pos) else {
             return CommandReport::new(Vec::new());
         };
-        // A live monitor must always retain one View. The lower-level Carousel
+        // A live monitor must always retain one View. The lower-level ViewNavigator
         // can represent an empty lifecycle state for model testing, but the WM
         // runtime cannot: Monitor::ws()/ws_mut() deliberately reject zero Views.
         if mon.workspaces.len() <= 1 || !view.is_empty() {
@@ -1797,7 +1797,7 @@ impl Command for RemoveView {
             return CommandReport::new(Vec::new());
         }
         // The camera, focus and overlay bookkeeping were all derived against the
-        // View that just went away; re-derive them for whatever the carousel
+        // View that just went away; re-derive them for whatever the navigator
         // selected instead. A `pending_focus` keyed on the removed View is dropped
         // by its own lifetime test on the next transition.
         //
@@ -1881,7 +1881,7 @@ fn move_window_to_workspace(
         Some(m) => m,
         None => return CommandReport::new(cmds),
     };
-    // Destination is a carousel *position* (what the wire carries), resolved to
+    // Destination is a navigator *position* (what the wire carries), resolved to
     // its `ViewId` here; the source is already an identity.
     let Some(dst_view) = mon.view_id(ws_idx) else {
         return CommandReport::new(cmds);
@@ -2894,7 +2894,7 @@ mod view_removal_tests {
         let report = RemoveView(0).execute(&mut state, &cfg);
 
         assert_eq!(state.monitors[0].workspaces.len(), 2);
-        assert_eq!(state.monitors[0].carousel.current(), Some(active));
+        assert_eq!(state.monitors[0].view_navigator.current(), Some(active));
         assert_eq!(state.monitors[0].active_index(), 0);
         assert!(report.event.is_none());
         assert_eq!(report.effects.len(), 2, "{:?}", report.effects);
@@ -2917,7 +2917,7 @@ mod view_removal_tests {
         let report = RemoveView(2).execute(&mut state, &cfg);
 
         assert_eq!(state.monitors[0].workspaces.len(), 2);
-        assert_eq!(state.monitors[0].carousel.current(), Some(active));
+        assert_eq!(state.monitors[0].view_navigator.current(), Some(active));
         assert_eq!(state.monitors[0].active_index(), 0);
         assert!(report.event.is_none());
         assert_eq!(report.effects.len(), 1, "{:?}", report.effects);
@@ -2934,8 +2934,8 @@ mod view_removal_tests {
         assert!(report.effects.is_empty(), "{:?}", report.effects);
         assert!(report.event.is_none());
         assert_eq!(state.monitors[0].workspaces.len(), 1);
-        assert_eq!(state.monitors[0].carousel.current(), Some(only));
-        assert_eq!(state.monitors[0].carousel.origin(), Some(only));
+        assert_eq!(state.monitors[0].view_navigator.current(), Some(only));
+        assert_eq!(state.monitors[0].view_navigator.origin(), Some(only));
     }
 }
 

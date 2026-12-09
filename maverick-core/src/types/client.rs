@@ -254,7 +254,7 @@ pub struct Client {
     /// actually references `window` in its `columns`/`floats` (checked by
     /// `State::check_invariants`).
     ///
-    /// It is a [`ViewId`], not a carousel position, so removing a View cannot
+    /// It is a [`ViewId`], not a navigator position, so removing a View cannot
     /// silently re-point a client at whichever View inherited its slot. It is
     /// orthogonal to `flags`' `FLOAT` bit and to `geom`: floating and geometry are
     /// client properties that a View change must preserve, not touch.

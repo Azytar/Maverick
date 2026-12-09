@@ -7,7 +7,7 @@ estrecho de alcance: sin compositor del escritorio, sin panel, sin lanzador, sin
 notificaciones, sin subsistema de wallpaper y sin sistema de animación.
 
 Su modelo se articula en torno a las **Views lógicas**. Cada View contiene un
-conjunto de columnas en mosaico y sus propias ventanas flotantes; un **Carousel**
+conjunto de columnas en mosaico y sus propias ventanas flotantes; un **ViewNavigator**
 selecciona qué View es la actual; el **layout Scroll** decide dónde van los
 clientes en mosaico de la View actual; y un par `DesiredState`/`Reconciler`
 convierte esa decisión en peticiones a X11. Una View es un contenedor lógico, no
@@ -39,7 +39,7 @@ Léelo en inglés: [README.md](README.md).
 - **Construido alrededor de Views lógicas.** Una View es un contenedor de
   ventanas, no una ventana X11. El tipo de Rust detrás de una View es
   `Workspace`.
-- **Navegado con un Carousel.** Cada monitor posee un `Carousel` que registra qué
+- **Navegado con un ViewNavigator.** Cada monitor posee un `ViewNavigator` que registra qué
   View es `current` y cuál es `origin`, y se mueve entre ellas paso a paso. La
   navegación es lógica e instantánea.
 - **Ordenado por layouts.** Un layout convierte los clientes en mosaico de una
@@ -58,7 +58,7 @@ mantenerlas separadas:
 |---|---|---|
 | **Identidad de View** (`ViewId`) | Un nombre estable, acuñado de forma monótona y nunca reutilizado para una View de un monitor | una posición, un id de ventana X11, o una etiqueta de layout |
 | **Orden de las Views** | La posición que ocupa una View en la lista de un monitor | la identidad de la View: eliminar una View desplaza todas las posteriores |
-| **Selección del Carousel** | Qué View es `current`, y cuál es `origin` | estado del layout; el Carousel no sabe nada de layouts |
+| **Selección del ViewNavigator** | Qué View es `current`, y cuál es `origin` | estado del layout; el ViewNavigator no sabe nada de layouts |
 | **Geometría del layout** | Los rectángulos que reciben los clientes en mosaico de una View | la pertenencia a una View; ningún layout añade, quita ni reubica un cliente |
 | **Materialización X11** | Las llamadas `ConfigureWindow` que hacen que el servidor coincida | una segunda fuente de verdad; el estado aplicado es una caché del backend |
 
@@ -66,7 +66,7 @@ mantenerlas separadas:
 
 - Cada monitor posee una lista de Views. Un monitor arranca con `n_tags` de ellas
   (9 por defecto, 9 como máximo; el valor se recorta a 9).
-- Cada View lleva un `ViewId`: un `u32` acuñado por el Carousel de ese monitor,
+- Cada View lleva un `ViewId`: un `u32` acuñado por el ViewNavigator de ese monitor,
   estrictamente creciente y nunca reutilizado. Una View eliminada libera su id
   de forma permanente, así que un `ViewId` obsoleto es *detectable* en lugar de
   apuntar en silencio a lo que heredó la posición anterior.
@@ -79,17 +79,17 @@ mantenerlas separadas:
 - `view_create` y `view_remove` están expuestos como acciones y por
   `maverickctl view`; no vienen enlazados por defecto.
 
-### Navegación del Carousel
+### Navegación del ViewNavigator
 
-- `view_next` / `view_prev` avanzan un puesto en un carousel **circular**: desde
+- `view_next` / `view_prev` avanzan un puesto en un navegador **circular**: desde
   la última View, `next` es la primera; desde la primera, `previous` es la
   última.
 - `view_return` selecciona el `origin` — la View a la que quedó anclado el
-  carousel cuando se creó la primera View de ese monitor. Es una operación total:
+  navegador cuando se creó la primera View de ese monitor. Es una operación total:
   `origin` se repara en cada eliminación, así que nunca puede nombrar una View
   borrada.
 - `view <n>` selecciona una View por su posición en la lista del monitor,
-  resuelta a través del Carousel, de modo que el cambio es de identidad de View y
+  resuelta a través del ViewNavigator, de modo que el cambio es de identidad de View y
   no de índice posicional.
 - Crear una View mientras ya existen otras **no** cambia la View actual: sólo la
   transición de vacío a no-vacío convierte una View nueva en actual y ancla el
@@ -97,7 +97,7 @@ mantenerlas separadas:
 - Eliminar una View repara `current` y `origin` de forma independiente: cada uno
   adopta la sucesora de la posición liberada, o la nueva cola cuando se va la
   última View.
-- Los dos punteros del Carousel son `Some` exactamente cuando el monitor tiene al
+- Los dos punteros del ViewNavigator son `Some` exactamente cuando el monitor tiene al
   menos una View, y ambos son `None` sólo cuando no tiene ninguna.
 
 ### El layout Scroll
@@ -183,7 +183,7 @@ que mantiene a la vista la columna enfocada.
   reducen el workarea, así que las ventanas en mosaico nunca cubren un panel que
   el gestor de ventanas no posee.
 - Descubrimiento de monitores RandR y actualizaciones de topología. Cada monitor
-  tiene sus propias Views y su propio Carousel.
+  tiene sus propias Views y su propio ViewNavigator.
 - `_NET_DESKTOP_GEOMETRY` y `_NET_WORKAREA` permanecen físicos. Maverick no
   publica `_NET_DESKTOP_VIEWPORT`: el scroll es una transformación interna del
   layout sobre el escritorio físico.
@@ -223,7 +223,7 @@ porque no hay nada que seleccionar.
 El flujo de alto nivel, desde la View activa hasta la geometría que X11 sostiene:
 
 ```text
-        Carousel
+        ViewNavigator
            ↓
     View activa
            ↓
@@ -240,11 +240,11 @@ El flujo de alto nivel, desde la View activa hasta la geometría que X11 sostien
 
 Las fronteras que importan:
 
-- **El Carousel no conoce los layouts.** Contiene dos `ViewId` y se mueve entre
+- **El ViewNavigator no conoce los layouts.** Contiene dos `ViewId` y se mueve entre
   ellos. No hay ningún `match layout` dentro, y la navegación debe dar la misma
   respuesta esté instalado el layout que esté.
 - **Scroll no es dueño de la navegación entre Views.** A `layout::arrange` se le
-  entrega una View — la activa, resuelta a través del Carousel — y devuelve
+  entrega una View — la activa, resuelta a través del ViewNavigator — y devuelve
   geometría. Nunca crea, elimina, selecciona ni reordena una View, y nunca muta
   la pertenencia a una View: lee `columns` y `floats` y calcula rectángulos.
 - **El orden de las Views y su identidad son cosas separadas.** La pertenencia se
@@ -267,7 +267,7 @@ Las fronteras que importan:
 | crate o ruta | responsabilidad |
 | --- | --- |
 | `maverick` (paquete raíz) | El binario del gestor de ventanas: CLI, selección de configuración, señales, identidad de instancia, arranque del backend |
-| `maverick-core/` | Tipos de dominio sin dependencias: `State`, `Monitor`, `Workspace` (una View), `ViewId`, `Carousel`, `Column`, `Client`, `Rect`, `Action` |
+| `maverick-core/` | Tipos de dominio sin dependencias: `State`, `Monitor`, `Workspace` (una View), `ViewId`, `ViewNavigator`, `Column`, `Client`, `Rect`, `Action` |
 | `src/core/` | Motor, acciones/comandos/efectos/eventos, layout, presentación, `DesiredState` |
 | `src/backend/x11/` | Eventos, gestión de clientes, entrada, EWMH, struts, reconciliación |
 | `src/config.rs`, `src/userconfig.rs` | Defaults compilados, fusión de configuración, validación |
@@ -536,7 +536,7 @@ Los atajos de dígitos generados siguen a `n_tags`. Fijar
 `auto_workspace_binds = false` en `[general]` los suprime, dejando la fila de
 dígitos completamente sin gestionar.
 
-Los pasos del carousel (`view_next`, `view_prev`, `view_return`) y el ciclo de
+Los pasos del navegador (`view_next`, `view_prev`, `view_return`) y el ciclo de
 vida de las Views (`view_create`, `view_remove`) **no** vienen enlazados por
 defecto. Son accesibles por `maverickctl view`, o mediante una tabla
 `[[keybindings]]`.
@@ -851,7 +851,7 @@ cargo test --workspace
 cargo clippy --workspace --all-targets --all-features -- -D warnings
 ```
 
-El layout, el Carousel y el trabajo de comandos está cubierto por tests de estado
+El layout, el ViewNavigator y el trabajo de comandos está cubierto por tests de estado
 puros, que no necesitan display. El comportamiento de protocolo, apilado y foco
 usa un servidor X aislado.
 

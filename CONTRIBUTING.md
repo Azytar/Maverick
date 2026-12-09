@@ -13,7 +13,7 @@ security boundary.
 - Bug fixes, including failures that only appear under a real X server, a
   particular client, or a particular configuration.
 - EWMH or ICCCM behaviour Maverick should be getting right and is not.
-- Layout, View and Carousel behaviour consistent with the documented model.
+- Layout, View and ViewNavigator behaviour consistent with the documented model.
 - `maverickctl` commands, exit codes and diagnostics.
 - The installer in `installer/`, and the test harnesses in `tests/`.
 - Documentation that is wrong about the current tree.

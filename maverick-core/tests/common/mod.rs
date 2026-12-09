@@ -20,7 +20,7 @@ use maverick_core::types::{
 };
 use proptest::prelude::*;
 
-/// The `ViewId` of carousel position `pos` on monitor `mi`.
+/// The `ViewId` of navigator position `pos` on monitor `mi`.
 ///
 /// Fixtures address Views by *position* because that is what a test means by
 /// "the second View", and membership is keyed by identity — so every position
@@ -30,7 +30,7 @@ pub fn view_id(st: &State, mi: usize, pos: usize) -> ViewId {
     st.monitors[mi].workspaces[pos].id
 }
 
-/// The carousel position of `view` on its own monitor. Panics on an id that
+/// The navigator position of `view` on its own monitor. Panics on an id that
 /// names no View, which a fixture must never construct.
 pub fn view_index(st: &State, view: &ViewId) -> usize {
     st.monitors

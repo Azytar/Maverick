@@ -20,7 +20,7 @@ here has a `file:line` behind it.
   pure domain types:          Xlib/XCB bootstrap:
   State, Monitor,             one shared connection
   Workspace (a View),          (XInitThreads, open_x,
-  ViewId, Carousel,            XGetXCBConnection handoff)
+  ViewId, ViewNavigator,            XGetXCBConnection handoff)
   Column, Client, Rect
       │                            │
       └─────────────┬──────────────┘
@@ -139,7 +139,7 @@ order belong to `Monitor::workspaces`
 (`maverick-core/src/types.rs:1330-1351`); a `ViewId` survives a reorder, and a
 removal shifts every later position without invalidating any reference.
 
-**The Carousel owns selection, and nothing else.** `Carousel`
+**The ViewNavigator owns selection, and nothing else.** `ViewNavigator`
 (`maverick-core/src/types.rs:483`) holds `current`, `origin` and the id counter,
 and it is handed the monitor's list on every call rather than keeping a second
 copy of it. It has no `match layout` and no `LayoutKind` in it
@@ -149,10 +149,10 @@ whichever layout is installed. Both pointers are repaired by `attach`/`detach`
 
 **Scroll does not own View navigation.** `arrange`
 (`src/core/layout.rs:210-236`) is the layout's only entry point, consumes
-exactly one View — the active one, resolved through `mon.carousel.current()` —
+exactly one View — the active one, resolved through `mon.navigator.current()` —
 and returns geometry. It never creates, removes, selects or re-orders a View, and
 it never mutates View membership. Adding a second layout therefore has nothing
-to negotiate with the Carousel.
+to negotiate with the ViewNavigator.
 
 **Floating clients are outside the layout.** A floating client lives in
 `Workspace::floats`, not in `Workspace::columns`
@@ -178,7 +178,7 @@ deadline. There is no heartbeat and no frame timer: an idle session costs no
 CPU.
 
 **`maverick-core` is pure.** No X11, no clock, no filesystem, no environment.
-`State`, `Carousel`, `Camera`, layout and the command layer are deterministic
+`State`, `ViewNavigator`, `Camera`, layout and the command layer are deterministic
 functions of their inputs, which is why most of the test suite needs no display.
 
 **`maverick-sys` owns the OS boundary and nothing above it.** Signal
@@ -288,7 +288,7 @@ Recovery is deliberately one-directional and safe:
 - **No second layout.** `LayoutKind` (`maverick-core/src/types.rs:1584-1587`) has
   exactly one variant, `Column`, and `layout_from`
   (`src/core/action.rs:181-188`) accepts no other name. There is no Mosaic layout
-  in this tree; the Carousel already answers navigation independently of
+  in this tree; the ViewNavigator already answers navigation independently of
   `LayoutKind`, so adding one would not touch it.
 - **No feature that selects a backend.** A build has one shape. `cargo build`
   and `cargo build --no-default-features` compile the same code, and the

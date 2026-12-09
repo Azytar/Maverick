@@ -118,13 +118,13 @@ pub enum Action {
     CollapseColumn,
     /// Switch to workspace `n`.
     ///
-    /// 0-based here, 1-based on the wire (`ArgKind::Ws`). Addresses a carousel
+    /// 0-based here, 1-based on the wire (`ArgKind::Ws`). Addresses a navigator
     /// *position*, which is what every existing consumer means by "workspace n";
     /// the mapping to the View's identity happens once, in the command.
     View(usize),
-    /// Select the next View on the circular carousel (wraps to the first).
+    /// Select the next View on the circular navigator (wraps to the first).
     ViewNext,
-    /// Select the previous View on the circular carousel (wraps to the last).
+    /// Select the previous View on the circular navigator (wraps to the last).
     ViewPrev,
     /// Select the origin View — the explicit return point.
     ViewReturn,

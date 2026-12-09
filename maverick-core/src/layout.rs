@@ -202,7 +202,7 @@ pub fn effective_gaps(ws: &Workspace, cfg: &LayoutConfig) -> (i32, i32) {
 ///
 /// This is the Scroll (column-ribbon) layout's *only* entry point, and it
 /// consumes exactly one View: the active one, resolved through that monitor's
-/// `Carousel`. It therefore knows nothing about the carousel's navigation,
+/// `ViewNavigator`. It therefore knows nothing about the navigator's navigation,
 /// `origin`, creation or removal, IPC, or keybindings, and it never mutates
 /// View membership — it reads `columns` and `floats` and returns geometry.
 /// Floating clients are excluded from tiled input because they live in `floats`
@@ -227,9 +227,9 @@ pub fn arrange(
         out.clear();
         return;
     };
-    // The active View, resolved by identity through the carousel. `None` means the
+    // The active View, resolved by identity through the navigator. `None` means the
     // monitor has no View at all (hotplug), which produces no placements.
-    if mon.carousel.current().is_none() {
+    if mon.view_navigator.current().is_none() {
         out.clear();
         return;
     }

@@ -1,11 +1,11 @@
 use super::*;
 
-/// Logical carousel over a monitor's Views: which View is **current**, which is
+/// Logical navigator over a monitor's Views: which View is **current**, which is
 /// the **origin**, and how to move between them.
 ///
 /// # Contract
 ///
-/// The Carousel is *state*, not a rendering abstraction. Every operation is
+/// The ViewNavigator is *state*, not a rendering abstraction. Every operation is
 /// instantaneous and logical: it writes a [`ViewId`] and returns. There is no
 /// animation state, no transition state, no interpolation, no timer, no frame
 /// scheduling, no compositor dependency and no X11 call — a View is a logical
@@ -29,26 +29,33 @@ use super::*;
 ///
 /// # Ownership
 ///
-/// Existence and order of Views belong to `Monitor::workspaces`. The Carousel is
+/// Existence and order of Views belong to `Monitor::workspaces`. The ViewNavigator is
 /// handed that list and never stores a second copy — the position it navigates
 /// over is derived on the call, so there is exactly one membership truth.
 #[derive(Debug, Clone)]
-pub struct Carousel {
+pub struct ViewNavigator {
     /// The currently selected View.
     pub(super) current: Option<ViewId>,
-    /// The explicit return point, pinned when the carousel was first populated.
+    /// The explicit return point, pinned when the navigator was first populated.
     pub(super) origin: Option<ViewId>,
     /// Next never-reused id. Monotonic; only [`Self::mint`] advances it.
     pub(super) next_id: u32,
 }
 
-impl Default for Carousel {
+/// Compatibility alias for the former name of [`ViewNavigator`].
+///
+/// The alias keeps imports and type annotations compiling, but a field cannot
+/// be aliased: `Monitor::carousel` is now `Monitor::view_navigator`. See
+/// `docs/view-navigator-migration.md`.
+pub type Carousel = ViewNavigator;
+
+impl Default for ViewNavigator {
     fn default() -> Self {
         Self::new()
     }
 }
 
-/// The View that inherits carousel position `pos` once the View that used to sit
+/// The View that inherits navigator position `pos` once the View that used to sit
 /// there is gone: the successor if there is one, otherwise the new tail.
 ///
 /// # Why
@@ -62,10 +69,10 @@ fn successor(views: &[Workspace], pos: usize) -> Option<ViewId> {
     views.get(pos).or_else(|| views.last()).map(|w| w.id)
 }
 
-impl Carousel {
-    /// A carousel with no Views: no current, no origin, next id 0.
+impl ViewNavigator {
+    /// A navigator with no Views: no current, no origin, next id 0.
     pub const fn new() -> Self {
-        Carousel {
+        ViewNavigator {
             current: None,
             origin: None,
             next_id: 0,
@@ -118,7 +125,7 @@ impl Carousel {
         }
     }
 
-    /// Repair both pointers after the View that used to sit at carousel position
+    /// Repair both pointers after the View that used to sit at navigator position
     /// `pos` was removed, where `removed` is its id and `views` is the list
     /// **after** removal.
     ///
@@ -145,17 +152,17 @@ impl Carousel {
         }
     }
 
-    /// Carousel position of the current View.
+    /// ViewNavigator position of the current View.
     pub fn current_index(&self, views: &[Workspace]) -> Option<usize> {
         views.iter().position(|w| Some(w.id) == self.current)
     }
 
-    /// Carousel position of `id`.
+    /// ViewNavigator position of `id`.
     pub fn index_of(&self, views: &[Workspace], id: ViewId) -> Option<usize> {
         views.iter().position(|w| w.id == id)
     }
 
-    /// Select `id`. Returns `false` (leaving the carousel untouched) when `id`
+    /// Select `id`. Returns `false` (leaving the navigator untouched) when `id`
     /// names no existing View, so a stale id can never become current.
     pub fn goto(&mut self, views: &[Workspace], id: ViewId) -> bool {
         if self.index_of(views, id).is_none() {
@@ -165,17 +172,17 @@ impl Carousel {
         true
     }
 
-    /// Advance one step around a circular carousel, so `next` of the last View is
+    /// Advance one step around a circular navigator, so `next` of the last View is
     /// the first. Instantaneous: one pointer write, no transition state.
     ///
-    /// Returns `false` when there is no View to move to (empty carousel, or a
+    /// Returns `false` when there is no View to move to (empty navigator, or a
     /// `current` that names no existing View — a broken invariant the caller is
     /// expected to have repaired).
     pub fn next(&mut self, views: &[Workspace]) -> bool {
         self.step(views, 1)
     }
 
-    /// Step one View backwards around a circular carousel, so `previous` of the
+    /// Step one View backwards around a circular navigator, so `previous` of the
     /// first View is the last. Same contract as [`Self::next`].
     pub fn previous(&mut self, views: &[Workspace]) -> bool {
         self.step(views, -1)
@@ -233,7 +240,7 @@ impl Carousel {
 /// # Invariants
 ///
 /// - `id` is unique within the owning monitor and was minted by that monitor's
-///   [`Carousel`] (see [`ViewId`]).
+///   [`ViewNavigator`] (see [`ViewId`]).
 /// - `focus.column_idx < columns.len()` when non-empty, and every
 ///   `Column::focused` is in range.
 /// - `camera` is not the source of truth for geometry; arrangement derives
@@ -554,14 +561,14 @@ impl Workspace {
     }
 }
 #[cfg(test)]
-mod carousel_identity_tests {
+mod navigator_identity_tests {
     use super::*;
 
     #[test]
     #[should_panic(expected = "ViewId space exhausted")]
     fn mint_never_reuses_the_last_identifier() {
-        let mut carousel = Carousel::new();
-        carousel.next_id = u32::MAX;
-        let _ = carousel.mint();
+        let mut navigator = ViewNavigator::new();
+        navigator.next_id = u32::MAX;
+        let _ = navigator.mint();
     }
 }

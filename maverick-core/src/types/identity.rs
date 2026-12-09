@@ -22,7 +22,7 @@ pub type WindowId = u32;
 ///
 /// A `ViewId` names a View and nothing else. It is deliberately *not*:
 ///
-/// - a carousel position — View 7 may sit at position 0, 3 or 7, and moving it
+/// - a navigator position — View 7 may sit at position 0, 3 or 7, and moving it
 ///   does not change its id;
 /// - an X11 window id — a View owns no window and creates none, so a `ViewId`
 ///   never reaches the wire as an XID and no XID is ever a `ViewId`;
@@ -30,16 +30,16 @@ pub type WindowId = u32;
 ///
 /// # Invariants
 ///
-/// - **Monotonic and never reused.** `Carousel::mint` hands out strictly
+/// - **Monotonic and never reused.** `ViewNavigator::mint` hands out strictly
 ///   increasing values for the lifetime of a monitor and never repeats one, so a
 ///   deleted View's id can never name a later View. This is why membership can
 ///   be keyed by id: a stale `Client::workspace` is *detectable* instead of
 ///   silently re-pointing at whichever View inherited the old position.
-/// - **Per-monitor scope.** Each monitor owns a `Carousel` and therefore its
+/// - **Per-monitor scope.** Each monitor owns a `ViewNavigator` and therefore its
 ///   own id space, exactly as each monitor owns its own `Vec<Workspace>`. The
 ///   composite `(monitor, ViewId)` is a client's placement coordinate, the direct
 ///   analogue of the positional `(monitor, workspace index)` pair it replaces.
-/// - **Callers mint through the carousel only.** [`ViewId::new`] exists so tests
+/// - **Callers mint through the navigator only.** [`ViewId::new`] exists so tests
 ///   and the bootstrap paths can state an id; nothing else may invent one, or
 ///   monotonicity (and therefore membership safety) stops holding.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]

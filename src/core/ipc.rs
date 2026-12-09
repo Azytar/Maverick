@@ -238,7 +238,7 @@ fn workspaces_json(state: &State, cfg: &Cfg) -> String {
 
 /// Serialize one window entry for the tree query.
 ///
-/// `ws_index` is the carousel position the entry is emitted under, and it is
+/// `ws_index` is the navigator position the entry is emitted under, and it is
 /// what `workspace` carries. Consumers read that field as an unsigned number, so
 /// it must be a bare JSON integer: a quoted `view#N` parses fine and then reads
 /// as absent, which silently substitutes the reader's own walk index for the
@@ -282,8 +282,8 @@ fn window_obj(s: &mut String, id: WindowId, ws_index: usize, state: &State) {
             None => s.push_str("\"pid\":null,"),
         }
         write!(s, "\"monitor\":{},", c.monitor).unwrap();
-        // The carousel position, not the View identity: re-resolving
-        // `Client::workspace` through the monitor's carousel would be a second
+        // The navigator position, not the View identity: re-resolving
+        // `Client::workspace` through the monitor's navigator would be a second
         // path to an index this walk already holds, and it would need a fallback
         // for a View already removed — either a bogus index or a `null` where the
         // reader requires a number. Taking the position makes a stale id unable

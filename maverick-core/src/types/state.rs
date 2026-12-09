@@ -16,7 +16,7 @@ pub struct PendingFocus {
     /// The monitor the deferral is bound to.
     pub monitor: usize,
     /// The View the deferral is bound to, by stable identity so the
-    /// presentation context cannot drift when carousel positions shift.
+    /// presentation context cannot drift when navigator positions shift.
     pub workspace: ViewId,
 }
 
@@ -108,10 +108,10 @@ impl State {
         if mon_idx >= self.monitors.len() {
             return;
         }
-        // Compared by `ViewId`, so the resolve is exact even if the carousel
+        // Compared by `ViewId`, so the resolve is exact even if the navigator
         // moved between reading `current` and using it — and a client on a
         // removed View can never match.
-        let active = self.monitors[mon_idx].carousel.current();
+        let active = self.monitors[mon_idx].view_navigator.current();
         let owner = self.monitors[mon_idx].focused.filter(|&w| {
             self.clients.get(&w).is_some_and(|c| {
                 Some(c.workspace) == active && (c.is_maximized_v() || c.is_maximized_h())
@@ -186,7 +186,7 @@ impl State {
     /// `Client::is_fullscreen()` for either: it is true for both concepts and
     /// would silently merge them.
     pub fn presented_overlay_owner(&self, mon_idx: usize) -> Option<WindowId> {
-        let view = self.monitors.get(mon_idx)?.carousel.current()?;
+        let view = self.monitors.get(mon_idx)?.view_navigator.current()?;
         self.presented_overlay_owner_in(mon_idx, view)
     }
 
@@ -281,7 +281,7 @@ impl State {
     pub fn overlay_presented_in(&self, mon_idx: usize, view: ViewId, win: WindowId) -> bool {
         // A View that no longer exists (removed, or a monitor gone on hotplug)
         // leaves nothing to be presented: the context is gone for good. Keyed on
-        // `ViewId`, so a later View that inherits the old carousel *position*
+        // `ViewId`, so a later View that inherits the old navigator *position*
         // does not silently adopt this deferral's context.
         let focused = self.monitors.get(mon_idx).and_then(|m| m.focused);
         self.monitors
@@ -395,7 +395,7 @@ impl State {
     }
 
     /// Remove the View at `pos` on monitor `mi`, re-homing its clients onto
-    /// `fallback` (or onto whichever View `Carousel::detach` selects) first.
+    /// `fallback` (or onto whichever View `ViewNavigator::detach` selects) first.
     ///
     /// This is the *safe* removal: it is the only path that may destroy a
     /// populated View, and it guarantees the surviving state is internally
@@ -410,7 +410,7 @@ impl State {
             .get(mi)
             .and_then(|m| m.workspaces.get(pos))
             .map(|w| w.id)?;
-        // The successor the carousel will land on: same position after removal if
+        // The successor the navigator will land on: same position after removal if
         // there is one, else the new tail. Computed *before* the removal so the
         // re-home target is already valid when it runs.
         let fallback = self.monitors[mi]
@@ -725,7 +725,7 @@ impl State {
     pub fn check_invariants(&self) -> Result<(), Vec<String>> {
         let mut v = Vec::new();
 
-        // 1. Carousel pointers are valid, and `ViewId`s are unique per monitor.
+        // 1. ViewNavigator pointers are valid, and `ViewId`s are unique per monitor.
         //
         //    `current`/`origin` must name an existing View whenever any View
         //    exists — that is what makes `return_to_origin()` total and stops a
@@ -733,20 +733,20 @@ impl State {
         //    is the one legal `None` pair.
         for (mi, mon) in self.monitors.iter().enumerate() {
             let n = mon.workspaces.len();
-            match (mon.carousel.current(), mon.carousel.origin()) {
+            match (mon.view_navigator.current(), mon.view_navigator.origin()) {
                 (None, None) if n == 0 => {}
                 (None, None) => v.push(format!(
-                    "monitor {mi}: carousel has no current/origin View but {n} exist"
+                    "monitor {mi}: navigator has no current/origin View but {n} exist"
                 )),
                 (c, o) => {
                     if let Some(c) = c.filter(|id| mon.view_index(*id).is_none()) {
                         v.push(format!(
-                            "monitor {mi}: carousel current {c} names no existing View"
+                            "monitor {mi}: navigator current {c} names no existing View"
                         ));
                     }
                     if let Some(o) = o.filter(|id| mon.view_index(*id).is_none()) {
                         v.push(format!(
-                            "monitor {mi}: carousel origin {o} names no existing View"
+                            "monitor {mi}: navigator origin {o} names no existing View"
                         ));
                     }
                 }
@@ -937,7 +937,7 @@ impl State {
             //    X11 sink deliberately does not promote one to the other — so
             //    checking both axes here rejected states the rest of the model
             //    produces on purpose.
-            let active = mon.carousel.current();
+            let active = mon.view_navigator.current();
             let pm = mon.ws().presented_maximize;
             if let Some(w) = pm {
                 match self.clients.get(&w) {

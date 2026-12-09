@@ -76,7 +76,7 @@ mod tests {
     }
 
     /// `place_all` runs the real entry point (`arrange`), so these tests exercise
-    /// the same path the reconciler does — including the carousel lookup — rather
+    /// the same path the reconciler does — including the navigator lookup — rather
     /// than a hand-called `arrange_columns`.
     fn place_all(state: &State, cfg: &Cfg) -> Placements {
         let mut out = Placements::new();
@@ -146,7 +146,7 @@ mod tests {
             "only the active View's tiled clients may be placed"
         );
 
-        // Switch the carousel and the projection follows it — with no layout
+        // Switch the navigator and the projection follows it — with no layout
         // state touched in between.
         let v1 = state.monitors[0].workspaces[1].id;
         state.monitors[0].goto_view(v1);
@@ -313,7 +313,7 @@ mod tests {
     }
 
     /// Changing the layout changes geometry only — never View membership,
-    /// identity, the carousel pointers, floating state, or client identity.
+    /// identity, the navigator pointers, floating state, or client identity.
     ///
     /// `LayoutKind` has exactly one variant today, so the transition itself is
     /// not expressible yet; the invariant is therefore asserted at the
@@ -333,8 +333,8 @@ mod tests {
 
         // Snapshot every piece of logical state the invariant names.
         let before = (
-            state.monitors[0].carousel.current(),
-            state.monitors[0].carousel.origin(),
+            state.monitors[0].view_navigator.current(),
+            state.monitors[0].view_navigator.origin(),
             state.monitors[0]
                 .workspaces
                 .iter()
@@ -362,8 +362,8 @@ mod tests {
         );
 
         let after = (
-            state.monitors[0].carousel.current(),
-            state.monitors[0].carousel.origin(),
+            state.monitors[0].view_navigator.current(),
+            state.monitors[0].view_navigator.origin(),
             state.monitors[0]
                 .workspaces
                 .iter()
@@ -384,7 +384,7 @@ mod tests {
         );
         assert_eq!(
             before, after,
-            "changing the layout must leave membership, identity, the carousel and \
+            "changing the layout must leave membership, identity, the navigator and \
              floating state untouched"
         );
         state.check_invariants().expect("state invariants");
@@ -420,7 +420,7 @@ mod tests {
             "remove_view",
             "goto_view",
             "set_origin",
-            "carousel.origin",
+            "navigator.origin",
             "Action::View",
         ] {
             assert!(

@@ -20,9 +20,9 @@ impl RestartState {
         for mon in &state.monitors {
             put_rect(&mut out, mon.screen);
             out.extend([
-                mon.carousel.current?.get(),
-                mon.carousel.origin?.get(),
-                mon.carousel.next_id,
+                mon.view_navigator.current?.get(),
+                mon.view_navigator.origin?.get(),
+                mon.view_navigator.next_id,
                 mon.focused.unwrap_or(0),
             ]);
             put_list(&mut out, &mon.focus_stack);
@@ -112,7 +112,7 @@ impl RestartState {
         state.sel_mon = r.word()? as usize;
         for _ in 0..r.count()? {
             let mut mon = Monitor::new(r.rect()?, 1);
-            mon.carousel = Carousel {
+            mon.view_navigator = ViewNavigator {
                 current: Some(ViewId::new(r.word()?)),
                 origin: Some(ViewId::new(r.word()?)),
                 next_id: r.word()?,
@@ -163,7 +163,7 @@ impl RestartState {
                 || mon
                     .workspaces
                     .iter()
-                    .any(|ws| ws.id.get() >= mon.carousel.next_id)
+                    .any(|ws| ws.id.get() >= mon.view_navigator.next_id)
             {
                 return None;
             }

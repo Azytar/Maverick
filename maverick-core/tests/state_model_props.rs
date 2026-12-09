@@ -46,8 +46,8 @@ proptest! {
         let first = st.monitors[0].workspaces[0].id;
         prop_assert_eq!(st.monitors[0].ws().id, first);
         prop_assert_eq!(st.monitors[0].active_index(), 0);
-        prop_assert_eq!(st.monitors[0].carousel.current(), Some(first));
-        prop_assert_eq!(st.monitors[0].carousel.origin(), Some(first));
+        prop_assert_eq!(st.monitors[0].view_navigator.current(), Some(first));
+        prop_assert_eq!(st.monitors[0].view_navigator.origin(), Some(first));
         // Ids are unique and dense from zero, and every pointer resolves.
         let ids: Vec<u32> = st.monitors[0].workspaces.iter().map(|w| w.id.get()).collect();
         let n = ids.len() as u32;
@@ -1021,11 +1021,11 @@ fn arb_workspace_op() -> impl Strategy<Value = Vec<WorkspaceOp>> {
     )
 }
 
-// --- carousel properties -----------------------------------------------------
+// --- navigator properties -----------------------------------------------------
 
-/// One lifecycle operation on a monitor's carousel.
+/// One lifecycle operation on a monitor's navigator.
 #[derive(Debug, Clone, Copy)]
-enum CarouselOp {
+enum NavigatorOp {
     Next,
     Prev,
     GotoFirst,
@@ -1038,26 +1038,26 @@ enum CarouselOp {
 
 /// One operation, weighted so navigation (the common case) dominates while
 /// creation and removal stay frequent enough to hit the lifecycle contracts.
-fn arb_carousel_op() -> BoxedStrategy<CarouselOp> {
+fn arb_navigator_op() -> BoxedStrategy<NavigatorOp> {
     // `prop_oneof!` cannot express the remove arm (it carries a payload), so the
     // navigation/lifecycle branches and the positional-removal branch are unioned
     // as strategies instead.
     let simple = prop_oneof![
-        4 => Just(CarouselOp::Next),
-        4 => Just(CarouselOp::Prev),
-        2 => Just(CarouselOp::GotoFirst),
-        2 => Just(CarouselOp::ReturnToOrigin),
-        2 => Just(CarouselOp::Create),
+        4 => Just(NavigatorOp::Next),
+        4 => Just(NavigatorOp::Prev),
+        2 => Just(NavigatorOp::GotoFirst),
+        2 => Just(NavigatorOp::ReturnToOrigin),
+        2 => Just(NavigatorOp::Create),
     ]
     .boxed();
-    let remove = any::<usize>().prop_map(CarouselOp::Remove).boxed();
+    let remove = any::<usize>().prop_map(NavigatorOp::Remove).boxed();
     simple.prop_union(remove).boxed()
 }
 
 /// A ring of operations over one monitor's Views, so the circular and lifecycle
 /// contracts are exercised as sequences rather than one step at a time.
-fn arb_carousel_ops() -> impl Strategy<Value = Vec<CarouselOp>> {
-    prop::collection::vec(arb_carousel_op(), 1..24)
+fn arb_navigator_ops() -> impl Strategy<Value = Vec<NavigatorOp>> {
+    prop::collection::vec(arb_navigator_op(), 1..24)
 }
 
 // Navigation is a permutation of the cycle, so `current` always names an
@@ -1073,7 +1073,7 @@ proptest! {
     fn circular_navigation_matches_an_independent_ring_model(
         screen in arb_screen(),
         tags in 1usize..=8,
-        ops in arb_carousel_ops(),
+        ops in arb_navigator_ops(),
     ) {
         let mut m = Monitor::new(screen, tags);
         // The oracle: a plain `Vec` of the live ids, walked the same way the
@@ -1082,48 +1082,48 @@ proptest! {
 
         for op in ops {
             match op {
-                CarouselOp::Next => {
+                NavigatorOp::Next => {
                     if ring.is_empty() {
                         prop_assert!(!m.next_view(), "next navigated with no Views");
                         continue;
                     }
-                    let before = m.carousel.current();
+                    let before = m.view_navigator.current();
                     let want = ring.iter().position(|id| Some(*id) == before);
-                    prop_assert!(m.next_view(), "next refused on a non-empty carousel");
+                    prop_assert!(m.next_view(), "next refused on a non-empty navigator");
                     // After a successful step the current View is exactly one
                     // position further around the ring — wrapping included.
-                    let cur = m.carousel.current().unwrap();
+                    let cur = m.view_navigator.current().unwrap();
                     let i = ring.iter().position(|id| *id == cur).unwrap();
                     match want {
                         Some(w) => prop_assert_eq!(i, (w + 1) % ring.len(), "next did not advance one place"),
                         None => prop_assert_eq!(i, 0),
                     }
                 }
-                CarouselOp::Prev => {
+                NavigatorOp::Prev => {
                     if ring.is_empty() {
                         prop_assert!(!m.previous_view(), "previous navigated with no Views");
                         continue;
                     }
-                    let before = m.carousel.current();
+                    let before = m.view_navigator.current();
                     let want = ring.iter().position(|id| Some(*id) == before);
-                    prop_assert!(m.previous_view(), "previous refused on a non-empty carousel");
-                    let cur = m.carousel.current().unwrap();
+                    prop_assert!(m.previous_view(), "previous refused on a non-empty navigator");
+                    let cur = m.view_navigator.current().unwrap();
                     let i = ring.iter().position(|id| *id == cur).unwrap();
                     match want {
                         Some(w) => prop_assert_eq!(i, (w + ring.len() - 1) % ring.len(), "previous did not step back one place"),
                         None => prop_assert_eq!(i, 0),
                     }
                 }
-                CarouselOp::GotoFirst => {
+                NavigatorOp::GotoFirst => {
                     if ring.is_empty() {
                         prop_assert!(!m.goto_view(ViewId::new(0)), "goto invented a View");
                         continue;
                     }
                     prop_assert!(m.goto_view(ring[0]), "goto of a live View refused");
-                    prop_assert_eq!(m.carousel.current(), Some(ring[0]));
+                    prop_assert_eq!(m.view_navigator.current(), Some(ring[0]));
                 }
-                CarouselOp::ReturnToOrigin => {
-                    let origin = m.carousel.origin();
+                NavigatorOp::ReturnToOrigin => {
+                    let origin = m.view_navigator.origin();
                     // The contract: `return_to_origin` can only ever succeed onto
                     // an *existing* View, and that View is the one origin names.
                     let moved = m.return_to_origin();
@@ -1131,12 +1131,12 @@ proptest! {
                         Some(o) => {
                             prop_assert!(m.view_index(o).is_some(), "origin names a dead View");
                             prop_assert!(moved, "return refused a valid origin");
-                            prop_assert_eq!(m.carousel.current(), Some(o), "return landed off the origin");
+                            prop_assert_eq!(m.view_navigator.current(), Some(o), "return landed off the origin");
                         }
                         None => prop_assert!(!moved, "return selected a View in the empty state"),
                     }
                 }
-                CarouselOp::Create => {
+                NavigatorOp::Create => {
                     let id = m.create_view();
                     prop_assert!(m.view_index(id).is_some(), "created View is not in the list");
                     prop_assert!(
@@ -1145,13 +1145,13 @@ proptest! {
                     );
                     ring.push(id);
                 }
-                CarouselOp::Remove(pos) => {
-                    // An emptied carousel is the documented terminal state: there
+                NavigatorOp::Remove(pos) => {
+                    // An emptied navigator is the documented terminal state: there
                     // is nothing left to remove, and `CreateView` above is what
                     // brings it back. Asserting that here is the "final View
                     // removed" case of the lifecycle contract.
                     if m.workspaces.is_empty() {
-                        prop_assert!(m.carousel.is_empty(), "an emptied carousel kept a pointer");
+                        prop_assert!(m.view_navigator.is_empty(), "an emptied navigator kept a pointer");
                         prop_assert_eq!(m.remove_view_at(0), None, "remove invented a View");
                         prop_assert!(!m.return_to_origin());
                         prop_assert!(!m.next_view());
@@ -1166,7 +1166,7 @@ proptest! {
                     // The load-bearing invariant: after ANY removal both pointers
                     // still name existing Views (or both are None in the empty
                     // state), and the surviving Views keep their ids.
-                    match (m.carousel.current(), m.carousel.origin()) {
+                    match (m.view_navigator.current(), m.view_navigator.origin()) {
                         (None, None) => prop_assert_eq!(ring.len(), 0, "pointers cleared while Views remain"),
                         (c, o) => {
                             prop_assert!(c.is_some(), "current is None while Views exist");
@@ -1257,12 +1257,12 @@ impl Violation {
             }
             Self::ClientWorkspaceOutOfRange => {
                 // Point a client at an id no View holds. Minting it from this
-                // monitor's own carousel guarantees it is above every live id, so
+                // monitor's own navigator guarantees it is above every live id, so
                 // it can never be silently satisfied by an existing View — which is
                 // the property that makes a stale membership detectable.
                 let win = any_client(st);
                 let mi = st.clients[&win].monitor as usize;
-                let n = st.monitors[mi].carousel.mint();
+                let n = st.monitors[mi].view_navigator.mint();
                 assert!(
                     st.monitors[mi].view_index(n).is_none(),
                     "minted id collided with a live View"
@@ -1355,14 +1355,15 @@ impl Violation {
                 // checker exists to catch (a removed View's id must not be able to
                 // name anything), and no sequence of public calls can produce it.
                 let mon = &mut st.monitors[0];
-                let current = mon.carousel.current();
+                let current = mon.view_navigator.current();
                 mon.workspaces.retain(|w| Some(w.id) != current);
                 if mon.workspaces.is_empty() {
                     // Keep at least one View so the "no current but Views exist"
                     // branch is what fires rather than the legal empty state.
-                    mon.workspaces.push(Workspace::new(mon.carousel.mint()));
+                    mon.workspaces
+                        .push(Workspace::new(mon.view_navigator.mint()));
                 }
-                "carousel"
+                "navigator"
             }
             Self::PresentedMaximizeIsNotMaximized => {
                 // A maximized overlay on a workspace that is not the active one

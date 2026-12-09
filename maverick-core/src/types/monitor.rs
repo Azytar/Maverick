@@ -63,9 +63,9 @@ impl ReservedArea {
 ///
 /// - `workarea` is derived from `screen` and `reserved`; never set directly
 ///   except via `recalc_geometry`.
-/// - `carousel.current` and `carousel.origin` both name an existing View in
+/// - `navigator.current` and `navigator.origin` both name an existing View in
 ///   `workspaces` whenever `workspaces` is non-empty (guaranteed by
-///   `Carousel::attach`/`detach` on every lifecycle change, and re-checked by
+///   `ViewNavigator::attach`/`detach` on every lifecycle change, and re-checked by
 ///   `State::check_invariants`). `ViewId`s are unique within this monitor.
 /// - `focus_stack` contains no duplicates and only known clients.
 #[derive(Debug, Clone)]
@@ -78,11 +78,11 @@ pub struct Monitor {
     pub reserved_regions: Vec<ReservedRegion>,
     /// Collapsed per-edge totals, derived from `reserved_regions`.
     pub reserved: ReservedArea,
-    /// This monitor's Views, in carousel order. Existence and order live here;
-    /// the [`Carousel`] only names which of them is current and which is origin.
+    /// This monitor's Views, in navigator order. Existence and order live here;
+    /// the [`ViewNavigator`] only names which of them is current and which is origin.
     pub workspaces: Vec<Workspace>,
     /// Navigation state: which View is current, which is the origin.
-    pub carousel: Carousel,
+    pub view_navigator: ViewNavigator,
     /// Logically focused window on this monitor (WM intent; may be `None`).
     pub focused: Option<WindowId>,
     /// MRU focus stack for this monitor (most-recent last).
@@ -104,11 +104,11 @@ impl Monitor {
     /// origin is the explicit return point, pinned where the session started on
     /// this monitor.
     pub fn new(screen: Rect, n_tags: usize) -> Self {
-        let mut carousel = Carousel::new();
+        let mut navigator = ViewNavigator::new();
         let workspaces = (0..n_tags.max(1))
             .map(|_| {
-                let id = carousel.mint();
-                carousel.attach(id);
+                let id = navigator.mint();
+                navigator.attach(id);
                 Workspace::new(id)
             })
             .collect();
@@ -118,7 +118,7 @@ impl Monitor {
             reserved_regions: Vec::new(),
             reserved: ReservedArea::default(),
             workspaces,
-            carousel,
+            view_navigator: navigator,
             focused: None,
             focus_stack: Vec::with_capacity(16),
         };
@@ -126,14 +126,14 @@ impl Monitor {
         m
     }
 
-    /// Carousel position of the active View.
+    /// ViewNavigator position of the active View.
     ///
-    /// Clamps rather than panicking when the carousel points at nothing (hotplug
+    /// Clamps rather than panicking when the navigator points at nothing (hotplug
     /// / session restore can leave the list empty for one frame; callers repair it
     /// right after). Returns 0 for an empty list, which every caller pairs with a
     /// non-empty check.
     pub fn active_index(&self) -> usize {
-        self.carousel
+        self.view_navigator
             .current_index(&self.workspaces)
             .unwrap_or(0)
             .min(self.workspaces.len().saturating_sub(1))
@@ -168,12 +168,12 @@ impl Monitor {
         self.workspaces.get_mut(i)
     }
 
-    /// Carousel position of `id`, or `None` when no such View exists.
+    /// ViewNavigator position of `id`, or `None` when no such View exists.
     pub fn view_index(&self, id: ViewId) -> Option<usize> {
-        self.carousel.index_of(&self.workspaces, id)
+        self.view_navigator.index_of(&self.workspaces, id)
     }
 
-    /// `ViewId` at carousel position `pos`.
+    /// `ViewId` at navigator position `pos`.
     pub fn view_id(&self, pos: usize) -> Option<ViewId> {
         self.workspaces.get(pos).map(|w| w.id)
     }
@@ -182,39 +182,39 @@ impl Monitor {
     /// untouched) when `id` names no existing View, so a stale id can never be
     /// installed as current.
     pub fn goto_view(&mut self, id: ViewId) -> bool {
-        self.carousel.goto(&self.workspaces, id)
+        self.view_navigator.goto(&self.workspaces, id)
     }
 
-    /// Advance one step around the circular carousel. Purely logical and
-    /// instantaneous — see [`Carousel::next`].
+    /// Advance one step around the circular navigator. Purely logical and
+    /// instantaneous — see [`ViewNavigator::next`].
     pub fn next_view(&mut self) -> bool {
-        self.carousel.next(&self.workspaces)
+        self.view_navigator.next(&self.workspaces)
     }
 
-    /// Step one View backwards around the circular carousel — see
-    /// [`Carousel::previous`].
+    /// Step one View backwards around the circular navigator — see
+    /// [`ViewNavigator::previous`].
     pub fn previous_view(&mut self) -> bool {
-        self.carousel.previous(&self.workspaces)
+        self.view_navigator.previous(&self.workspaces)
     }
 
-    /// Select the origin View — see [`Carousel::return_to_origin`].
+    /// Select the origin View — see [`ViewNavigator::return_to_origin`].
     pub fn return_to_origin(&mut self) -> bool {
-        self.carousel.return_to_origin(&self.workspaces)
+        self.view_navigator.return_to_origin(&self.workspaces)
     }
 
     /// Append a new empty View and return its id.
     ///
     /// The View is a pure logical container: no X11 window, pixmap or slot is
     /// created, and the current/origin View are left alone unless this is the
-    /// first View (see [`Carousel::attach`]).
+    /// first View (see [`ViewNavigator::attach`]).
     pub fn create_view(&mut self) -> ViewId {
-        let id = self.carousel.mint();
+        let id = self.view_navigator.mint();
         self.workspaces.push(Workspace::new(id));
-        self.carousel.attach(id);
+        self.view_navigator.attach(id);
         id
     }
 
-    /// Drop the View at carousel position `pos`, repairing `current`/`origin`.
+    /// Drop the View at navigator position `pos`, repairing `current`/`origin`.
     ///
     /// `pos` is the position **before** removal. Returns the removed View's id.
     ///
@@ -231,7 +231,7 @@ impl Monitor {
         }
         let removed = self.workspaces[pos].id;
         self.workspaces.remove(pos);
-        self.carousel.detach(&self.workspaces, removed, pos);
+        self.view_navigator.detach(&self.workspaces, removed, pos);
         Some(removed)
     }
 
@@ -320,7 +320,7 @@ impl Monitor {
     /// clamped to the last surviving View by the caller). `n_tags == 0` is
     /// clamped to 1: zero Views would make every subsequent `ws()` panic.
     ///
-    /// Shrinking goes through [`Carousel::detach`], so a `current` or `origin`
+    /// Shrinking goes through [`ViewNavigator::detach`], so a `current` or `origin`
     /// pointing at a dropped View is repaired by the same deterministic rule as an
     /// explicit removal instead of the old bare clamp.
     pub fn reconcile_workspaces(&mut self, n_tags: usize) {
