@@ -10,7 +10,7 @@
 #include <unistd.h>
 
 /* Own the Xlib ABI and connection in one process/thread. Python retains the
- * WM's IPC assertions; a command acknowledgement only fences this client's
+ * WM focus assertions; a command acknowledgement only fences this client's
  * requests to the X server, never claims the WM has processed them. */
 static Display *display;
 static Window root, windows[2];

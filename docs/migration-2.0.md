@@ -40,9 +40,8 @@ moved to `Super+Ctrl+J` / `K`.
   keeps only `current`; the origin slot in the restart handoff is still read
   and validated but discarded. Restart handoff version and word order are
   unchanged.
-- **`layout` / `set_layout`** are retired as action verbs (TOML and IPC). The
-  `LayoutKind` wire vocabulary keeps its single `Column` variant, and state
-  JSON still reports `"layout":"column"`. See [Layout](#layout--set_layout).
+- **`layout` / `set_layout`** have been retired. Use `center_focused_column`
+  to recenter the camera. See [Layout](#layout--set_layout).
 - **`overview_min_scale`** is the canonical name for the Overview scale
   floor. `overview_zoom_min` is still accepted as an alias; when both appear,
   the canonical key wins and a disagreement is diagnosed.
@@ -76,17 +75,34 @@ preference when running an older binary is **expected**, not demonstrated.
   be aliased). `Monitor::new` is the normal constructor.
 - `Workspace::layout` no longer exists; there is no stored layout tag.
 - `Action::ViewReturn` no longer exists.
-- `LayoutKind::Column` remains for the wire protocol and state output.
+- `LayoutKind::Column` remains the sole layout variant.
+- The control modules in `maverick-sys`, `Effect::PublishIpcState`,
+  `Client::pid` and `State::status` have been removed.
 
-## maverickctl
+## Switching from maverickctl
 
-The independent client negotiates the control protocol and keeps working with
-the legacy contract. A live four-cell matrix (old/new client against old/new
-WM) passed discovery, state, query, dispatch, subscribe, restart and clean
-subscriber disconnect (**demonstrated**). `msg` exit status 0 means the request
-was queued, so cross-version semantic effects are covered by each side's own
-tests rather than by the matrix alone. The installer and CI pin the client to
-an immutable commit; `maverickctl` is not a runtime dependency of the WM.
+Build and install Maverick with `./installer/install.sh`. The former
+`--minimal` and `--with-control` options are gone. Start the new WM once
+before trying the new commands. An older running WM cannot receive them.
+
+| Previous command | Replacement |
+| --- | --- |
+| `maverickctl reload` | `maverick reload` |
+| `maverickctl restart` | `maverick restart` |
+
+The commands use the screen selected by `DISPLAY`. They return an error
+if no compatible WM is available. A zero exit status confirms delivery
+to the X server. Check `maverick --check-config` before reloading.
+
+Scripts that use `msg`, JSON queries, subscriptions or nested session
+management need to change. The socket and instance registry are gone.
+Use `[[keybindings]]` for window actions, `Super+Shift+Q` to quit, and X11
+properties such as `_NET_CLIENT_LIST` to inspect managed windows.
+
+The installer preserves your configuration unless you opt to replace it.
+It removes an older `maverickctl` only if the file is an owned regular file
+and its checksum matches the previous installation manifest. It leaves
+modified files and symlinks in place.
 
 ---
 
@@ -105,9 +121,8 @@ ignored with an explicit diagnostic that names the alternatives.
 
 These are different tools, not renamed versions of Accordion:
 
-- **GrowColumn** (`grow_column`, `grow_column_pct`, and the
-  `GrowColumnWindow` IPC action) changes a column's width on request. It is
-  explicit: the width changes when the user asks, not when focus moves.
+- **Column resizing** (`grow_col` and `grow_col_pct`) changes the width
+  when you request it.
 - **STILLPOINT** (`stillpoint = true`) changes where the camera settles when
   the focused column is already visible. It moves the viewport, never a
   client.
@@ -125,14 +140,12 @@ focused column. Nothing now reproduces that coupling, by design.
 
 ## Layout / `set_layout`
 
-`LayoutKind` still describes the one layout Maverick has, `Column`, and the
-control socket still reports `"layout":"column"` where it did before. What was
-removed is the *stored* layout tag and the action that assigned it.
+`LayoutKind::Column` is the sole layout. Maverick no longer stores a
+per-View layout tag or accepts an action to assign one.
 
 - `Workspace::layout` no longer exists. There was only ever one value, so the
   field carried no information and every branch on it was dead.
-- The `layout` and `set_layout` action verbs are gone, from both the TOML
-  `[[keybindings]]` action strings and the IPC `dispatch` / operation path.
+- The `layout` and `set_layout` verbs are gone from `[[keybindings]]`.
 - `Super+T` is still bound, but to `center_focused_column`: it re-centers the
   scroll camera on the focused column.
 
@@ -141,9 +154,6 @@ With an old file or script:
 - `action = "layout:column"` or `action = "set_layout:column"` → use
   `action = "center_focused_column"` if you wanted the recenter, or delete the
   binding if you only wanted to assert the (only) layout.
-- IPC `dispatch layout column` → `dispatch center_focused_column`, or drop it.
-- Anything reading `layout` from state JSON keeps working: the field is still
-  emitted with the constant value `"column"`.
 
 `CenterFocusedColumn` moves the camera; it does not select a layout. There is
 no second layout to select.
@@ -176,6 +186,6 @@ never rotates, animates or reorders anything.
   handoff is still read and validated but discarded.
 - The restart handoff format is unchanged. It keeps the same version and word
   order; the origin slot now carries the current View.
-- No IPC field, CLI verb or TOML key changes.
+- This rename leaves CLI verbs and TOML keys unchanged.
 - View identity, View order and circular navigation are unchanged. The rename
   moves no pointer and changes no successor rule.

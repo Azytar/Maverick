@@ -3,7 +3,7 @@
 // Hammers the nested display with fake key presses, pointer motion and button
 // clicks via the XTEST extension, so the window manager's input path (XKB
 // keymap refresh, keygrab dispatch, pointer grabs) is under load while
-// `maverickctl restart` re-execs it. No XTEST client exists in tests/ yet
+// `maverick restart` re-execs it. No XTEST client exists in tests/ yet
 // (stress.c churns *windows*, not input), and xdotool/xte are unavailable in
 // this environment.
 //

@@ -3,6 +3,7 @@
 import argparse
 import os
 from pathlib import Path
+import x11_driver as x11
 import struct
 import subprocess
 import tempfile
@@ -71,13 +72,10 @@ def run_case(args, scratch, helper, name, settings, resources, expected, render=
                 return list(map(int, line(probe.stdout).split()))
 
             command("blank")
-            wm = subprocess.Popen([args.wm, "--config", str(config), "--session-id", "cursor-theme"],
+            wm = subprocess.Popen([args.wm, "--config", str(config)],
                                   env=env, stdout=log, stderr=log)
             processes.append(wm)
 
-            def ctl(*words, check=True):
-                return subprocess.run([args.ctl, *words, "--session", "cursor-theme"],
-                                      env=env, capture_output=True, text=True, timeout=5, check=check)
 
             def ready():
                 if wm.poll() is not None:
@@ -95,14 +93,13 @@ def run_case(args, scratch, helper, name, settings, resources, expected, render=
                      "client cursor did not become visible")
             client = command("sample")
             assert client[2] > 0 and client != arrow, "WM replaced the client's cursor"
-            ctl("msg", "view_create")
-            ctl("msg", "view:2")
+            x11.key(env, "super+2")
             wait_for(lambda: command("sample") == arrow, "empty View changed the root cursor")
-            ctl("msg", "view:1")
+            x11.key(env, "super+1")
             wait_for(lambda: command("enter") == client, "returning to the client changed its cursor")
             command("destroy")
             wait_for(lambda: command("sample") == arrow, "closing the client changed the root cursor")
-            ctl("quit", "--yes", check=False)
+            wm.terminate()
             assert wm.wait(timeout=5) == 0
             print(f"PASS: {name}: root {arrow[0]}x{arrow[1]}, pixels, View switches and client ownership")
         except Exception:
@@ -124,7 +121,6 @@ def run_case(args, scratch, helper, name, settings, resources, expected, render=
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--wm", default=str(ROOT / "target/release/maverick"))
-    parser.add_argument("--ctl", default=str(ROOT / "target/release/maverickctl"))
     args = parser.parse_args()
     with tempfile.TemporaryDirectory(prefix="mct-", dir="/tmp") as directory:
         scratch = Path(directory)

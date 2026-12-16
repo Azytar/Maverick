@@ -30,8 +30,6 @@
 //! - **`reconciler`** diffs Desired vs Applied geometry and emits only
 //!   the `ConfigureWindow` calls that actually changed.
 //! - **`events`** handles X11 event callbacks dispatched from `mod.rs`.
-//! - **`hubevents`** bridges domain events to the control-hub wire
-//!   protocol.
 //!
 //! # X11 connection
 //!
@@ -60,17 +58,11 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::PathBuf;
 use std::rc::Rc;
-#[cfg(feature = "control-ipc")]
-use std::sync::atomic::{AtomicBool, Ordering};
-#[cfg(feature = "control-ipc")]
-use std::sync::Arc;
 use std::time::Instant;
 use x11rb::connection::Connection;
 use x11rb::errors::{ConnectionError, ReplyError};
 use x11rb::protocol::randr::ConnectionExt as _;
 use x11rb::protocol::xkb::{self, KeySymMap, KeyType, MapPart};
-#[cfg(feature = "control-ipc")]
-use x11rb::protocol::xtest::{self, ConnectionExt as XTestConnectionExt};
 use x11rb::protocol::{xproto::*, Event};
 use x11rb::wrapper::ConnectionExt as _;
 use x11rb::COPY_DEPTH_FROM_PARENT;
@@ -83,18 +75,16 @@ use crate::core::layout::{
     arrange, fixed_size_hints, ideal_scroll, parse_wm_normal_hints, snap_float_to_hints,
     Placements, RibbonScratch,
 };
-#[cfg(feature = "control-ipc")]
-use crate::core::{parse_action, state_json};
 use crate::core::{Effect, Engine};
 use crate::log;
 use crate::types::*;
 use keymap::{clean_mask, fetch_keyboard_state, normalize_ksym, XkbKeyboardMap};
 
 mod actions;
+mod lifecycle;
+pub use lifecycle::request_lifecycle;
 mod events;
 mod ewmh;
-#[cfg(feature = "control-ipc")]
-mod hubevents;
 mod input;
 mod keymap;
 mod manage;
@@ -129,7 +119,7 @@ const KBD_REFRESH_DELAY: std::time::Duration = std::time::Duration::from_millis(
 ///
 /// Every bound the loop owns is folded in here and enforced nowhere else. A
 /// settled window manager has no work and so asks for **no** timeout at all,
-/// blocking until the X connection or the control socket has something; that is
+/// blocking until the X connection has an event; that is
 /// what keeps an idle window manager off the CPU, but it also means a bound
 /// checked only *between* turns is not a bound — the wait never returns, so the
 /// check that owns it never runs. Folding the deadlines into the wait is what
@@ -143,21 +133,12 @@ const KBD_REFRESH_DELAY: std::time::Duration = std::time::Duration::from_millis(
 ///
 /// `keyboard` and `shutdown` are absolute deadlines. `None` throughout means
 /// "no deadline", i.e. block until something happens.
-#[cfg(test)]
 fn wait_timeout(
     keyboard: Option<Instant>,
     shutdown: Option<Instant>,
 ) -> Option<std::time::Duration> {
-    wait_timeout_with_observation(keyboard, shutdown, None)
-}
-
-fn wait_timeout_with_observation(
-    keyboard: Option<Instant>,
-    shutdown: Option<Instant>,
-    observation: Option<Instant>,
-) -> Option<std::time::Duration> {
     let mut timeout = None;
-    for deadline in [keyboard, shutdown, observation].into_iter().flatten() {
+    for deadline in [keyboard, shutdown].into_iter().flatten() {
         let left = deadline.saturating_duration_since(Instant::now());
         timeout = Some(timeout.map_or(left, |current: std::time::Duration| current.min(left)));
     }
@@ -179,7 +160,7 @@ fn wait_timeout_with_observation(
 ///
 /// Created by `WindowManager::new` (opens X, claims `SUBSTRUCTURE_REDIRECT`,
 /// scans windows, arranges), driven by `run` → `run_once` (flush → drain →
-/// arrange → present → wait → keyboard → control), torn down by `cleanup`.
+/// arrange → present → wait → keyboard), torn down by `cleanup`.
 ///
 /// # Protocol why
 ///
@@ -271,15 +252,6 @@ pub struct WindowManager {
     ribbon_scratch: RibbonScratch,
     /// Rate-limit tracker for key repeat suppression (mods, keysym → last dispatch).
     last_key_times: std::collections::BTreeMap<(u16, u32), std::time::Instant>,
-    /// Control socket server (identity + remote quit). None if it failed to start.
-    #[cfg(feature = "control-ipc")]
-    control: Option<maverick_sys::ControlServer>,
-    /// Session id (random, per-session) used as the control-socket/ficha key.
-    #[cfg(feature = "control-ipc")]
-    session_id: String,
-    /// Random process generation, distinct from the stable socket/session id.
-    #[cfg(feature = "control-ipc")]
-    wm_generation: String,
     /// Config file path that was loaded at boot (the --config override when
     /// given, otherwise the resolved XDG path, or `None` when the compiled
     /// defaults were used). `reload_config` re-reads this exact file: the
@@ -288,7 +260,7 @@ pub struct WindowManager {
     config_path: Option<PathBuf>,
     /// Original command-line arguments (excluding `argv[0]`) captured at startup.
     /// `restart` re-execs with these EXACTLY, so the new instance reuses the
-    /// same --config/--name/--replace instead of silently falling back to
+    /// same --config/--replace instead of silently falling back to
     /// XDG/defaults.
     launch_args: Vec<String>,
     /// When `Some`, a graceful shutdown is in progress: clients were asked to
@@ -296,30 +268,6 @@ pub struct WindowManager {
     /// are gone OR this deadline elapses. The deadline is a HARD upper bound —
     /// shutdown never depends on client cooperation to finish.
     shutdown_deadline: Option<std::time::Instant>,
-    /// Bridge to the control-socket thread: drains dispatched commands, publishes
-    /// state snapshots, and emits events for `subscribe` clients.
-    #[cfg(feature = "control-ipc")]
-    hub: Option<maverick_sys::ControlHub>,
-    /// Last state snapshot published to the hub — avoids re-publishing identical
-    /// JSON on every loop iteration.
-    #[cfg(feature = "control-ipc")]
-    last_state_json: String,
-    #[cfg(feature = "control-ipc")]
-    /// Window-instance identity survives layout changes and is retired on unmanage.
-    window_incarnations: std::collections::HashMap<Window, u64>,
-    #[cfg(feature = "control-ipc")]
-    next_window_incarnation: u64,
-    #[cfg(feature = "control-ipc")]
-    /// Last server-reported geometry paired with the window incarnation.
-    server_geometry: std::collections::HashMap<Window, (u64, u64, maverick_sys::Geometry)>,
-    #[cfg(feature = "control-ipc")]
-    /// Operation history is owned by the event-loop thread; the control server
-    /// can only request snapshots through the bounded command queue.
-    operation_history: maverick_sys::OperationHistory,
-    #[cfg(feature = "control-ipc")]
-    input_worker_busy: Arc<AtomicBool>,
-    #[cfg(feature = "control-ipc")]
-    active_operation: Option<ActiveOperationCapture>,
     /// External dock windows we currently reserve space for, mapped to the
     /// monitor index whose `reserved_regions` hold their reservation. Used to
     /// remove the reservation exactly when the dock is destroyed/unmapped.
@@ -384,35 +332,6 @@ pub struct WindowManager {
     /// The direction list (not a net count) keeps edge clamping exact.
     wheel_steps: Vec<Dir>,
     overviews: BTreeMap<usize, overview::Overview>,
-}
-
-#[cfg(feature = "control-ipc")]
-struct ActiveOperationCapture {
-    before: std::collections::BTreeMap<
-        Window,
-        (maverick_sys::WindowInstance, Option<maverick_sys::Geometry>),
-    >,
-    requests: std::collections::HashMap<Window, (u64, maverick_sys::Geometry)>,
-    focus: Option<ActiveFocusCapture>,
-    view_move: Option<ActiveViewMoveCapture>,
-    overflow: bool,
-}
-
-#[cfg(feature = "control-ipc")]
-struct ActiveFocusCapture {
-    before: Option<maverick_sys::WindowInstance>,
-    expected: maverick_sys::WindowInstance,
-    request_sequence: Option<u64>,
-}
-
-#[cfg(feature = "control-ipc")]
-struct ActiveViewMoveCapture {
-    window: maverick_sys::WindowInstance,
-    monitor: usize,
-    before_view: u32,
-    expected_view: u32,
-    expected_desktop: u32,
-    request_sequence: Option<u64>,
 }
 
 /// The layout, stacking and pointer work owed by input, drained once per turn.
@@ -560,15 +479,12 @@ impl WindowManager {
                         self.pending.mark(mi, None);
                     }
                 }
-                #[cfg(feature = "control-ipc")]
-                self.on_configure_notify(e, sequence)?;
-                #[cfg(not(feature = "control-ipc"))]
                 self.on_configure_notify(e)?;
             }
             Event::ConfigureRequest(e) => self.on_configure_request(e)?,
             Event::DestroyNotify(e) => self.on_destroy(e)?,
             Event::EnterNotify(e) => self.on_enter(e)?,
-            Event::FocusIn(e) => self.on_focus_in(e, sequence)?,
+            Event::FocusIn(e) => self.on_focus_in(e)?,
             Event::FocusOut(e) => self.on_focus_out(e)?,
             Event::KeyPress(e) => {
                 if crate::log::config_trace_enabled() {
@@ -617,7 +533,7 @@ impl WindowManager {
                     self.pending.mark(mi, None);
                 }
             }
-            Event::PropertyNotify(e) => self.on_property(e, sequence)?,
+            Event::PropertyNotify(e) => self.on_property(e)?,
             Event::UnmapNotify(e) => self.on_unmap(e)?,
             // RandR change events (config/grab selected in `setup_root`): both
             // the 1.5 `NotifyEvent` (crtc/output changes) and the classic
@@ -783,36 +699,20 @@ impl WindowManager {
         // asked for: a clean exit that found no connection is still a lost
         // connection, and `x_teardown=full` must never be written for a teardown
         // that released nothing.
-        #[cfg(feature = "control-ipc")]
-        let local = teardown::run_local_control(
-            &self.session_id,
-            &mut self.control,
-            if ran_x {
-                TraceEnd::CleanExit
-            } else {
-                TraceEnd::XConnectionLost
-            },
-        );
-        #[cfg(not(feature = "control-ipc"))]
-        let local = teardown::run_local(if ran_x {
+        let local = trace::dump(if ran_x {
             TraceEnd::CleanExit
         } else {
             TraceEnd::XConnectionLost
         });
-        if let Some(error) = &local.trace.error {
-            log::warn!("trace dump {}: {error}", local.trace.path.display());
-        } else if local.trace.written {
+        if let Some(error) = &local.error {
+            log::warn!("trace dump {}: {error}", local.path.display());
+        } else if local.written {
             log::info!(
                 "trace: {} records written to {}",
-                local.trace.records,
-                local.trace.path.display()
+                local.records,
+                local.path.display()
             );
         }
-        log::debug!(
-            "shutdown: identity record removed={}, control socket released={}",
-            local.ficha_removed,
-            local.control_dropped
-        );
         crate::work::dump(&conn);
         Ok(())
     }
@@ -868,7 +768,7 @@ impl WindowManager {
     }
 
     /// Tear down WM-owned X resources (grabs, root event mask, EWMH props,
-    /// check window) and remove the control socket / identity ficha. Safe to
+    /// check window). Safe to
     /// call before `exec` in `restart`.
     ///
     /// The clean-exit spelling of [`Self::shutdown`], kept for `restart` and the
@@ -904,14 +804,12 @@ impl WindowManager {
         drop(flush_trace);
         trace!("geometry_flush_returned", "actual_visible=false");
 
-        // Drain every X11 + control-socket event that is already queued before
+        // Drain every X11 event that is already queued before
         // the loop settles, so a burst is handled in one pass rather than one
         // pass per wakeup.
         while let Some((ev, sequence)) = self.conn.poll_for_event_with_sequence()? {
             self.dispatch(ev, sequence)?;
         }
-        #[cfg(feature = "control-ipc")]
-        self.operation_history.expire(Instant::now());
 
         // Settle before blocking, for the same reason the events above were
         // dispatched with geometry from the previous turn already current: a
@@ -928,28 +826,20 @@ impl WindowManager {
         // Send all requests before waiting, including focus timestamps.
         self.conn.flush()?;
 
-        // Block on X11 plus the control self-pipe. There is no frame deadline:
+        // Block on X11 and the signal pipe. There is no frame deadline:
         // no heartbeat, no timer, no frame loop. Every other bound the
         // loop owns lives in `wait_timeout` — never sleep past a pending
         // keyboard refresh or the shutdown deadline.
         let fd = self.conn.as_raw_fd();
         // Reply reads during reconciliation/publication can move events from
         // the socket into x11rb's queue. FD readiness no longer sees those.
-        // Consume one without sleeping and let the normal turn finish (including
-        // control commands); the next turn drains the remaining queued events.
+        // Consume one without sleeping and let the normal turn finish.
+        // The next turn drains the remaining queued events.
         let buffered = self.conn.poll_for_event_with_sequence()?;
         let timeout = if buffered.is_some() {
             Some(std::time::Duration::ZERO)
         } else {
-            #[cfg(feature = "control-ipc")]
-            let observation_deadline = self.operation_history.next_deadline();
-            #[cfg(not(feature = "control-ipc"))]
-            let observation_deadline = None;
-            wait_timeout_with_observation(
-                self.kbd_refresh_due,
-                self.shutdown_deadline,
-                observation_deadline,
-            )
+            wait_timeout(self.kbd_refresh_due, self.shutdown_deadline)
         };
         if let Some((event, sequence)) = buffered {
             self.dispatch(event, sequence)?;
@@ -957,26 +847,12 @@ impl WindowManager {
 
         if timeout != Some(std::time::Duration::ZERO) {
             let wait_trace = trace::Span::new("wait");
-            #[cfg(feature = "control-ipc")]
-            let mut fds = [fd; 2];
-            #[cfg(feature = "control-ipc")]
-            let fds = if let Some(hub) = &self.hub {
-                fds[1] = hub.wake_fd();
-                &fds[..]
-            } else {
-                &fds[..1]
-            };
-            #[cfg(feature = "control-ipc")]
-            maverick_sys::wait_readable_fds_with_signals(fds, timeout);
-            #[cfg(not(feature = "control-ipc"))]
             maverick_sys::wait_readable_fds_with_signals(&[fd], timeout);
             drop(wait_trace);
             // Drain for anything that arrived while we were blocked.
             while let Some((ev, sequence)) = self.conn.poll_for_event_with_sequence()? {
                 self.dispatch(ev, sequence)?;
             }
-            #[cfg(feature = "control-ipc")]
-            self.operation_history.expire(Instant::now());
         }
 
         // One regrab per burst of keyboard-change notifications (see
@@ -987,15 +863,6 @@ impl WindowManager {
         {
             self.kbd_refresh_due = None;
             self.refresh_keyboard();
-        }
-
-        // Execute any commands from the control socket, then publish state.
-        #[cfg(feature = "control-ipc")]
-        {
-            let control_trace = trace::Span::new("control");
-            self.drain_control()?;
-            self.publish_state();
-            drop(control_trace);
         }
 
         // Whatever the post-wait drain owed. The earlier call already settled
@@ -1254,31 +1121,9 @@ impl WindowManager {
             desired: Placements::with_capacity(32),
             ribbon_scratch: RibbonScratch::default(),
             last_key_times: std::collections::BTreeMap::new(),
-            #[cfg(feature = "control-ipc")]
-            control: None,
-            #[cfg(feature = "control-ipc")]
-            session_id: String::new(),
-            #[cfg(feature = "control-ipc")]
-            wm_generation: String::new(),
             config_path,
             launch_args,
             shutdown_deadline: None,
-            #[cfg(feature = "control-ipc")]
-            hub: None,
-            #[cfg(feature = "control-ipc")]
-            last_state_json: String::new(),
-            #[cfg(feature = "control-ipc")]
-            window_incarnations: std::collections::HashMap::new(),
-            #[cfg(feature = "control-ipc")]
-            next_window_incarnation: 0,
-            #[cfg(feature = "control-ipc")]
-            server_geometry: std::collections::HashMap::new(),
-            #[cfg(feature = "control-ipc")]
-            operation_history: maverick_sys::OperationHistory::default(),
-            #[cfg(feature = "control-ipc")]
-            input_worker_busy: Arc::new(AtomicBool::new(false)),
-            #[cfg(feature = "control-ipc")]
-            active_operation: None,
             docks: std::collections::HashMap::new(),
             pointer_guard_until: None,
             ptr_truth: PointerTruth::default(),

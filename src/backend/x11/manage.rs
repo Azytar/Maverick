@@ -140,9 +140,6 @@ impl WindowManager {
         // instead of paying a second round trip.
         let protocols_list;
         let transient_reply;
-        #[cfg(feature = "control-ipc")]
-        #[cfg(feature = "control-ipc")]
-        let initial_server_geometry;
 
         // Pipeline all property reads — fire all requests before any reply.
         // Scoped so Cookies (which borrow self.conn) are dropped before &mut self calls below.
@@ -194,18 +191,6 @@ impl WindowManager {
                 0,
                 9,
             )?;
-            // `_NET_WM_PID` is a single CARD32: the client's own process id. It
-            // is read once here and never re-read — a client that changes it
-            // after mapping is not something any tool needs to follow, and
-            // manage time is the moment the window→process link is defined.
-            let c_pid = self.conn.get_property(
-                false,
-                win,
-                self.atoms.net_wm_pid,
-                AtomEnum::CARDINAL,
-                0,
-                1,
-            )?;
             let c_size = self.conn.get_property(
                 false,
                 win,
@@ -223,8 +208,6 @@ impl WindowManager {
                 32,
             )?;
 
-            #[cfg(feature = "control-ipc")]
-            let geometry_sequence = c_geometry.sequence_number();
             let geom_r = match c_geometry.reply() {
                 Ok(g) => g,
                 Err(e) => {
@@ -232,19 +215,6 @@ impl WindowManager {
                     return Ok(());
                 }
             };
-            #[cfg(feature = "control-ipc")]
-            {
-                initial_server_geometry = Some((
-                    maverick_sys::Geometry {
-                        x: i32::from(geom_r.x),
-                        y: i32::from(geom_r.y),
-                        width: u32::from(geom_r.width),
-                        height: u32::from(geom_r.height),
-                        border_width: u32::from(geom_r.border_width),
-                    },
-                    geometry_sequence,
-                ));
-            }
             client.geom = Rect::new(
                 geom_r.x as i32,
                 geom_r.y as i32,
@@ -272,18 +242,6 @@ impl WindowManager {
                 let mut parts = s.split('\0');
                 client.instance = parts.next().unwrap_or("").to_string();
                 client.class = parts.next().unwrap_or("").to_string();
-            }
-
-            // `value32()` yields nothing when the property is absent or not
-            // 32-bit aligned, which is how "no `_NET_WM_PID`" and "garbage
-            // `_NET_WM_PID`" both arrive. A recorded pid of 0 means "no process"
-            // to every consumer (`kill(0, …)` would signal the whole group), so
-            // it is normalized to `None` here rather than at each read site.
-            if let Ok(ref prop) = c_pid.reply() {
-                client.pid = prop
-                    .value32()
-                    .and_then(|mut ids| ids.next())
-                    .filter(|&p| p != 0);
             }
 
             if let Ok(ref prop) = c_wtype.reply() {
@@ -551,8 +509,6 @@ impl WindowManager {
         let is_fl = client.is_float();
 
         self.engine.state.add_client(client);
-        #[cfg(feature = "control-ipc")]
-        self.register_window_incarnation(win, initial_server_geometry)?;
 
         // Resolved from the client's own `ViewId`: a hotplug or a reload between
         // construction and placement must not drop the window into a View that
@@ -749,12 +705,6 @@ impl WindowManager {
             Some(c) => c,
             None => return Ok(()),
         };
-        #[cfg(feature = "control-ipc")]
-        if let Some(instance) = self.window_instance(win) {
-            self.operation_history.close_window(instance);
-            self.window_incarnations.remove(&win);
-            self.server_geometry.remove(&win);
-        }
         // Drop the reconciler's record of this window so a remap re-emits a full
         // configure (its previous applied rect is no longer valid).
         self.applied.forget(win);
@@ -1445,42 +1395,5 @@ impl WindowManager {
             AtomEnum::ATOM,
             &state_atoms,
         );
-    }
-
-    #[cfg(feature = "control-ipc")]
-    fn register_window_incarnation(
-        &mut self,
-        win: Window,
-        initial_geometry: Option<(maverick_sys::Geometry, u64)>,
-    ) -> Result<(), Box<dyn std::error::Error>> {
-        let incarnation = self
-            .next_window_incarnation
-            .checked_add(1)
-            .ok_or_else(|| std::io::Error::other("window incarnation counter exhausted"))?;
-        self.next_window_incarnation = incarnation;
-        self.window_incarnations.insert(win, incarnation);
-        self.conn
-            .change_property32(
-                PropMode::REPLACE,
-                win,
-                self.atoms.maverick_incarnation,
-                AtomEnum::CARDINAL,
-                &[incarnation as u32, (incarnation >> 32) as u32],
-            )?
-            .check()?;
-        if let Some((geometry, sequence)) = initial_geometry {
-            self.server_geometry
-                .insert(win, (incarnation, sequence, geometry));
-        }
-        Ok(())
-    }
-
-    #[cfg(feature = "control-ipc")]
-    pub(super) fn window_instance(&self, win: Window) -> Option<maverick_sys::WindowInstance> {
-        Some(maverick_sys::WindowInstance {
-            generation: self.wm_generation.clone(),
-            incarnation: *self.window_incarnations.get(&win)?,
-            xid: win,
-        })
     }
 }

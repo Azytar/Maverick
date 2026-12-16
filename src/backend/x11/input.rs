@@ -114,6 +114,15 @@ impl WindowManager {
                 b"maverick",
             )?
             .check()?;
+        self.conn
+            .change_property32(
+                PropMode::REPLACE,
+                self.check_win,
+                a.maverick_lifecycle,
+                AtomEnum::WINDOW,
+                &[self.check_win],
+            )?
+            .check()?;
 
         let n = self.engine.cfg.n_tags as u32;
         self.conn

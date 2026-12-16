@@ -12,10 +12,10 @@
 
   ✓ Verificando dependencias — cargo 1.98.1 (<TIME>)
   ○ Compilando — omitido
-  ✓ Instalando binarios — 2/2 · instalado (<TIME>)
+  ✓ Instalando binarios — 1/1 · instalado (<TIME>)
   ✓ Sesión X11 — <HOME>/.local/share/xsessions/maverick.desktop (<TIME>)
   ✓ Configuración — <HOME>/.config/maverick/config.toml ✓ (<TIME>)
-  ✓ Verificación final — 3 ✓ · los binarios instalados responden (<TIME>)
+  ✓ Verificación final — 2 ✓ · el binario instalado responde (<TIME>)
 
 
   ────────────────────────────────────────────────────────────────────────

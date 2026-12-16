@@ -4,8 +4,7 @@
 `installer/` is what you run.
 
 ```bash
-./installer/install.sh --minimal  # install only maverick into $HOME/.local
-./installer/install.sh --with-control  # enable control and install maverickctl
+./installer/install.sh  # install only maverick into $HOME/.local
 ./installer/install.sh --help     # every option
 ```
 
@@ -18,26 +17,11 @@ partition: all suites passed
 
 ## What it builds and installs
 
-Minimal builds only `maverick`, without control IPC, and never downloads or builds
-the client. With control, the installer enables `control-ipc` and separately
-builds the independent client pinned at
-`68f27c0fe8cf26acc4539854a6456d9b19c37574` from
-[Azytar/maverickctl](https://github.com/Azytar/maverickctl). Use
-`--controller-source DIR` to select a local development checkout explicitly.
-An existing installation's mode is preserved unless a mode is requested.
-
 | binary | crate | role |
 |---|---|---|
 | `maverick` | the root `maverick` package | the X11 tiling window manager |
-| `maverickctl` | `maverickctl` | the separate control client |
 
-`maverickctl` is an independent Unix client that talks to a running Maverick
-over its control socket. It is a separate binary by design, not a mode of
-`maverick`, so it uses its own Cargo manifest and lockfile. There is no
-third binary: the obsolete `maverick-msg` and `maverick-setup` names are absent
-from the workspace and a test asserts they never reappear in an install.
-
-The third file in the prefix is not a binary:
+The installer also writes the X11 session entry.
 
 | file | role |
 |---|---|
@@ -61,8 +45,7 @@ fabricate them.
 Inside the prefix (`--prefix DIR`, default `$HOME/.local`, or `--system` for
 `/usr/local`):
 
-- `<prefix>/bin/maverick`, and `maverickctl` with control — mode 0755
-- `<prefix>/share/maverick/install.manifest` — mode and owned-client digest
+- `<prefix>/bin/maverick` — mode 0755
 - `<prefix>/share/xsessions/maverick.desktop` — the session entry, mode 0644
 
 Outside the prefix, only the caller's own files, and only after being asked:
@@ -83,11 +66,10 @@ manager your session selects; that is a `wm-setconfig`/display-manager
 decision, and the installer prints the session file's path instead.
 
 It is safe to run repeatedly: a second run converges, repairs umask-hostile
-permissions, replaces the binaries as a staged set (a failure leaves the
+permissions, stages the binary before replacement (a failure leaves the
 previous set intact) and does not duplicate the `PATH` block. It verifies what
-it installed by executing `maverick --version` and checking its build profile,
-plus `maverickctl --help` and `maverickctl session --help` in control mode.
-Switching to Minimal removes the client only when it is an unchanged regular
+it installed by executing `maverick --version` and `maverick --help`.
+An upgrade removes the old control client only when it is an unchanged regular
 file owned by a previous installation. Foreign files, modified clients,
 symlinks and FIFOs are preserved. Existing personal configuration is retained
 unless replacement is explicitly requested.

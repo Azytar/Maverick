@@ -60,8 +60,7 @@ impl Scenario {
         Self::start_full(binary, options, config, &[], variables)
     }
 
-    /// Like [`start`](Self::start), with extra window-manager arguments such as
-    /// `--session-id` for control-socket scenarios.
+    /// Like [`start`](Self::start), with extra window-manager arguments.
     pub fn start_with_args(
         binary: PathBuf,
         options: LaboratoryOptions,

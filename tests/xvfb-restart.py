@@ -4,6 +4,7 @@ import argparse
 import json
 import os
 from pathlib import Path
+import x11_driver as x11
 import select
 import subprocess
 import tempfile
@@ -33,7 +34,6 @@ def wait_for(predicate, message):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--wm", default=str(ROOT / "target/release/maverick"))
-    parser.add_argument("--ctl", default=str(ROOT / "target/release/maverickctl"))
     parser.add_argument("--pointer-focus", action="store_true",
                         help="also exercise hover focus and cursor warping")
     args = parser.parse_args()
@@ -49,15 +49,17 @@ def main():
         autostart_log = tmp / "autostart.log"
         autostart_script = tmp / "autostart.sh"
         autostart_script.write_text('printf "started\\n" >> "$1"\n')
-        values = {"n_tags": 3, "gaps_inner": 4, "gaps_outer": 8, "border_width": 0}
+        values = {"view_count": 3, "gaps_inner": 4, "gaps_outer": 8, "border_width": 0}
         pointer_focus_enabled = False
+
+        shortcuts = {}
 
         def write_config():
             fields = "\n".join(f"{key} = {json.dumps(value)}" for key, value in values.items())
             commands = [["/bin/sh", str(autostart_script), str(autostart_log)]]
             pointer = str(pointer_focus_enabled).lower()
             config.write_text(f"[general]\n{fields}\nfocus_mouse = {pointer}\nwarp_cursor = {pointer}\n"
-                              f"[autostart]\ncommands = {json.dumps(commands)}\n")
+                              f"[autostart]\ncommands = {json.dumps(commands)}\n" + x11.bindings(shortcuts))
 
         write_config()
         helper = tmp / "probe"
@@ -67,7 +69,7 @@ def main():
         with log_path.open("w+") as log:
             try:
                 server = subprocess.Popen(["Xvfb", "-displayfd", "1", "-screen", "0", "800x600x24",
-                                           "-nolisten", "tcp"], env=env, stdout=subprocess.PIPE,
+                                           "-nolisten", "tcp", "-noreset"], env=env, stdout=subprocess.PIPE,
                                           stderr=log, text=True)
                 processes.append(server)
                 env["DISPLAY"] = ":" + line(server.stdout)
@@ -75,8 +77,8 @@ def main():
                                       stdout=log, stderr=log)
                 processes.append(wm)
 
-                def ctl(*command):
-                    return subprocess.check_output([args.ctl, *command], env=env, text=True, timeout=5)
+                def lifecycle(command):
+                    subprocess.run([args.wm, command], env=env, timeout=5, check=True)
 
                 def ready():
                     if wm.poll() is not None:
@@ -93,9 +95,7 @@ def main():
                                                stdout=subprocess.PIPE, stderr=log, text=True)
                     processes.append(process)
                     probes.append((process, int(line(process.stdout))))
-                    wait_for(lambda: len(json.loads(ctl("query", "tree"))["monitors"][0]
-                                         ["workspaces"][0]["columns"]) == len(probes),
-                             "new tile was not managed")
+                    wait_for(lambda: len(x11.windows(env)) == len(probes), "new tile was not managed")
                 selected, _ = probes[-1]
 
                 def geometry(process=selected):
@@ -103,20 +103,24 @@ def main():
                     process.stdin.flush()
                     return list(map(int, line(process.stdout).split()))[2:]
 
+                # Bind the real XIDs only after our clients have been mapped.
+                actions = ["move_to_ws:2", "view_create", "grow_col:-123", "page_snap:left",
+                           "toggle_overview", f"float_window:{probes[-1][1]}"]
+                actions += [f"focus_window:{win}" for _, win in probes]
+                actions += [f"fullscreen_window:{win}" for _, win in probes]
+                shortcuts.update({action: f"Super+{chr(97 + i)}" for i, action in enumerate(actions)})
+                shortcuts.update({"view:1": "Super+1", "view:2": "Super+2"})
+                write_config()
+                lifecycle("reload")
+                wait_for(lambda: "[INFO]  reload:" in log_path.read_text(), "bindings did not reload")
+
                 def msg(action):
-                    ctl("msg", action)
+                    x11.key(env, shortcuts[action].lower())
 
                 def state():
-                    tree = json.loads(ctl("query", "tree"))
-                    # These caches observe the new connection, not persistent
-                    # layout. Actual X geometry is checked separately below.
-                    for mon in tree["monitors"]:
-                        for ws in mon["workspaces"]:
-                            windows = ws["floats"] + [w for c in ws["columns"] for w in c["windows"]]
-                            for window in windows:
-                                for field in ("desired", "applied", "real"):
-                                    window.pop(field, None)
-                    return tree
+                    return (x11.prop(env, "_NET_CURRENT_DESKTOP"),
+                            sorted(x11.windows(env)),
+                            [x11.prop(env, "_NET_WM_STATE", win) for _, win in probes])
 
                 def settled():
                     time.sleep(0.15)
@@ -142,12 +146,10 @@ def main():
                     pointer_focus_enabled = True
                     # Keep hover activation separate from actual pointer motion.
                     write_config()
-                    ctl("reload")
-                    wait_for(lambda: "[INFO]  reload:" in log_path.read_text(), "pointer settings did not reload")
+                    lifecycle("reload")
+                    wait_for(lambda: log_path.read_text().count("[INFO]  reload:") >= 2, "pointer settings did not reload")
                 before = settled()
-                assert before["monitors"][0]["active_ws"] == 1
-                assert len(before["monitors"][0]["workspaces"][0]["columns"]) == 2
-                assert len(before["monitors"][0]["workspaces"][1]["columns"]) == 3
+                assert before[0].strip().endswith("= 1") and len(before[1]) == len(probes)
                 positions = [geometry(probe) for probe, _ in probes]
                 def pointer_position():
                     return subprocess.check_output(["xdotool", "getmouselocation", "--shell"],
@@ -157,7 +159,7 @@ def main():
                 desktop = [subprocess.check_output(["xprop", "-id", str(win), "_NET_WM_DESKTOP"],
                                                   env=env, text=True) for _, win in probes]
                 for attempt in range(3):
-                    ctl("restart")
+                    lifecycle("restart")
                     wait_for(lambda: log_path.read_text().count("maverick ready") >= attempt + 2,
                              "restart did not finish")
                     after = settled()
@@ -188,7 +190,7 @@ def main():
                 float_geometry = geometry(floating)
                 msg(f"fullscreen_window:{floating_id}")
                 before = settled()
-                ctl("restart")
+                lifecycle("restart")
                 wait_for(lambda: log_path.read_text().count("maverick ready") >= 5,
                          "floating fullscreen restart did not finish")
                 assert settled() == before
@@ -216,7 +218,7 @@ def main():
 
                 wait_for(overview_visible, "Overview did not enter")
                 before = settled()
-                ctl("restart")
+                lifecycle("restart")
                 wait_for(lambda: log_path.read_text().count("maverick ready") >= 6,
                          "Overview restart did not finish")
                 wait_for(overview_visible, "Overview was lost on restart")
@@ -227,7 +229,7 @@ def main():
 
                 values.update(gaps_inner=200, gaps_outer=40)
                 write_config()
-                ctl("restart")
+                lifecycle("restart")
                 wait_for(lambda: log_path.read_text().count("maverick ready") >= 7,
                          "restart with changed settings did not finish")
                 x, y, width, height, border = geometry(probes[4][0])
@@ -235,7 +237,7 @@ def main():
                 assert 0 <= x and x + width <= 800, "changed settings left the selected tile off screen"
                 print("PASS: restart applies new spacing and retargets the camera", flush=True)
                 assert autostart_log.read_text().splitlines() == ["started"]
-                ctl("quit", "--yes")
+                wm.terminate()
                 assert wm.wait(timeout=5) == 0
             except Exception:
                 log.flush()

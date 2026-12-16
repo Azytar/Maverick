@@ -44,7 +44,7 @@ else
 fi
 
 # ── D) fullscreen: border 0, extents 0, window = screen ─────────────────────
-DISPLAY="$DISP" "$MAVERICK_CTL" msg toggle_fullscreen >/dev/null 2>&1
+DISPLAY="$DISP" xdotool key --clearmodifiers super+shift+f >/dev/null 2>&1
 sleep 1
 if [ "$(border)" = "0" ] && extents | grep -q "= 0, 0, 0, 0"; then
     ok "fullscreen border=0 with extents 0,0,0,0"
@@ -58,7 +58,7 @@ else
 fi
 
 # ── E) leave fullscreen: extents follow the real border back ────────────────
-DISPLAY="$DISP" "$MAVERICK_CTL" msg toggle_fullscreen >/dev/null 2>&1
+DISPLAY="$DISP" xdotool key --clearmodifiers super+shift+f >/dev/null 2>&1
 sleep 1
 EB="$(border)"
 if [ "$EB" = "1" ] && extents | grep -q "= 1, 1, 1, 1"; then
@@ -68,7 +68,7 @@ else
 fi
 
 # ── F) maximize (+ restore): extents follow the real border ─────────────────
-DISPLAY="$DISP" "$MAVERICK_CTL" msg toggle_maximize >/dev/null 2>&1
+DISPLAY="$DISP" xdotool key --clearmodifiers super+shift+m >/dev/null 2>&1
 sleep 1
 MB="$(border)"
 ME="$(extents)"
@@ -77,7 +77,7 @@ if [ "$MB" = "0" ] && printf '%s' "$ME" | grep -q "= 0, 0, 0, 0"; then
 else
     bad "maximized border/extents wrong: border=$MB $ME"
 fi
-DISPLAY="$DISP" "$MAVERICK_CTL" msg toggle_maximize >/dev/null 2>&1
+DISPLAY="$DISP" xdotool key --clearmodifiers super+shift+m >/dev/null 2>&1
 sleep 1
 RB="$(border)"
 if [ "$RB" = "1" ] && extents | grep -q "= 1, 1, 1, 1"; then

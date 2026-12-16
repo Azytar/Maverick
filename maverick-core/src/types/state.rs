@@ -41,8 +41,6 @@ pub struct State {
     pub sel_mon: usize,
     /// False when the WM should exit.
     pub running: bool,
-    /// Status text for the bar.
-    pub status: String,
     /// The window the X server currently reports as having the input focus
     /// (`GetInputFocus`), mirrored from `FocusIn`/`FocusOut` events. This is the
     /// in-memory truth of the *real* X focus, distinct from `mon.focused` (the
@@ -78,7 +76,6 @@ impl State {
             monitors: Vec::new(),
             sel_mon: 0,
             running: false,
-            status: String::new(),
             pending_transients: Vec::new(),
             x11_input_focus: None,
             pending_focus: None,

@@ -36,7 +36,7 @@ body:
       label: X11 environment
       description: >-
         Distribution, X server and package version, and how the session was
-        started — `startx`, a display manager, or `maverickctl session`.
+        started — `startx`, or a display manager.
       placeholder: |
         Debian 13, Xorg 21.1.7, started with startx
     validations:
@@ -98,7 +98,6 @@ body:
       label: Logs and output
       description: >-
         Relevant log lines. `--debug` or `MAVERICK_LOG=debug` raises the level;
-        `maverickctl logs <session>` reads a session's own log.
       placeholder: "[INFO]  …"
     validations:
       required: false

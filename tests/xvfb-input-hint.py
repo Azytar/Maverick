@@ -28,6 +28,7 @@ import argparse
 import json
 import os
 from pathlib import Path
+import x11_driver as x11
 import select
 import subprocess
 import sys
@@ -96,17 +97,6 @@ def sh(cmd, env):
     return subprocess.run(cmd, env=env, capture_output=True, text=True, timeout=20, check=True)
 
 
-def window_count(env, ctl):
-    """The WM's own count of managed windows, read over the control socket — so
-    every poll also proves the WM is still answering its event loop."""
-    try:
-        doc = json.loads(sh([ctl, "state"], env).stdout)
-    except json.JSONDecodeError:
-        return None
-    if not isinstance(doc, dict) or "monitors" not in doc:
-        return None
-    return doc["monitors"][0]["workspaces"][0]["windows"]
-
 
 def wait_for(predicate, timeout=15.0, interval=0.1):
     deadline = time.monotonic() + timeout
@@ -120,7 +110,6 @@ def wait_for(predicate, timeout=15.0, interval=0.1):
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--wm", type=Path, default=ROOT / "target/debug/maverick")
-    parser.add_argument("--ctl", type=Path, default=ROOT / "target/debug/maverickctl")
     parser.add_argument("--probe", type=Path, default=ROOT / "tests/input-hint-probe.c")
     parser.add_argument("--sanitize", action="store_true")
     args = parser.parse_args()
@@ -145,7 +134,6 @@ warp_cursor = false
 [autostart]
 commands = [["/usr/bin/true"]]
 """)
-    ctl = str(args.ctl)
     display = None
 
     def check(name, ok, **detail):
@@ -157,10 +145,10 @@ commands = [["/usr/bin/true"]]
         print(f"… {label}", file=sys.stderr, flush=True)
 
     def focus_request(window):
-        sh([ctl, "msg", "focus_window", hex(window)], env)
+        x11.activate(env, window)
 
     def logical_focus():
-        return json.loads(sh([ctl, "state"], env).stdout)["monitors"][0]["focused"]
+        return next((win for win in x11.windows(env, "_NET_ACTIVE_WINDOW") if win), None)
 
     try:
         with (runtime / "wm.log").open("w") as log:
@@ -194,7 +182,7 @@ commands = [["/usr/bin/true"]]
             if alpha.server_input() != (True, False):
                 raise RuntimeError(
                     f"the probe's own WM_HINTS write did not land: {alpha.server_input()}")
-            if not wait_for(lambda: window_count(env, ctl) == 2, 20):
+            if not wait_for(lambda: len(x11.windows(env)) == 2, 20):
                 raise RuntimeError("the WM never managed both probe windows")
             print(json.dumps({"alpha": hex(alpha.win), "beta": hex(beta.win)}), flush=True)
 
@@ -257,7 +245,7 @@ commands = [["/usr/bin/true"]]
 
             # Keyboard navigation may name the ineligible client internally,
             # but neither published nor real X focus may move onto it.
-            sh([ctl, "msg", "focus:left"], env)
+            x11.key(env, "super+h")
             expect("keyboard-focus-may-name-an-input-false-window-but-never-focuses-it",
                    alpha.win, forbidden=True, logical=False)
             focus_request(beta.win)
@@ -287,10 +275,10 @@ commands = [["/usr/bin/true"]]
 
             alpha.declare_input(False)
             alpha.withdraw()
-            if not wait_for(lambda: window_count(env, ctl) == 1, 15):
+            if not wait_for(lambda: len(x11.windows(env)) == 1, 15):
                 raise RuntimeError("withdrawal did not unmanage the window")
             alpha.reoffer()
-            if not wait_for(lambda: window_count(env, ctl) == 2, 15):
+            if not wait_for(lambda: len(x11.windows(env)) == 2, 15):
                 raise RuntimeError("re-offer did not manage the window")
             focus_request(alpha.win)
             expect("map-time-input-false-is-honoured-on-remap", alpha.win, forbidden=True)
@@ -301,7 +289,7 @@ commands = [["/usr/bin/true"]]
             focus_request(beta.win)
             expect("destroy-precondition-peer-focused", beta.win)
             beta.destroy()
-            if not wait_for(lambda: window_count(env, ctl) == 1, 15):
+            if not wait_for(lambda: len(x11.windows(env)) == 1, 15):
                 raise RuntimeError("destroyed window was never unmanaged")
             expect("removing-the-focused-window-reconciles-to-the-survivor", alpha.win)
 

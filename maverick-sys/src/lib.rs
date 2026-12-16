@@ -1,50 +1,9 @@
-//! System boundary — process, signal and identity FFI in one place.
-//!
-//! Centralizes this crate's `libc` FFI: POSIX signal handlers (`sigaction`),
-//! `poll(2)` for the event-loop socket, and `getuid`/`getgid` identity reads.
-//! The event loop polls the [`AtomicBool`] flags exported here, and no
-//! `static mut` is used anywhere in the workspace.
-//!
-//! `unsafe` is **not** confined to this crate. `maverick-x11` contains FFI
-//! `unsafe` of its own, as does the X11 backend in the root package; within
-//! those crates it stays confined to the FFI boundary and the public API is
-//! safe. `maverick-core` is `unsafe`-free: it
-//! speaks `WindowId(u32)` and `Rect` and holds no FFI.
-//!
-//! What is not owned: the X11 connection fd passed to [`wait_readable_fds`], the
-//! terminal fds touched by [`detach_from_terminal`], and the WM state itself
-//! (the control channel only queues commands via `ControlHub`).
-//!
-//! Submodules:
-//! - `control` — per-session `UnixListener` at `identity::sock_path`,
-//!   line-based protocol (`ping`/`identify`/`state`/`dispatch`/`quit`/
-//!   `restart`/`reload`/`subscribe`/`query`), background accept thread, talks
-//!   to the WM only through `hub::ControlHub`.
-//! - `hub` — `Arc`/`Mutex`/`mpsc` bridge between the server thread and the
-//!   single WM thread: command queue, cached state snapshot, and `subscribe`
-//!   event sinks. Cloning is cheap and shares the same queues.
-//! - `identity` — `InstanceInfo`, `session_id` generation, `runtime_dir`/
-//!   `session_dir`/`sock_path`/`meta_path` (0700, fixed `control.sock` under
-//!   `SUN_LEN`), `/proc/<pid>/stat`/`environ`/`exe` readers, and minimal JSON
-//!   ficha I/O without `serde`.
-//! - `json` — canonical `json_escape`/`json_quote`/`json_unescape` plus the
-//!   flat-object codec `scan_object` used by `identity`; single copy, no
-//!   `serde`.
-//!
-//! The `maverickctl` tool (CLI parsing, IPC client, discovery, session
-//! orchestration) lives in the separate `maverickctl` crate and links this
-//! one only for the protocol surface above.
 //! # Ownership
 //!
 //! [`Signal`] owns the handler/ignore lists; [`Signal::install`] consumes it
 //! and installs `SIGCHLD` (`SIG_DFL` with `SA_NOCLDWAIT|SA_RESTART`) plus the
 //! configured handlers and ignores. Static flags (`QUIT_REQUESTED`,
-//! `NEED_REGRAB`) are written by `extern "C"` trampolines and read by the WM
-//! thread via [`quit_requested`]/[`need_regrab`]. `ControlServer` owns the
-//! listener and a `stop` flag; `ControlHub` is shared via `Arc` between
-//! server and WM threads. `detach_from_terminal` is called once at startup
-//! before the X connection is opened; [`wait_readable_fds`] is called each
-//! event-loop iteration.
+//! `NEED_REGRAB`) are written by `extern "C"` trampolines and read by the WM thread.
 //!
 //! Two properties of that arrangement are worth stating once, because callers
 //! depend on them and neither is obvious:
@@ -54,9 +13,6 @@
 //!   [`wait_readable_fds_with_signals`] watches that descriptor, so delivery on
 //!   another thread or immediately before poll cannot lose the wake. Nothing
 //!   in a handler allocates, locks, logs or touches X11.
-//! - **Control commands use their own wake.** The control hub's self-pipe and
-//!   the signal eventfd are independent. Only the WM consumes signal wakes;
-//!   control-server waits use [`wait_readable_fds`] and cannot steal them.
 //!
 //! # Safety
 //!
@@ -69,16 +25,7 @@
 //! initialized before installation and never closed; the async-signal-safe
 //! write preserves errno. `poll` wraps
 //! valid `pollfd`s and treats `EINTR`/errors as wakeups. `detach_from_terminal`
-//! is best-effort, never calls `setsid`, and only redirects stdin/stdout to
-//! `/dev/null` when `isatty(STDIN)` is true. The remaining `unsafe` in this
-//! crate is confined to `getuid`/`getgid` identity reads and to the `session`
-//! process-tree signals, which gate every `kill`/`killpg` on a recorded process
-//! start time so a recycled PID cannot be hit.
-
-#![cfg_attr(
-    not(feature = "control-ipc"),
-    doc = "The Minimal dependency exposes no control API:\n\n```compile_fail\nuse maverick_sys::{ControlServer, ControlHub, InstanceInfo};\n```"
-)]
+//! is best-effort, never calls `setsid`, and only redirects terminal stdin/stdout to /dev/null.
 
 use std::os::fd::{AsRawFd, OwnedFd};
 use std::sync::atomic::{AtomicBool, AtomicI32, Ordering};
@@ -127,166 +74,6 @@ fn notify_signal_waiter() {
             && *errno == libc::EINTR
         {}
         *errno = saved;
-    }
-}
-
-/// The poll timeout must survive being expressed as a `timespec`.
-///
-/// `tv_nsec` is a remainder under one billion, not a total, so a duration is
-/// split rather than truncated. A timeout of zero has to return promptly
-/// instead of blocking, because the event loop uses it for "no work pending".
-#[cfg(test)]
-mod poll_timeout_tests {
-    use super::*;
-
-    #[test]
-    fn a_negative_descriptor_is_ignored() {
-        use std::io::Write;
-        use std::os::fd::AsRawFd;
-
-        let timeout = Some(std::time::Duration::ZERO);
-        assert!(!wait_readable_fds(&[-1], timeout));
-
-        let (read, mut write) = std::os::unix::net::UnixStream::pair().unwrap();
-        write.write_all(b"x").unwrap();
-        assert!(wait_readable_fds(&[-1, read.as_raw_fd()], timeout));
-    }
-
-    #[test]
-    fn waits_on_every_descriptor_without_restricting_the_public_slice_size() {
-        use std::io::Write;
-        use std::os::fd::AsRawFd;
-        assert!(wait_readable_fds(&[], None));
-        for count in [1, 2, 5] {
-            let mut pairs: Vec<_> = (0..count)
-                .map(|_| std::os::unix::net::UnixStream::pair().unwrap())
-                .collect();
-            let fds: Vec<_> = pairs.iter().map(|(read, _)| read.as_raw_fd()).collect();
-            assert!(!wait_readable_fds(&fds, Some(std::time::Duration::ZERO)));
-            pairs[count - 1].1.write_all(b"x").unwrap();
-            assert!(wait_readable_fds(&fds, Some(std::time::Duration::ZERO)));
-        }
-    }
-
-    #[test]
-    #[ignore = "manual timing workload; run with --release --ignored --nocapture"]
-    fn poll_workload() {
-        use std::os::fd::AsRawFd;
-        let (first, _first_writer) = std::os::unix::net::UnixStream::pair().unwrap();
-        let (second, _second_writer) = std::os::unix::net::UnixStream::pair().unwrap();
-        let fds = [first.as_raw_fd(), second.as_raw_fd()];
-        let mut samples = Vec::new();
-        for _ in 0..7 {
-            let start = std::time::Instant::now();
-            for _ in 0..50_000 {
-                assert!(!wait_readable_fds(
-                    std::hint::black_box(&fds),
-                    Some(std::time::Duration::ZERO)
-                ));
-            }
-            samples.push(start.elapsed().as_nanos() / 50_000);
-        }
-        samples.sort_unstable();
-        println!(
-            "poll iterations=50000 median_ns={} min_ns={} max_ns={}",
-            samples[3], samples[0], samples[6]
-        );
-    }
-
-    fn wait_on_idle(fd: std::os::unix::io::RawFd, d: std::time::Duration) -> bool {
-        wait_readable_fds(&[fd], Some(d))
-    }
-
-    #[test]
-    fn a_zero_timeout_returns_without_blocking() {
-        // A pipe with nothing written: readable never becomes true.
-        let (r, w) = std::os::unix::net::UnixStream::pair().expect("pair");
-        let start = std::time::Instant::now();
-        assert!(!wait_on_idle(
-            std::os::unix::io::AsRawFd::as_raw_fd(&r),
-            std::time::Duration::ZERO
-        ));
-        assert!(
-            start.elapsed() < std::time::Duration::from_millis(500),
-            "a zero timeout must not block"
-        );
-        drop(w);
-    }
-
-    #[test]
-    fn a_timeout_longer_than_a_second_is_not_truncated_to_nanoseconds() {
-        // Two seconds expressed as a nanosecond total would be an invalid
-        // timespec. A short timeout is what we can actually observe, so this
-        // only asserts the call returns rather than the kernel rejecting it.
-        let (r, _w) = std::os::unix::net::UnixStream::pair().expect("pair");
-        let fd = std::os::unix::io::AsRawFd::as_raw_fd(&r);
-        let start = std::time::Instant::now();
-        assert!(!wait_on_idle(fd, std::time::Duration::from_secs(2)));
-        assert!(
-            start.elapsed() >= std::time::Duration::from_millis(500),
-            "the wait should have honoured a sub-second remainder, not returned instantly"
-        );
-    }
-
-    /// A signal arriving during the block must wake the loop, not stall it.
-    ///
-    /// This is the property that keeps the window manager responsive to a
-    /// control-socket command while it is idle on the X connection: `poll` is
-    /// interrupted, and treating that as "nothing to do" would leave the command
-    /// unprocessed until some unrelated event happened to arrive.
-    #[test]
-    fn a_signal_interrupting_the_wait_wakes_the_caller() {
-        let (r, _w) = std::os::unix::net::UnixStream::pair().expect("pair");
-        let fd = std::os::unix::io::AsRawFd::as_raw_fd(&r);
-        // A handler with no observable effect, so the delivery is only about
-        // the wait returning.
-        // SAFETY: a no-op handler installed for a signal this test raises at
-        // itself.
-        unsafe {
-            let mut sa: libc::sigaction = std::mem::zeroed();
-            sa.sa_sigaction = sigusr1_trampoline as *const () as usize;
-            sa.sa_flags = 0;
-            libc::sigemptyset(&mut sa.sa_mask);
-            assert_eq!(libc::sigaction(libc::SIGUSR1, &sa, std::ptr::null_mut()), 0);
-        }
-        // `tgkill` rather than `kill`: a signal is delivered to an arbitrary
-        // thread that does not block it, so raising one process-wide would
-        // usually interrupt some other test's thread and leave this one
-        // blocked. Targeting the calling thread makes the delivery
-        // deterministic.
-        let pid = std::process::id() as libc::pid_t;
-        let tid = unsafe { libc::gettid() };
-        std::thread::spawn(move || {
-            // Give the poll a moment to actually block, then interrupt it.
-            std::thread::sleep(std::time::Duration::from_millis(50));
-            // SAFETY: `tgkill(tgid, tid, sig)` aimed at the thread that is
-            // blocked in poll, whose handler is installed above. Both ids came
-            // from the kernel for this process and this thread.
-            unsafe {
-                libc::tgkill(pid, tid, libc::SIGUSR1);
-            }
-        });
-        let start = std::time::Instant::now();
-        // A long timeout: if EINTR were treated as "nothing happened", this
-        // would block for the full second.
-        assert!(wait_on_idle(fd, std::time::Duration::from_secs(2)));
-        assert!(
-            start.elapsed() < std::time::Duration::from_millis(1500),
-            "the wait should have returned when interrupted, not run to its timeout"
-        );
-    }
-
-    extern "C" fn sigusr1_trampoline(_: libc::c_int) {}
-
-    #[test]
-    fn a_readable_descriptor_is_reported() {
-        let (r, mut w) = std::os::unix::net::UnixStream::pair().expect("pair");
-        use std::io::Write;
-        w.write_all(b"x").expect("write");
-        assert!(wait_on_idle(
-            std::os::unix::io::AsRawFd::as_raw_fd(&r),
-            std::time::Duration::from_millis(500)
-        ));
     }
 }
 
@@ -539,13 +326,9 @@ pub fn detach_from_terminal() {
     }
 }
 
-/// Wait until one of the X11/control wake descriptors is readable. `None`
+/// Wait until one of the descriptors is readable. `None`
 /// blocks until an event (or EINTR) instead of imposing a heartbeat poll.
 ///
-/// The window manager's event loop blocks on the X11 connection socket *and* the
-/// control hub's self-pipe, so this takes the set rather than a single
-/// descriptor. Keeping the `poll(2)` FFI here means the WM crate stays
-/// `unsafe`-free.
 ///
 /// Takes raw descriptors so the WM crate stays `unsafe`-free; the borrow is
 /// taken here, under the one safety argument that has to exist either way.
@@ -581,8 +364,7 @@ fn wait_fds(
     let mut pfds: Vec<rustix::event::PollFd<'_>> = fds
         .iter()
         .copied()
-        // `poll(2)` ignores negative descriptors; `borrow_raw` would instead
-        // assume a valid open descriptor. Drop them to keep the borrow sound.
+        // poll ignores negative descriptors. Never borrow them as open fds.
         .filter(|fd| *fd >= 0)
         .chain(signal.map(AsRawFd::as_raw_fd))
         // SAFETY: every descriptor here is one the caller is already holding
@@ -621,194 +403,162 @@ fn wait_fds(
     }
 }
 
-#[cfg(feature = "control-ipc")]
-pub mod control;
-#[cfg(feature = "control-ipc")]
-pub mod hub;
-#[cfg(feature = "control-ipc")]
-pub mod identity;
-#[cfg(any(feature = "json", test))]
-pub mod json;
-#[cfg(feature = "control-ipc")]
-pub mod operations;
-#[cfg(feature = "control-ipc")]
-pub mod protocol;
+/// The poll timeout must survive being expressed as a `timespec`.
+///
+/// `tv_nsec` is a remainder under one billion, not a total, so a duration is
+/// split rather than truncated. A timeout of zero has to return promptly
+/// instead of blocking, because the event loop uses it for "no work pending".
+#[cfg(test)]
+mod poll_timeout_tests {
+    use super::*;
 
-#[cfg(feature = "control-ipc")]
-pub use control::ControlServer;
-#[cfg(feature = "control-ipc")]
-pub use hub::{
-    CancelOperation, ControlCommand, ControlHub, OperationClaim, OperationPermit,
-    OperationPermitStatus, QueueOperationError,
-};
-#[cfg(feature = "control-ipc")]
-pub use identity::{self_info, InstanceInfo, DEFAULT_NAME};
-#[cfg(feature = "control-ipc")]
-pub use operations::{
-    Admission, ExecutionState, FocusEvidence, Geometry, InputEvidence, ObservationState,
-    OperationEvidence, OperationHistory, OperationKey, PointerEvidence, ViewMoveEvidence,
-    WindowEvidence, WindowInstance,
-};
+    #[test]
+    fn a_negative_descriptor_is_ignored() {
+        use std::io::Write;
+        use std::os::fd::AsRawFd;
 
-/// Shared pieces for the property tests that are compiled into the library
-/// because the functions they cover are private.
-#[cfg(all(test, feature = "control-ipc"))]
-pub(crate) mod prop_support {
-    use proptest::prelude::*;
-    use proptest::string::string_regex;
+        let timeout = Some(std::time::Duration::ZERO);
+        assert!(!wait_readable_fds(&[-1], timeout));
 
-    /// Where a failing property persists its counterexample.
-    ///
-    /// `proptest!` always stamps the config with `file!()`, so a property
-    /// compiled into the library would drop its regression file under the crate
-    /// root next to the module it covers. The persistence root is redirected
-    /// into `tests/` instead, keeping every counterexample in this crate under
-    /// the same tree as the integration property suites.
-    pub fn config() -> proptest::test_runner::Config {
-        proptest::test_runner::Config {
-            failure_persistence: Some(Box::new(
-                proptest::test_runner::FileFailurePersistence::SourceParallel(
-                    "tests/proptest-regressions",
-                ),
-            )),
-            ..proptest::test_runner::Config::default()
+        let (read, mut write) = std::os::unix::net::UnixStream::pair().unwrap();
+        write.write_all(b"x").unwrap();
+        assert!(wait_readable_fds(&[-1, read.as_raw_fd()], timeout));
+    }
+
+    #[test]
+    fn waits_on_every_descriptor_without_restricting_the_public_slice_size() {
+        use std::io::Write;
+        use std::os::fd::AsRawFd;
+        assert!(wait_readable_fds(&[], None));
+        for count in [1, 2, 5] {
+            let mut pairs: Vec<_> = (0..count)
+                .map(|_| std::os::unix::net::UnixStream::pair().unwrap())
+                .collect();
+            let fds: Vec<_> = pairs.iter().map(|(read, _)| read.as_raw_fd()).collect();
+            assert!(!wait_readable_fds(&fds, Some(std::time::Duration::ZERO)));
+            pairs[count - 1].1.write_all(b"x").unwrap();
+            assert!(wait_readable_fds(&fds, Some(std::time::Duration::ZERO)));
         }
     }
 
-    /// Free-form text a user, a client or a window can put into a field:
-    /// instance names, window titles, executable paths, CLI words. Quotes,
-    /// backslashes, separators, control bytes and non-ASCII are
-    /// over-represented, because those are the characters that decide whether a
-    /// payload survives the JSON escaper, the line framing of the control
-    /// protocol and the hand-rolled ficha reader.
-    pub fn text() -> impl Strategy<Value = String> {
-        prop_oneof![
-            3 => proptest::collection::vec(
-                    prop_oneof![
-                        any::<char>(),
-                        Just('"'),
-                        Just('\\'),
-                        Just('/'),
-                        Just('\n'),
-                        Just('\r'),
-                        Just('\t'),
-                        Just('\u{0000}'),
-                        Just('\u{000c}'),
-                        Just('\u{001f}'),
-                        Just('\u{007f}'),
-                        Just('\u{00e9}'),
-                        Just('\u{1f600}'),
-                    ],
-                    0..24,
-                )
-                .prop_map(|cs| cs.into_iter().collect()),
-            2 => string_regex("[\"\\\\,{}: \x00-\x1f]{0,16}").expect("static pattern"),
-            1 => string_regex("[^\x00-\x7f]{0,12}").expect("static pattern"),
-            1 => string_regex(".").expect("static pattern"),
-        ]
-    }
-
-    /// The runtime root this test process publishes, created once.
-    ///
-    /// [`crate::identity::runtime_dir`] resolves `$XDG_RUNTIME_DIR/maverick` and
-    /// falls back to `/run/user/$UID/maverick` when that is unset — so a unit
-    /// test here that stands up a control server publishes a session directory
-    /// and a socket into the *user's* Maverick runtime. Nothing there is owned by
-    /// the test, and a fixture that cleans up too broadly takes a live instance's
-    /// control socket and identity record with it.
-    ///
-    /// Each test executable owns a fresh private directory under `/tmp`, not
-    /// the login session's `/run/user/$UID`. The short prefix leaves room for
-    /// the longest realistic session id in `sockaddr_un`. Explicit XDG paths
-    /// are allowed under `/tmp`; the production fallback is tested separately.
-    /// Written once per process and read through the same `OnceLock`, so every
-    /// test that touches the runtime root sees the same constant. Each such test
-    /// calls this *before* it touches anything, which is what makes the single
-    /// write ordered before every read rather than racing one.
-    #[cfg(feature = "control-ipc")]
-    pub fn runtime_root() -> &'static std::path::Path {
-        use std::sync::OnceLock;
-        static ROOT: OnceLock<tempfile::TempDir> = OnceLock::new();
-        ROOT.get_or_init(|| {
-            let dir = tempfile::Builder::new()
-                .prefix("ms-")
-                .tempdir_in("/tmp")
-                .expect("test runtime root");
-            crate::identity::set_private_dir(dir.path()).expect("private test runtime root");
-            std::env::set_var("XDG_RUNTIME_DIR", dir.path());
-            // Verified rather than assumed: if the redirect did not take,
-            // every caller below this line would publish into the user's
-            // own runtime directory, so the failure has to surface here
-            // rather than as a stray socket much later.
-            assert!(
-                crate::identity::runtime_dir().starts_with(dir.path()),
-                "the test runtime root is not in effect: unit tests would publish into {}",
-                crate::identity::runtime_dir().display()
-            );
-            dir
-        })
-        .path()
-    }
-
-    /// Retire the session directory a fixture caused to be created.
-    ///
-    /// `ControlServer::shutdown` unlinks the socket and deliberately stops
-    /// there: in production that same directory holds the spec file, the
-    /// `Xauthority` cookie and the window manager's logs, so the server does not
-    /// own it. A test fixture does own the directory it made, and this is how it
-    /// gives it back.
-    ///
-    /// Exact path and non-recursive, which is what makes it safe to run while
-    /// another process is part-way through its own fixture in the same runtime
-    /// root: a directory that still holds a socket simply fails to be removed
-    /// rather than being emptied.
-    #[cfg(feature = "control-ipc")]
-    pub fn retire(name: &str) {
-        let dir =
-            crate::identity::try_session_dir(name).expect("a fixture owns a valid session id");
-        let _ = std::fs::remove_dir(dir);
-    }
-
-    /// A teardown that only ever leaves an empty directory behind would pass
-    /// every assertion while still being the wrong thing: the moment a directory
-    /// holds something the fixture did not put there, a recursive removal takes
-    /// that too. Both halves are pinned instead — a neighbour survives, and
-    /// unexpected content inside the fixture's own directory stops the removal
-    /// rather than being destroyed with it.
     #[test]
-    #[cfg(feature = "control-ipc")]
-    fn retiring_a_fixture_directory_is_scoped_by_ownership() {
-        runtime_root();
-        crate::identity::ensure_runtime_dir().expect("runtime dir");
-
-        let owned = format!("retire-owned-{}", std::process::id());
-        let neighbour = format!("retire-neighbour-{}", std::process::id());
-        let owned_dir = crate::identity::try_session_dir(&owned).expect("owned dir");
-        let neighbour_dir = crate::identity::try_session_dir(&neighbour).expect("neighbour dir");
-        std::fs::create_dir_all(&owned_dir).expect("owned dir");
-        std::fs::create_dir_all(&neighbour_dir).expect("neighbour dir");
-        std::fs::write(neighbour_dir.join("keep"), b"x").expect("neighbour file");
-
-        retire(&owned);
-
-        assert!(
-            !owned_dir.exists(),
-            "the directory the fixture created must be gone"
+    #[ignore = "manual timing workload; run with --release --ignored --nocapture"]
+    fn poll_workload() {
+        use std::os::fd::AsRawFd;
+        let (first, _first_writer) = std::os::unix::net::UnixStream::pair().unwrap();
+        let (second, _second_writer) = std::os::unix::net::UnixStream::pair().unwrap();
+        let fds = [first.as_raw_fd(), second.as_raw_fd()];
+        let mut samples = Vec::new();
+        for _ in 0..7 {
+            let start = std::time::Instant::now();
+            for _ in 0..50_000 {
+                assert!(!wait_readable_fds(
+                    std::hint::black_box(&fds),
+                    Some(std::time::Duration::ZERO)
+                ));
+            }
+            samples.push(start.elapsed().as_nanos() / 50_000);
+        }
+        samples.sort_unstable();
+        println!(
+            "poll iterations=50000 median_ns={} min_ns={} max_ns={}",
+            samples[3], samples[0], samples[6]
         );
-        assert!(
-            neighbour_dir.join("keep").exists(),
-            "cleanup reaches one directory by exact path, never a sibling"
-        );
+    }
 
-        std::fs::create_dir_all(&owned_dir).expect("owned dir again");
-        std::fs::write(owned_dir.join("unexpected"), b"x").expect("unexpected file");
-        retire(&owned);
-        assert!(
-            owned_dir.join("unexpected").exists(),
-            "a directory that is not empty is left alone rather than emptied"
-        );
+    fn wait_on_idle(fd: std::os::unix::io::RawFd, d: std::time::Duration) -> bool {
+        wait_readable_fds(&[fd], Some(d))
+    }
 
-        let _ = std::fs::remove_dir_all(&neighbour_dir);
-        let _ = std::fs::remove_dir_all(&owned_dir);
+    #[test]
+    fn a_zero_timeout_returns_without_blocking() {
+        // A pipe with nothing written: readable never becomes true.
+        let (r, w) = std::os::unix::net::UnixStream::pair().expect("pair");
+        let start = std::time::Instant::now();
+        assert!(!wait_on_idle(
+            std::os::unix::io::AsRawFd::as_raw_fd(&r),
+            std::time::Duration::ZERO
+        ));
+        assert!(
+            start.elapsed() < std::time::Duration::from_millis(500),
+            "a zero timeout must not block"
+        );
+        drop(w);
+    }
+
+    #[test]
+    fn a_timeout_longer_than_a_second_is_not_truncated_to_nanoseconds() {
+        // Two seconds expressed as a nanosecond total would be an invalid
+        // timespec. A short timeout is what we can actually observe, so this
+        // only asserts the call returns rather than the kernel rejecting it.
+        let (r, _w) = std::os::unix::net::UnixStream::pair().expect("pair");
+        let fd = std::os::unix::io::AsRawFd::as_raw_fd(&r);
+        let start = std::time::Instant::now();
+        assert!(!wait_on_idle(fd, std::time::Duration::from_secs(2)));
+        assert!(
+            start.elapsed() >= std::time::Duration::from_millis(500),
+            "the wait should have honoured a sub-second remainder, not returned instantly"
+        );
+    }
+
+    /// A signal arriving during the block must wake the loop, not stall it.
+    ///
+    /// This is the property that keeps the window manager responsive to a
+    /// signal while it is idle on the X connection: `poll` is
+    /// interrupted, and treating that as "nothing to do" would leave the command
+    /// unprocessed until some unrelated event happened to arrive.
+    #[test]
+    fn a_signal_interrupting_the_wait_wakes_the_caller() {
+        let (r, _w) = std::os::unix::net::UnixStream::pair().expect("pair");
+        let fd = std::os::unix::io::AsRawFd::as_raw_fd(&r);
+        // A handler with no observable effect, so the delivery is only about
+        // the wait returning.
+        // SAFETY: a no-op handler installed for a signal this test raises at
+        // itself.
+        unsafe {
+            let mut sa: libc::sigaction = std::mem::zeroed();
+            sa.sa_sigaction = sigusr1_trampoline as *const () as usize;
+            sa.sa_flags = 0;
+            libc::sigemptyset(&mut sa.sa_mask);
+            assert_eq!(libc::sigaction(libc::SIGUSR1, &sa, std::ptr::null_mut()), 0);
+        }
+        // `tgkill` rather than `kill`: a signal is delivered to an arbitrary
+        // thread that does not block it, so raising one process-wide would
+        // usually interrupt some other test's thread and leave this one
+        // blocked. Targeting the calling thread makes the delivery
+        // deterministic.
+        let pid = std::process::id() as libc::pid_t;
+        let tid = unsafe { libc::gettid() };
+        std::thread::spawn(move || {
+            // Give the poll a moment to actually block, then interrupt it.
+            std::thread::sleep(std::time::Duration::from_millis(50));
+            // SAFETY: `tgkill(tgid, tid, sig)` aimed at the thread that is
+            // blocked in poll, whose handler is installed above. Both ids came
+            // from the kernel for this process and this thread.
+            unsafe {
+                libc::tgkill(pid, tid, libc::SIGUSR1);
+            }
+        });
+        let start = std::time::Instant::now();
+        // A long timeout: if EINTR were treated as "nothing happened", this
+        // would block for the full second.
+        assert!(wait_on_idle(fd, std::time::Duration::from_secs(2)));
+        assert!(
+            start.elapsed() < std::time::Duration::from_millis(1500),
+            "the wait should have returned when interrupted, not run to its timeout"
+        );
+    }
+
+    extern "C" fn sigusr1_trampoline(_: libc::c_int) {}
+
+    #[test]
+    fn a_readable_descriptor_is_reported() {
+        let (r, mut w) = std::os::unix::net::UnixStream::pair().expect("pair");
+        use std::io::Write;
+        w.write_all(b"x").expect("write");
+        assert!(wait_on_idle(
+            std::os::unix::io::AsRawFd::as_raw_fd(&r),
+            std::time::Duration::from_millis(500)
+        ));
     }
 }

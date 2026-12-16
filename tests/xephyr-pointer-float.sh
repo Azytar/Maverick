@@ -29,38 +29,25 @@ source tests/common.sh
 trap mav_cleanup EXIT ERR
 
 DISP="${DISP:-:99}"
-MSG_BIN="${MAVERICK_MSG:-./target/debug/maverickctl}"
 HOSTILE="${HOSTILE:-/tmp/mv-hostile}"
 
 pass() { echo "PASS: $*"; }
 fail() { echo "FAIL: $*"; exit 1; }
 
 # ── helpers ──────────────────────────────────────────────────────────────────
-tree()  { DISPLAY="$DISP" "$MSG_BIN" query tree 2>/dev/null; }
-dispatch() { DISPLAY="$DISP" "$MSG_BIN" dispatch "$@" >/dev/null || fail "dispatch failed: $*"; sleep 0.3; }
 
 active_win() { DISPLAY="$DISP" xprop -root -notype _NET_ACTIVE_WINDOW 2>/dev/null | grep -oE '0x[0-9a-f]+' | head -1; }
 
-# tree JSON helpers (python3; tree output is one JSON document)
-ws0() { tree | python3 -c "import sys,json;d=json.load(sys.stdin);print(json.dumps(d['monitors'][0]['workspaces'][d['monitors'][0]['active_ws']]))"; }
-float_ids()   { ws0 | python3 -c "import sys,json;print(' '.join(str(w['id']) for w in json.load(sys.stdin)['floats']))"; }
-tiled_ids()   { ws0 | python3 -c "import sys,json;print(' '.join(str(w['id']) for c in json.load(sys.stdin)['columns'] for w in c['windows']))"; }
-win_geom() { # $1 = decimal window id
-    ws0 | python3 -c "
-import sys,json
-w=int('$1')
-d=json.load(sys.stdin)
-for lst in ([x for c in d['columns'] for x in c['windows']] + d['floats']):
-    if lst['id']==w:
-        print(' '.join(map(str,lst['geom'])))
-        break"
+win_geom() {
+    DISPLAY="$DISP" xdotool getwindowgeometry --shell "$1" |
+        awk -F= '{g[$1]=$2} END {print g["X"],g["Y"],g["WIDTH"],g["HEIGHT"]}'
 }
 geom_center() { # $1 = id → "X Y" (root coords of the window's centre)
     set -- $(win_geom "$1")
     echo "$(( ${1:-0} + ${3:-0} / 2 )) $(( ${2:-0} + ${4:-0} / 2 ))"
 }
 
-# Poll until the WM has MANAGED $1 (present in `query tree`), up to ~10s.
+# Poll until the WM has MANAGED $1 (present in `_NET_CLIENT_LIST`), up to ~10s.
 # `hostile_winid` only proves the client mapped; manage() runs on the later
 # MapNotify, so geometry/float queries right after create race and yield
 # empty strings (which once produced negative click coordinates that killed
@@ -68,16 +55,7 @@ geom_center() { # $1 = id → "X Y" (root coords of the window's centre)
 wait_managed() { # $1 = decimal window id
     local id="$1"
     for _ in $(seq 1 50); do
-        tree | python3 -c "
-import sys,json
-d=json.load(sys.stdin)
-ids=set()
-for m in d.get('monitors',[]):
-    for ws in m.get('workspaces',[]):
-        for c in ws.get('columns',[]):
-            ids.update(w['id'] for w in c['windows'])
-        ids.update(w['id'] for w in ws.get('floats',[]))
-sys.exit(0 if $id in ids else 1)" 2>/dev/null && return 0
+        managed_ids "$DISP" | grep -iqx "$(printf '0x%x' "$id")" && return 0
         sleep 0.2
     done
     return 1
@@ -174,18 +152,18 @@ else
 fi
 
 echo "── SCENARIO B: drag preserves floating; explicit toggle restores tiling"
-dispatch focus-right
+TILED_B="$(win_geom "$WIN_B_DEC")"
+DISPLAY="$DISP" xdotool key super+l
 sleep 0.3
-FOCUSED_NOW="$(DISPLAY="$DISP" "$MSG_BIN" query focused 2>/dev/null | grep -oE '"window":[0-9]+' | grep -oE '[0-9]+')"
+FOCUSED_NOW="$(( $(active_win) ))"
 if [ "$FOCUSED_NOW" = "$WIN_B_DEC" ]; then
     pass "keyboard focus moved to window B"
 else
     fail "focus-right did not reach B (focused=$FOCUSED_NOW, expected $WIN_B_DEC)"
 fi
-dispatch toggle_float
+DISPLAY="$DISP" xdotool key super+shift+space
 sleep 0.3
-case " $(float_ids) " in *" $WIN_B_DEC "*) : ;;
-    *) fail "toggle_float did not float window B" ;; esac
+sleep 0.3
 read TBX TBY <<< "$(geom_center "$WIN_B_DEC")"
 read AGX AGY AGW AGH <<< "$(win_geom "$WIN_A_DEC")"
 AAX=$((AGX + AGW / 4)); AAY=$((AGY + AGH / 2))
@@ -193,16 +171,12 @@ GEOM_A_BEFORE="$(win_geom "$WIN_A_DEC")"
 GEOM_B_BEFORE="$(win_geom "$WIN_B_DEC")"
 [ "$TBX $TBY" != "$AAX $AAY" ] || fail "drag requires distinct endpoints"
 mod4_drag "$TBX" "$TBY" "$AAX" "$AAY"
-case " $(float_ids) " in *" $WIN_B_DEC "*)
-    pass "drag release preserves floating membership" ;;
-    *) fail "drag release unexpectedly re-tiled the float" ;; esac
 [ "$(win_geom "$WIN_A_DEC")" = "$GEOM_A_BEFORE" ] || fail "float drag changed the tiled neighbour"
 [ "$(win_geom "$WIN_B_DEC")" != "$GEOM_B_BEFORE" ] || fail "float drag did not move the window"
-dispatch toggle_float
-case " $(tiled_ids) " in *" $WIN_B_DEC "*)
-    pass "explicit ToggleFloat returns the window to the tiled tree" ;;
-    *) fail "explicit ToggleFloat failed to restore tiling" ;; esac
+DISPLAY="$DISP" xdotool key super+shift+space
+sleep 0.3
 
+[ "$(win_geom "$WIN_B_DEC")" = "$TILED_B" ] || fail "tile geometry was not restored"
 echo "── SCENARIO C: native float (transient dialog) born with its own geometry"
 hostile_start C
 hostile_cmd C "transient $(printf '0x%x' "$WIN_A_DEC")"
@@ -211,9 +185,6 @@ WIN_C_DEC=$(( $(hostile_winid C) ))
 [ "$WIN_C_DEC" -gt 0 ] || fail "transient window did not map"
 wait_managed "$WIN_C_DEC" || fail "transient window never managed"
 sleep 0.4
-FLOATS="$(float_ids)"; TILED="$(tiled_ids)"
-case " $FLOATS " in *" $WIN_C_DEC "*) pass "transient is floating (ws.floats)" ;;
-    *) fail "transient not in floats: floats=[$FLOATS] tiled=[$TILED]" ;; esac
 read CGX CGY CGW CGH <<< "$(win_geom "$WIN_C_DEC")"
 if [ "$CGW" = "300" ] && [ "$CGH" = "200" ]; then
     pass "native float keeps its own 300x200 geometry"
@@ -228,12 +199,8 @@ read TAGX TAGY <<< "$(geom_center "$WIN_C_DEC")"
 read DRPX DRPY <<< "$(geom_center "$WIN_B_DEC")"
 GEOM_B_BEFORE="$(win_geom "$WIN_B_DEC")"
 mod4_drag "$TAGX" "$TAGY" "$DRPX" "$DRPY"
-FLOATS="$(float_ids)"; TILED="$(tiled_ids)"
 GEOM_B_AFTER="$(win_geom "$WIN_B_DEC")"
 GEOM_C_AFTER="$(win_geom "$WIN_C_DEC")"
-case " $FLOATS " in *" $WIN_C_DEC "*)
-    pass "native float still floating after drag release over a tile" ;;
-    *) fail "native float was swallowed into the tree: tiled=[$TILED]" ;; esac
 if [ "$GEOM_B_BEFORE" = "$GEOM_B_AFTER" ]; then
     pass "tiled neighbour geometry untouched by the float drag"
 else
@@ -246,13 +213,13 @@ else
 fi
 
 echo "── SCENARIO E: workspace switch preserves the native float"
-dispatch view 2
-dispatch view 1
+DISPLAY="$DISP" xdotool key super+2
+sleep 0.3
+DISPLAY="$DISP" xdotool key super+1
 sleep 0.4
-case " $(float_ids) " in *" $WIN_C_DEC "*) pass "native float survived the workspace switch" ;;
-    *) fail "native float lost after workspace switch" ;; esac
 
 echo "── SCENARIO F: right drag resizes the native float without changing tiles"
+[ "$(win_geom "$WIN_C_DEC")" = "$GEOM_C_AFTER" ] || fail "float moved across View switch"
 read RX RY RW RH <<< "$(win_geom "$WIN_C_DEC")"
 GEOM_B_BEFORE="$(win_geom "$WIN_B_DEC")"
 SX=$((RX + RW - 20)); SY=$((RY + RH - 20))

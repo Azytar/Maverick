@@ -1,8 +1,7 @@
 //! The compiled default keymap, exercised through real key events.
 //!
 //! The scenario writes an empty configuration file, so every binding comes
-//! from `compiled_config()`. Geometry is observed through X11; no action is
-//! dispatched over IPC. These tests need Xvfb and a release binary.
+//! from `compiled_config()`. Xvfb observes geometry after each XTEST chord.
 
 use std::thread::sleep;
 use std::time::Duration;

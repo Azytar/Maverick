@@ -16,7 +16,7 @@ body:
     attributes:
       label: Summary
       description: One line describing the capability.
-      placeholder: Expose the View a window belongs to in `maverickctl window list`
+      placeholder: Make it possible to bind an action to a mouse button
     validations:
       required: true
 

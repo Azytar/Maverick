@@ -207,7 +207,7 @@ fn a_fault_just_before_exec_has_already_spent_the_session() -> TestResult<()> {
 
     scenario.chord(RESTART)?;
     assert_eq!(wait_for_exit(&mut scenario), 76);
-    // The X11 ownership, control socket and identity record were released
+    // X11 ownership was released
     // before this point; nothing in the direct design can put them back.
     wait_without_wm(&scenario)?;
 

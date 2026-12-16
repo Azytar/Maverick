@@ -51,23 +51,21 @@ never invokes them.
 | Command | Runs | Requires Xvfb |
 | --- | --- | --- |
 | `cargo xtask test` | Same as `test offline` | No |
-| `cargo xtask test offline` | Workspace all-features, default-features and Minimal tests; independent client tests when the checkout exists | No |
+| `cargo xtask test offline` | Workspace all-features, default-features and no-default-features tests; independent client tests when the checkout exists | No |
 | `cargo xtask test core` | `maverick-core`, `maverick-sys`, `maverick-toml`, `maverick-x11` offline | No |
 | `cargo xtask test x11` | Xvfb laboratory contracts, `maverick-x11` ignored protocol tests, native stacking | Yes |
 | `cargo xtask test regression` | Native stacking matrix | Yes |
 | `cargo xtask test lifecycle` | Native WM shutdown and client-death scenarios | Yes |
 | `cargo xtask test input` | Native input, focus and `WM_HINTS` scenarios | Yes |
 | `cargo xtask test floating` | Native floating, transient, dock and presentation scenarios | Yes |
-| `cargo xtask test ipc` | Native control-socket protocol, limits, restart handoff and quit | Yes |
 | `cargo xtask test restart` | Native restart/reload preservation and rejection contracts through the bound XTEST chord | Yes |
-| `cargo xtask test all` | `offline` + `core` + `x11` + `lifecycle` + `input` + `floating` + `ipc` + `restart`, with the testkit hardening suite | For the X11 groups |
+| `cargo xtask test all` | `offline` + `core` + `x11` + `lifecycle` + `input` + `floating` + `restart`, with the testkit hardening suite | For the X11 groups |
 | `cargo xtask bench [workload]` | Native latency and resource campaign (`manage`, `focus`, `fullscreen`, `unmanage`, `idle`, plus the opt-in `restart` lifecycle workload) | Yes |
 | `cargo xtask compare --baseline A --candidate B` | The same client script against two binaries, diffing normalized server observations | Yes |
 | `cargo xtask x11` | Legacy Python/C campaign (transitional equivalence only) | Yes |
 
-The `restart` group drives the real re-exec (not a control-socket shortcut) and
-compares session snapshots taken from the X server. It is deliberately separate
-from `ipc`, which owns the socket-level restart handoff.
+The `restart` group compares snapshots from the X server before and after
+the WM re-executes. The Python Xvfb tests also exercise the two CLI commands.
 
 Benchmarks are never part of `test all`. Their waits retry every 200 µs, which
 is the resolution of every reported latency. Each workload warms up before
@@ -96,9 +94,8 @@ diffing. A/A must be equivalent; `--candidate-config` exists to prove an induced
 difference is actually detected.
 
 Outcomes are recorded as `PASS`, `FAIL`, `BLOCKED`, `SKIPPED` or `NOT RUN`.
-A missing Xvfb is `BLOCKED` and exits 2. A missing `maverickctl` checkout is
-`SKIPPED` for independent WM suites. Exit codes: 0 success, 1 a step failed,
-2 a mandatory step was blocked or not run.
+A missing Xvfb is `BLOCKED`. Exit status 0 means success, 1 indicates a failed
+step and 2 indicates a blocked or unexecuted mandatory step.
 
 Every invocation writes `target/xtask-report.json` (override with
 `MAVERICK_XTASK_REPORT`) and an immutable copy under
@@ -250,26 +247,7 @@ Legacy source: `xvfb-floats.py`, `xvfb-restore.py` (presentation subset).
 
 Not yet migrated: floating focus alternation and peek layers, urgency, vertical
 navigation, docks in every pairing, per-view geometry, and the `restore_layout`
-command (which needs the control socket).
-
-### Control socket (`maverick-testkit/tests/control.rs`)
-
-Legacy sources: `xvfb-control-lab.py`, `xephyr-ipc-edge.sh`,
-`session-isolation.sh`.
-
-| ID | Contract | Legacy source | Equivalence |
-| --- | --- | --- | --- |
-| C01 | The control profile is explicit (`--build-profile` says `control`) | Minimal gates | Environment, not behaviour |
-| C02 | `ping` answers and `identify` exposes the fixed session id and a process generation | `xvfb-control-lab.py` | State |
-| C03 | `query tree` is answered from live X11 state | `xvfb-control-lab.py` | State |
-| C04 | A malformed command is refused without killing the connection | `xvfb-control-lab.py` | State |
-| C05 | An over-long line is bounded and the server stays usable | protocol tests | State |
-| C06 | `restart` keeps the session and the managed X11 client, and publishes a new generation | `xvfb-restart.py`, `xephyr-restart-config.sh` | State; geometry/View-id matrix not migrated |
-| C07 | `quit` exits the WM and removes the socket | `xephyr-ipc-edge.sh` | State + route |
-
-Not yet migrated: peer-credential authorization, stale-socket races,
-multi-display/multi-session, operation correlation, MCP, and `maverickctl`
-compatibility. Those remain distinct contracts.
+shortcut.
 
 ## XTEST and fullscreen investigation
 
@@ -328,11 +306,6 @@ which diverged from an older main (`7276eb1`):
 | `180a27f` | Default shortcuts, explicit fullscreen focus | Stacking scenarios reused |
 | `1285a18` | Retired verified Python transient/vertical cases | Transitional policy only; legacy harness retained |
 
-Not reused: the branch's `maverickctl` and control-plane changes, unrelated
-documentation drift, and the `src/core/desired.rs` lifetime-only edit. The
-native suite is written against the current main rather than merged from the
-branch.
-
 ## Remaining migration backlog
 
 1. Input: `WM_TAKE_FOCUS` timestamp offers, XI2 capture, pointer confinement,
@@ -342,8 +315,6 @@ branch.
 4. Reload: valid/invalid/out-of-range config, camera preservation, legacy aliases.
 5. Restart: identity, View ids, geometry, fullscreen, focus, autostart, handoff.
 6. Floating: urgency, vertical navigation, peek layers, per-view geometry.
-7. IPC control: raw protocol, operation correlation, malformed input, limits,
-   stale sockets, multiple clients, Minimal exclusion.
 
 ## Known limitations and uncertainties
 
@@ -364,9 +335,6 @@ branch.
   the two post-release cases failed 8/20 and 7/20; afterwards all four cases
   passed 20/20. They stay `#[ignore]` (they need Xvfb and a fault-enabled
   release binary) and are not a gate.
-- **BLOCKED:** `maverickctl` compatibility. An authorized checkout exists
-  outside this workspace, but the WM suite is independent and no cross-repo
-  compatibility campaign was run here.
 - **INFERRED:** the Wine-focused contracts are simulated by plain Xlib clients;
   no real Wine or Proton process was executed.
 - Xvfb logs a harmless `_XSERVTransSocketUNIXCreateListener` warning in this

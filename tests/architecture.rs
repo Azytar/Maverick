@@ -125,7 +125,7 @@ fn the_core_stays_free_of_platform_and_io() {
 }
 
 #[test]
-fn minimal_is_independent_of_control_ipc() {
+fn the_wm_has_no_control_server() {
     let manifest = read("Cargo.toml");
     let features = section(&manifest, "[features]");
     assert!(
@@ -134,15 +134,8 @@ fn minimal_is_independent_of_control_ipc() {
             .any(|line| line.replace(' ', "") == "default=[]"),
         "the default feature set must stay empty (Minimal), got {features:?}"
     );
-    let control = features
-        .iter()
-        .find(|line| line.starts_with("control-ipc ="))
-        .expect("control-ipc feature is declared");
-    assert!(
-        !control.contains("default") && !control.contains("maverick-core"),
-        "control-ipc must be additive and must not turn on a core feature: {control}"
-    );
 
+    assert!(features.iter().all(|line| !line.starts_with("control-ipc")));
     let core = read("maverick-core/Cargo.toml");
     assert!(
         section(&core, "[features]")

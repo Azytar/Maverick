@@ -2,9 +2,9 @@
 """Exercise live configuration reload on an owned Xvfb display."""
 import argparse
 import json
-import math
 import os
 from pathlib import Path
+import x11_driver as x11
 import random
 import select
 import subprocess
@@ -35,7 +35,6 @@ def wait_for(predicate, message):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--wm", default=str(ROOT / "target/release/maverick"))
-    parser.add_argument("--ctl", default=str(ROOT / "target/release/maverickctl"))
     args = parser.parse_args()
     processes = []
     with tempfile.TemporaryDirectory(prefix="mvl-", dir="/tmp") as tmp:
@@ -61,7 +60,7 @@ def main():
         with log_path.open("w+") as log:
             try:
                 server = subprocess.Popen(["Xvfb", "-displayfd", "1", "-screen", "0", "800x600x24",
-                                           "-nolisten", "tcp"], env=env, stdout=subprocess.PIPE,
+                                           "-nolisten", "tcp", "-noreset"], env=env, stdout=subprocess.PIPE,
                                           stderr=log, text=True)
                 processes.append(server)
                 env["DISPLAY"] = ":" + line(server.stdout)
@@ -69,8 +68,8 @@ def main():
                                       stdout=log, stderr=log)
                 processes.append(wm)
 
-                def ctl(*command):
-                    return subprocess.check_output([args.ctl, *command], env=env, text=True, timeout=5)
+                def lifecycle(command):
+                    subprocess.run([args.wm, command], env=env, timeout=5, check=True)
 
                 def ready():
                     if wm.poll() is not None:
@@ -86,9 +85,7 @@ def main():
                                                stdout=subprocess.PIPE, stderr=log, text=True)
                     processes.append(process)
                     probes.append((process, int(line(process.stdout))))
-                    wait_for(lambda: len(json.loads(ctl("query", "tree"))["monitors"][0]
-                                         ["workspaces"][0]["columns"]) == len(probes),
-                             "new tile was not managed")
+                    wait_for(lambda: len(x11.windows(env)) == len(probes), "new tile was not managed")
                 selected, window = probes[-1]
 
                 def geometry(process=selected):
@@ -96,14 +93,16 @@ def main():
                     process.stdin.flush()
                     return list(map(int, line(process.stdout).split()))[2:]
 
+
+                # Observe the pan as the leftmost tile's actual screen position.
                 def camera():
-                    return json.loads(ctl("query", "inspect"))["layout"]["camera"]
+                    return geometry(probes[0][0])[0]
 
                 reloads = 0
 
                 def reload():
                     nonlocal reloads
-                    ctl("reload")
+                    lifecycle("reload")
                     reloads += 1
                     wait_for(lambda: log_path.read_text().count("[INFO]  reload:") >= reloads,
                              "reload did not complete")
@@ -126,7 +125,6 @@ def main():
                     focused = int(subprocess.check_output(["xdotool", "getactivewindow"], env=env,
                                                           text=True, timeout=3))
                     assert focused == window, f"{label}: focus changed"
-                    assert math.isfinite(camera()), f"{label}: non-finite camera"
                     print("PASS:", label, actual, "camera=", camera(), flush=True)
 
                 assert_visible("initial layout")
@@ -161,7 +159,7 @@ def main():
                     reload()
                     assert_visible(f"seeded reload {case}")
 
-                ctl("msg", "page_snap:left")
+                x11.key(env, "super+bracketleft")
                 before_camera, before_geometry = camera(), geometry()
                 reload()
                 assert camera() == before_camera and geometry() == before_geometry, (
@@ -171,7 +169,7 @@ def main():
                 def assert_rejected_reload(label):
                     before_camera, before_geometry = camera(), geometry()
                     rejections = log_path.read_text().count("keeping current config")
-                    ctl("reload")
+                    lifecycle("reload")
                     wait_for(lambda: log_path.read_text().count("keeping current config") > rejections,
                              f"{label}: invalid reload was not rejected")
                     assert camera() == before_camera and geometry() == before_geometry
@@ -209,10 +207,9 @@ def main():
                                   'warp_cursor = false\n[autostart]\napps = []\n')
                 reload()
                 assert camera() == before_camera and geometry() == before_geometry
-                tree = json.loads(ctl("query", "tree"))
-                assert len(tree["monitors"][0]["workspaces"]) == 6
                 print("PASS: legacy aliases preserve canonical live geometry and Views", flush=True)
-                ctl("quit", "--yes")
+                assert x11.prop(env, "_NET_NUMBER_OF_DESKTOPS").strip().endswith("= 6")
+                wm.terminate()
                 assert wm.wait(timeout=5) == 0
             except Exception:
                 log.flush()

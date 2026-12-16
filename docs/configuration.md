@@ -21,6 +21,10 @@ maverick --check-config ~/.config/maverick/config.toml
 Exit status is `0` when clean and `1` on warnings or errors. The check opens no
 display.
 
+In an active X11 session, `maverick reload` rereads the file used at startup,
+including a path passed to `--config`. Use `maverick restart` to re-execute
+the manager with the same arguments and restore the live layout.
+
 ## `[general]`
 
 | key | default | meaning |
@@ -41,7 +45,7 @@ display.
 | `stillpoint` | `false` | keep the camera when the focused column is already visible |
 | `ribbon_alignment` | `"center"` | place a short ribbon at `left`, `center` or `right`; ignored while it is wider |
 
-Other accepted `[general]` keys: `gaps` and `warp_cursor`.
+Use `gaps` to set both inner and outer spacing at once. `warp_cursor` defaults to `false`.
 
 Aliases include `n_tags` for `view_count`, `tag_names` for `view_names` and
 `auto_workspace_binds` for `auto_view_binds`. `border_w` is an alias for
@@ -53,16 +57,12 @@ out-of-range value is ignored with a diagnostic, as is a floor above the target
 `overview_scale = 1.0` with `overview_min_scale = 1.0` asks for a full-size
 Overview with no reduction.
 
-Two deprecated aliases still load and warn:
-
-| deprecated key | alias | type | superseded by |
-| --- | --- | --- | --- |
-| `default_col_width` | `default_col_w` | pixels | `column_width`, converting against a fixed 1920px workarea |
-| `split_bias` | — | fraction, `0.0`–`1.0` | `column_width` |
+Maverick ignores `default_col_width`, `default_col_w` and `split_bias` and
+reports a diagnostic. Set `column_width` to a fraction of the workarea.
 
 `[colors]` accepts `normal`, `focused` and `urgent`, also readable as
 `col_normal`, `col_focused` and `col_urgent`. They affect window borders only.
-Older `[general].theme` presets remain accepted; explicit colors override them.
+The old `[general].theme` setting is ignored. Set individual colors in `[colors]`.
 With `border_width = 0` none of them is visible.
 
 ## Merge semantics
@@ -76,11 +76,10 @@ With `border_width = 0` none of them is visible.
 
 ## Malformed or partial files
 
-- Malformed TOML falls back to the compiled defaults.
+- Malformed TOML uses compiled defaults on startup. A failed reload keeps the active configuration.
 - An invalid individual entry is diagnosed and ignored; the rest of the file
   still loads.
-- An unknown table is skipped silently, so a file written for a different
-  Maverick does not produce noise.
+- Unknown tables are skipped. A likely misspelling can produce a suggestion.
 - An unknown key inside a known table is reported as a warning and ignored.
 
 ## Application rules
@@ -104,7 +103,7 @@ position = [120, 100]
 | `window_type` | `type` | one complete normalised `_NET_WM_WINDOW_TYPE` name |
 | `float` | — | manage the window as a floating client |
 | `sticky` | — | show the window on every View of its monitor |
-| `workspace` | `ws` | place the window on this 1-based View |
+| `view` | `workspace`, `ws` | place the window on this 1-based View |
 | `size` | — | `[width, height]` for a floating window |
 | `position` | — | `[x, y]` relative to the workarea origin |
 | `opacity` | — | window opacity |

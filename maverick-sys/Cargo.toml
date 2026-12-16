@@ -6,14 +6,9 @@ rust-version.workspace = true
 authors.workspace = true
 license.workspace = true
 repository.workspace = true
-description = "Maverick's OS/control boundary: libc FFI (signals, poll, uid/gid), instance identity, the Unix-socket control protocol server, and minimal JSON helpers. Session orchestration and the maverickctl CLI live in the maverickctl crate."
+description = "Maverick process, signal and polling primitives."
 categories = ["os::unix-apis"]
-keywords = ["linux", "unix", "window-manager", "ipc", "ffi"]
-
-[features]
-default = []
-json = []
-control-ipc = ["json", "rustix/net", "rustix/rand"]
+keywords = ["linux", "unix", "window-manager", "ffi"]
 
 [dependencies]
 # rustix has no `sigaction` (`src/not_implemented.rs`), so signal disposition
@@ -22,9 +17,4 @@ libc = "0.2"
 rustix = { version = "1", default-features = false, features = [
     "std",
     "event",
-    "process",
 ] }
-
-[dev-dependencies]
-proptest.workspace = true
-tempfile.workspace = true

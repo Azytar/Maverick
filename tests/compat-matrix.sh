@@ -15,15 +15,12 @@
 #
 # Build prerequisites (standalone, NOT the cargo workspace):
 #   gcc tests/hostile.c -o /tmp/hostile -lX11
-#   cargo build --release        # provides ./target/release/maverick + maverickctl
+#   cargo build --release        # provides ./target/release/maverick
 #
 # Notes:
 #   * Nested Xephyr is flaky in this environment — launched with
 #     the real :0, every xdotool is wrapped in
 #     `timeout 8` so a display death can't hang the suite.
-#   * The control-socket path exceeds SUN_LEN with the default XDG_RUNTIME_DIR,
-#     so we use a short one (same workaround as xephyr-2mon.sh); it does not
-#     change any maverick source.
 #   * If no X server is reachable the live phases SKIP with a clear message; the
 #     deterministic Rust property harnesses (cargo test) cover the same logic.
 set -u
@@ -33,7 +30,6 @@ source "$(dirname "${BASH_SOURCE[0]}")/private-env.sh"
 XEPHYR_DISPLAY="${XEPHYR_DISPLAY:-:97}"
 MW=1280; MH=800; TOTAL_W=1280
 MAVERICK_BIN="${MAVERICK_BIN:-./target/release/maverick}"
-MSG_BIN="${MSG_BIN:-./target/release/maverickctl}"
 HOSTILE="${HOSTILE:-/tmp/hostile}"
 export XDG_RUNTIME_DIR="$MAV_TEST_RUNTIME"
 
@@ -85,33 +81,9 @@ if ! kill -0 "$MAV_PID" 2>/dev/null; then
 fi
 ok "maverick started on $DISPLAY"
 
-# ── IPC helpers ───────────────────────────────────────────────────────────────
-state() { "$MSG_BIN" query state 2>/dev/null; }
-tree()  { "$MSG_BIN" query tree  2>/dev/null; }
-tree_lines() {
-    python3 - <<'PY'
-import sys,json
-try: d=json.load(sys.stdin)
-except Exception: sys.exit(0)
-def walk():
-    for m in d.get('monitors',[]):
-        for ws in m.get('workspaces',[]):
-            for col in ws.get('columns',[]):
-                for w in col.get('windows',[]): yield w
-            for w in ws.get('floats',[]): yield w
-for w in walk():
-    g=w.get('geom',[0,0,0,0])
-    print(w['id'], w.get('monitor',-1),
-          int(bool(w.get('fullscreen'))), int(bool(w.get('maximized'))),
-          g[0],g[1],g[2],g[3], w.get('title',''),
-          int(bool(w.get('focus'))), int(bool(w.get('x11_focus'))),
-          int(bool(w.get('overlay'))), int(bool(w.get('pending'))))
-PY
-}
-hexid()  { printf '0x%x' "$1"; }
-active_win() { xprop -root -notype _NET_ACTIVE_WINDOW 2>/dev/null | grep -oE '0x[0-9a-f]+' | head -1; }
+tree_lines() { python3 "$(dirname "${BASH_SOURCE[0]}")/tree_lines.py"; }
 win_field() { # $1=id $2=field-index(0-based into tree_lines cols)
-    tree | tree_lines | awk -v i="$1" -v f="$2" '$1==i{print $f; exit}'
+    tree_lines | awk -v i="$1" -v f="$2" '$1==i{print $f; exit}'
 }
 
 # Start a long-lived hostile session over a process-substitution pipe (the pipe
@@ -171,7 +143,7 @@ if command -v firefox >/dev/null 2>&1; then
         [ "$FFS2" = "0" ] && ok "Firefox leaves fullscreen cleanly" || bad "Firefox stuck in fullscreen"
         # maximize via _NET_WM_STATE through hostile-style message is out of scope;
         # record geometry only (observability, no behavior change).
-        info "Firefox geom: $(tree | tree_lines | awk -v i="$FFID" '$1==i{print $5,$6,$7,$8}')"
+        info "Firefox geom: $(tree_lines | awk -v i="$FFID" '$1==i{print $5,$6,$7,$8}')"
         kill "$FF" 2>/dev/null
     else
         bad "Firefox did not map"
@@ -192,7 +164,7 @@ if [ -n "$WID" ]; then
     # Case A: aggressive resize-on-start + spam-resize
     hostile_cmd "$W" spam-resize 20
     sleep 0.4
-    ROW="$(tree | tree_lines | awk -v i="$WID" '$1==i')"
+    ROW="$(tree_lines | awk -v i="$WID" '$1==i')"
     [ -n "$ROW" ] && ok "Case A resize storm survived (window still tracked)" || bad "Case A window lost during resize storm"
     # Case B: client fullscreen toggle
     hostile_cmd "$W" fullscreen; sleep 0.5
@@ -244,7 +216,7 @@ if command -v glxgears >/dev/null 2>&1; then
     for _ in $(seq 1 40); do GGID="$(xdotool search --name glxgears 2>/dev/null|head -1)"; [ -n "$GGID" ]&&break; sleep 0.2; done
     if [ -n "$GGID" ]; then
         ok "glxgears (real GLX) mapped (id=$GGID)"
-        info "glxgears geom: $(tree | tree_lines | awk -v i="$GGID" '$1==i{print $5,$6,$7,$8}')"
+        info "glxgears geom: $(tree_lines | awk -v i="$GGID" '$1==i{print $5,$6,$7,$8}')"
         kill "$GG" 2>/dev/null
     else
         info "glxgears mapped but not found by xdotool (env quirk)"
@@ -271,8 +243,6 @@ if [ -n "$AID" ] && [ -n "$BID" ]; then
     else
         info "_NET_ACTIVE_WINDOW: focus=$BF x11_focus=$BXF active=$GOT expected $BHEX (may be deferred/pending per overlay policy)"
     fi
-    BP="$(win_field "$BID" 13)"
-    info "B pending=$BP overlay(a)=$(win_field "$AID" 12) — observability captured"
 else
     bad "windows did not create"
 fi

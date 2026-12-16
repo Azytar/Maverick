@@ -27,24 +27,18 @@
 //! # Modules
 //!
 //! - `action` — single source of truth for the action vocabulary
-//!   (keymap + IPC), preventing drift between TOML and wire format.
 //! - `capability` — read-only public API for bars/hooks.
 //! - `commands` — typed `Command` implementations for every action.
 //! - `desired` — `DesiredState` / `DesiredWindow` for the reconcile pipeline.
 //! - `effect` — the `Effect` enum vocabulary.
 //! - `engine` — `Engine` struct: central mutation entry point.
 //! - `event` — `EventBus` publish/subscribe + domain event types.
-//! - `ipc` — JSON serialization for the control socket.
 //! - `layout` — columnar layout engine (coordinates only, never stored).
 //! - `present` — presentation overlay: fullscreen/maximize geometry rewrites.
 //! - `invariants` — test-only end-state contract between the focus pipeline
 //!   and the pointer.
 //! - `framebench` — test-only heap-allocation counter (allocation-free proof).
 //!
-//! Graphical sessions — the X server, the window manager and the applications
-//! launched into them — are not modelled here. They live in
-//! `maverickctl::session` and are driven by `maverickctl session`; this module
-//! owns window-management state only.
 
 // Pure domain vocabulary now lives in `maverick-core`; re-exporting the module
 // keeps every existing `crate::core::<module>::…` path valid.
@@ -52,8 +46,6 @@ pub use maverick_core::{action, capability, desired, effect, event};
 
 pub mod commands;
 pub mod engine;
-#[cfg(any(feature = "control-ipc", test))]
-pub mod ipc;
 pub mod layout;
 pub mod present;
 
@@ -81,8 +73,6 @@ static COUNTING_ALLOCATOR: framebench::Counting = framebench::Counting;
 pub use capability::{Query, WindowInfo};
 pub use commands::Command;
 pub use engine::Engine;
-#[cfg(any(feature = "control-ipc", test))]
-pub use ipc::state_json;
 pub use maverick_core::action::{name as action_name, parse as parse_action};
 pub use maverick_core::effect::Effect;
 pub use maverick_core::event::{CommandReport, Event, EventHandler};

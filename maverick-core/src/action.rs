@@ -1,11 +1,5 @@
-//! Single source of truth for the *vocabulary* of actions — the canonical
-//! name of every `Action` variant, and one parser that both the TOML config
-//! and the IPC/`maverickctl` channels delegate to.
-//!
-//! Keeping the vocabulary in one place (and deriving `name()` via an exhaustive
-//! `match` over `Action`) is what keeps the two channels from drifting: a new
-//! `Action` variant without a name here is a compile error, not a silently
-//! unreachable action.
+//! Canonical action names and the parser for TOML keybindings.
+//! The exhaustive match in `name` ensures every variant has a name.
 //!
 //! # Parser contract
 //!
@@ -168,13 +162,7 @@ fn dir_from(s: &str) -> Option<Dir> {
     }
 }
 
-/// Parse a window id as a control client writes it.
-///
-/// Both spellings an id appears in are accepted: hexadecimal (`0x42003`, what
-/// `maverickctl window list` prints and what the EWMH conversation uses) and
-/// plain decimal. Nothing else is — a trailing word, an empty argument, a
-/// negative number all fail, because an id that parsed to *some* number would
-/// address a window the caller did not name.
+/// Parse a nonzero decimal or hexadecimal window ID, rejecting trailing text.
 ///
 /// Zero is refused because it is not a window: X11 spells "no window" as 0, so
 /// accepting it would turn a failed lookup into a request to act on nothing.
@@ -253,12 +241,7 @@ fn parse_finite_f32(s: &str) -> Option<f32> {
     s.parse::<f32>().ok().filter(|v| v.is_finite())
 }
 
-/// Parse a signed percentage, with or without the sign character a user types.
-///
-/// `+10%`, `10`, `-5%` and `-5` all mean the same three things respectively;
-/// the trailing `%` is stripped rather than required because a control client
-/// that already rendered the number as a percentage should not have to
-/// reproduce the decoration.
+/// Parse a signed percentage with an optional trailing percent sign.
 fn parse_percent(s: &str) -> Option<f32> {
     parse_finite_f32(s.trim().trim_end_matches('%').trim())
 }
@@ -286,20 +269,14 @@ fn split_verb_arg(input: &str) -> (&str, &str) {
     (input, "")
 }
 
-/// Parse an action name shared by both the TOML config (`focus:left`,
-/// `grow_col:-50`, `spawn:cmd`, …) and the IPC/control-socket channel
-/// (`focus-left`, `grow-col 40`, `spawn cmd`, …). All spellings resolve to the
-/// same `Action`. Returns `None` for unknown/invalid input (the caller logs and
-/// ignores it).
+/// Parse a TOML action such as `focus:left` or `grow_col:-50`.
 pub fn parse(input: &str) -> Option<Action> {
     let input = input.trim();
     if input.is_empty() {
         return None;
     }
 
-    // Legacy fused IPC verbs: `focus-left`, `move-down`, `shrink-col N`. These
-    // predate the colon-separated TOML grammar and must keep parsing, so old
-    // `maverickctl` invocations and user scripts do not break. Each is
+    // Legacy fused verbs in older keybindings are
     // equivalent to the canonical form below (`focus-left` == `focus:left`,
     // `shrink-col N` == `grow_col:-N`).
     if let Some(rest) = input.strip_prefix("focus-") {
@@ -518,10 +495,7 @@ mod tests {
         }
     }
 
-    /// A window id arrives from a control client in whichever spelling it was
-    /// printed in. Both must resolve to the same window, and everything else
-    /// must fail: an id that parsed to *some* number would address a window the
-    /// caller did not name.
+    /// Decimal and hexadecimal spellings must identify the same window.
     #[test]
     fn window_ids_parse_in_every_spelling_a_client_prints() {
         for text in ["0x42003", "0X42003", "270339"] {
@@ -602,8 +576,7 @@ mod tests {
         }
     }
 
-    /// A control client and a keybinding reach the same `Action`, so an alias
-    /// is a convenience, not a second behaviour.
+    /// Aliases resolve to the same action as their canonical spellings.
     #[test]
     fn window_targeted_aliases_name_the_same_action() {
         for (alias, canonical) in [
@@ -693,17 +666,17 @@ mod tests {
         assert_eq!(
             parse("focus-left"),
             parse("focus:left"),
-            "IPC focus-left must equal TOML focus:left"
+            "Legacy focus-left must equal TOML focus:left"
         );
         assert_eq!(
             parse("move-up"),
             parse("move:up"),
-            "IPC move-up must equal TOML move:up"
+            "Legacy move-up must equal TOML move:up"
         );
         assert_eq!(
             parse("shrink-col 50"),
             parse("grow_col:-50"),
-            "IPC shrink-col must equal TOML grow_col:-N"
+            "Legacy shrink-col must equal TOML grow_col:-N"
         );
     }
 

@@ -502,9 +502,6 @@ mod rule_tests {
 
     #[test]
     fn compiled_config_binds_mod4_shift_q_to_quit() {
-        // The built-in `Mod4+Shift+Q` must be a direct quit, not a shell-out to
-        // `maverickctl quit --confirm`, which would put a prompt and a second
-        // process on the quit path.
         let cfg = compiled_config();
         const SUPER: u16 = 1 << 6;
         const SHIFT: u16 = 1 << 0;
@@ -515,13 +512,6 @@ mod rule_tests {
             matched,
             Some(&(shs, q, Action::Quit)),
             "Mod4+Shift+Q must resolve to Action::Quit"
-        );
-        assert!(
-            !cfg
-                .keybinds
-                .iter()
-                .any(|(_, _, a)| matches!(a, Action::Spawn(cmd) if cmd.first().is_some_and(|b| b == "maverickctl"))),
-            "compiled config must not spawn maverickctl for the quit binding"
         );
     }
 

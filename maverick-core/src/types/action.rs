@@ -17,16 +17,14 @@ pub enum Dir {
     Down,
 }
 
-/// Workspace layout kind, as reported over the control socket. The scrolling
-/// column ribbon is the only layout that exists; the enum is the wire
-/// vocabulary a second layout would extend. It is not stored per View.
+/// The scrolling column ribbon is the only layout. Views do not store a layout tag.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum LayoutKind {
     /// Scrolling column ribbon (niri-style).
     Column,
 }
 
-/// WM command dispatched from keybindings or IPC. Pure intent — the core
+/// WM command dispatched from keybindings or X11 requests. The core
 /// decides placement/focus; the backend applies geometry/focus to X11.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Action {
@@ -43,11 +41,6 @@ pub enum Action {
     /// Toggle fullscreen for the focused window.
     ToggleFullscreen,
     /// Focus one specific window, rather than the monitor's focused one.
-    ///
-    /// Exists for external control (`maverickctl window focus <id>`): without
-    /// it a tool could only ever move the focus that happened to be where the
-    /// user was already looking, which is a different request from "focus
-    /// *this* window".
     FocusWindow(WindowId),
     /// Move one specific window in a direction, rather than the focused one.
     MoveWindow(Dir, WindowId),
@@ -129,9 +122,7 @@ pub enum Action {
     Reload,
     /// Quit the WM cleanly: the event loop stops and the normal teardown runs —
     /// clients are asked to close under one global budget, then `cleanup()`
-    /// releases the X11/IPC resources before the process exits 0. Bound to
-    /// `Mod4+Shift+Q` by default; also reachable over the control socket
-    /// (`dispatch quit`) and from the TOML config.
+    /// releases X11 resources. The default binding is `Mod4+Shift+Q`.
     Quit,
     /// Toggle the Overview navigation viewport for the active workspace: the
     /// scale is fixed once, on entry, and navigation pans the viewport.
