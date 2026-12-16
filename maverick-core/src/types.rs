@@ -437,7 +437,7 @@ impl ViewId {
     pub const fn new(raw: u32) -> Self {
         ViewId(raw)
     }
-    /// The raw value. Only for diagnostics, tests and the config/IPC boundary.
+    /// The raw value. Only for diagnostics, tests and the config boundary.
     pub const fn get(self) -> u32 {
         self.0
     }
@@ -1125,12 +1125,6 @@ pub struct Client {
     /// runtime — it is policy, not state, so it deliberately lives here rather
     /// than as another `WinFlags` bit.
     pub fullscreen_policy: FullscreenPolicy,
-    /// Client process id from `_NET_WM_PID`, captured at manage time. `None`
-    /// when the client never set it (not all toolkit setups do). Never used for
-    /// any WM decision — it is the window → process link that lets external
-    /// tools tie a window to `/proc/<pid>`, so it is read-only observability
-    /// like `last_desired`/`last_reported`.
-    pub pid: Option<u32>,
     /// True while the float's geometry was last claimed by the *client* (a
     /// `ConfigureRequest` this WM adopted verbatim).
     ///
@@ -1179,7 +1173,6 @@ impl Client {
             geometry_dirty: false,
             fs_snapshot: None,
             fullscreen_policy: FullscreenPolicy::Normal,
-            pid: None,
             float_client_authority: false,
         }
     }
@@ -1608,10 +1601,7 @@ pub enum Dir {
     Down,
 }
 
-/// Workspace layout kind, as reported over the control socket and set through
-/// `Action::SetLayout`. The scrolling column ribbon is the only layout that
-/// exists; it is an enum because that tag is part of the wire vocabulary a
-/// second layout would extend, not because arrangement is dispatched through it.
+/// Workspace layout kind set through `Action::SetLayout`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum LayoutKind {
     /// Scrolling column ribbon (niri-style).
@@ -1632,7 +1622,7 @@ pub enum ViewportMode {
     Zoomed,
 }
 
-/// WM command dispatched from keybindings or IPC. Pure intent — the core
+/// WM command dispatched from keybindings or lifecycle requests. Pure intent — the core
 /// decides placement/focus; the backend applies geometry/focus to X11.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Action {
@@ -1649,11 +1639,6 @@ pub enum Action {
     /// Toggle fullscreen for the focused window.
     ToggleFullscreen,
     /// Focus one specific window, rather than the monitor's focused one.
-    ///
-    /// Exists for external control (`maverickctl window focus <id>`): without
-    /// it a tool could only ever move the focus that happened to be where the
-    /// user was already looking, which is a different request from "focus
-    /// *this* window".
     FocusWindow(WindowId),
     /// Move one specific window in a direction, rather than the focused one.
     MoveWindow(Dir, WindowId),
@@ -1716,9 +1701,8 @@ pub enum Action {
     Reload,
     /// Quit the WM cleanly: the event loop stops and the normal teardown runs —
     /// clients are asked to close under one global budget, then `cleanup()`
-    /// releases the X11/IPC resources before the process exits 0. Bound to
-    /// `Mod4+Shift+Q` by default; also reachable over the control socket
-    /// (`dispatch quit`) and from the TOML config.
+    /// releases the X11 resources before the process exits 0. Bound to
+    /// `Mod4+Shift+Q` by default.
     Quit,
     /// Toggle the Overview navigation viewport for the active workspace: the
     /// scale is fixed once, on entry, and navigation pans the viewport.
@@ -1777,8 +1761,6 @@ pub struct State {
     pub sel_mon: usize,
     /// False when the WM should exit.
     pub running: bool,
-    /// Status text for the bar.
-    pub status: String,
     /// The window the X server currently reports as having the input focus
     /// (`GetInputFocus`), mirrored from `FocusIn`/`FocusOut` events. This is the
     /// in-memory truth of the *real* X focus, distinct from `mon.focused` (the
@@ -1814,7 +1796,6 @@ impl State {
             monitors: Vec::new(),
             sel_mon: 0,
             running: false,
-            status: String::new(),
             pending_transients: Vec::new(),
             x11_input_focus: None,
             pending_focus: None,

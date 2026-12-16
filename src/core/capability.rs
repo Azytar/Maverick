@@ -127,7 +127,7 @@ impl<'a> Query<'a> {
             fullscreen: c.is_fullscreen(),
             // Membership is stored by `ViewId`; the read API reports the View's
             // carousel *position*, because that is what every consumer (bars,
-            // `maverickctl`, keybindings) means by "which desktop". A window whose
+            // keybindings) means by "which desktop". A window whose
             // View no longer exists reports 0 rather than a stale identity.
             workspace: self
                 .state

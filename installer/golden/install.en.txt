@@ -12,10 +12,10 @@
 
   ✓ Checking dependencies — cargo 1.98.1 (<TIME>)
   ○ Building — skipped
-  ✓ Installing binaries — 2/2 · installed (<TIME>)
+  ✓ Installing binaries — 1/1 · installed (<TIME>)
   ✓ X11 session — <HOME>/.local/share/xsessions/maverick.desktop (<TIME>)
   ✓ Configuration — <HOME>/.config/maverick/config.toml ✓ (<TIME>)
-  ✓ Final verification — 3 ✓ · installed binaries respond (<TIME>)
+  ✓ Final verification — 2 ✓ · installed binary responds (<TIME>)
 
 
   ────────────────────────────────────────────────────────────────────────

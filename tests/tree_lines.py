@@ -1,47 +1,30 @@
-#!/usr/bin/env python3
-"""Read `maverickctl query tree` JSON from stdin, print one line per managed
-window: ID MON FS MX X Y W H TITLE.
+"""Summarize live X11 clients for the Xephyr compatibility and two-monitor fixtures."""
+import os
+import subprocess
 
-Split out of tests/xephyr-2mon.sh because a `tree | python3 - <<EOF` pipeline
-can NEVER work: the heredoc replaces the pipe as python's stdin, so the query
-output goes nowhere (SIGPIPE) and json.load reads EOF. Every consumer of the
-old shell function silently got empty input.
-"""
-import sys
-import json
+from x11_driver import prop, windows
 
 
-def walk(d):
-    for m in d.get('monitors', []):
-        for ws in m.get('workspaces', []):
-            for col in ws.get('columns', []):
-                for w in col.get('windows', []):
-                    yield w
-            for w in ws.get('floats', []):
-                yield w
+def xdo(*args):
+    return subprocess.check_output(["xdotool", *args], text=True, timeout=3)
 
 
 def main():
-    try:
-        d = json.load(sys.stdin)
-        if not isinstance(d, dict) or not isinstance(d.get('monitors'), list):
-            raise ValueError("expected an object containing a monitors array")
-        rows = []
-        for w in walk(d):
-            g = w.get('geom', [0, 0, 0, 0])
-            rows.append(' '.join(map(str, (
-                w['id'], w.get('monitor', -1),
-                int(bool(w.get('fullscreen'))), int(bool(w.get('maximized'))),
-                g[0], g[1], g[2], g[3], w.get('title', '')))))
-    except (ValueError, TypeError, KeyError, IndexError, AttributeError) as exc:
-        print(f"tree_lines: invalid query tree: {exc}", file=sys.stderr)
-        return 1
-    # Validate the complete input before emitting rows: a broken tail must not
-    # look like a valid subset of windows to a shell consumer.
-    for row in rows:
-        print(row)
-    return 0
+    active = windows(os.environ, "_NET_ACTIVE_WINDOW")
+    focus = int(xdo("getwindowfocus", "-f"))
+    for win in windows(os.environ):
+        try:
+            state = prop(os.environ, "_NET_WM_STATE", win)
+            fields = dict(line.split("=", 1) for line in
+                          xdo("getwindowgeometry", "--shell", str(win)).splitlines())
+        except subprocess.CalledProcessError:
+            continue  # Client exited between the list and the geometry request.
+        x, y, w, h = (int(fields[k]) for k in ("X", "Y", "WIDTH", "HEIGHT"))
+        # The dual-monitor fixture uses two 1280px halves.
+        print(win, int(x + w // 2 >= 1280), int("_NET_WM_STATE_FULLSCREEN" in state),
+              int("_NET_WM_STATE_MAXIMIZED" in state), x, y, w, h, "-",
+              int(win in active), int(win == focus))
 
 
-if __name__ == '__main__':
-    sys.exit(main())
+if __name__ == "__main__":
+    main()

@@ -8,6 +8,7 @@ import argparse
 import json
 import os
 from pathlib import Path
+import x11_driver as x11
 import select
 import subprocess
 import tempfile
@@ -39,7 +40,6 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--display")
     parser.add_argument("--wm", default=str(ROOT / "target/release/maverick"))
-    parser.add_argument("--ctl", default=str(ROOT / "target/release/maverickctl"))
     parser.add_argument("--compositor", action="store_true")
     parser.add_argument("--without-composite", action="store_true")
     args = parser.parse_args()
@@ -64,7 +64,7 @@ commands = []
                 if args.display:
                     env["DISPLAY"] = args.display
                 else:
-                    command = ["Xvfb", "-displayfd", "1", "-screen", "0", "800x600x24", "-nolisten", "tcp"]
+                    command = ["Xvfb", "-displayfd", "1", "-screen", "0", "800x600x24", "-nolisten", "tcp", "-noreset"]
                     if args.without_composite:
                         command.extend(["-extension", "Composite"])
                     server = subprocess.Popen(command, stdout=subprocess.PIPE, stderr=log, text=True)
@@ -80,12 +80,6 @@ commands = []
                 processes.append(wm)
                 time.sleep(0.05)
 
-                def ctl(*command):
-                    return subprocess.run([args.ctl, *command], env=env, text=True, capture_output=True,
-                                          check=True, timeout=3).stdout
-
-                def state():
-                    return json.loads(ctl("state"))
 
                 def ready():
                     if wm.poll() is not None:
@@ -163,48 +157,49 @@ commands = []
                 print("PASS: entering and leaving preserves exact geometry and consumes selection clicks")
                 command("paint ffffff")
                 peer = int(command("new"))
-                wait_for(lambda: sum(ws["windows"] for mon in state()["monitors"] for ws in mon["workspaces"]) == 2, "the peer was not managed")
+                wait_for(lambda: len(x11.windows(env)) == 2, "the peer was not managed")
                 time.sleep(0.2)
                 before = [stats(0)[:5], stats(1)[:5]]
                 command("reset")
                 key("super+o")
                 time.sleep(0.15)
-                ctl("msg", f"focus_window:{first}")
+                x11.activate(env, first)
                 for _ in range(8):
-                    ctl("msg", "overview_nav:right")
-                    ctl("msg", "overview_nav:left")
+                    x11.key(env, "super+n")
+                    x11.key(env, "super+shift+o")
                 time.sleep(0.15)
                 for index in (0, 1):
                     assert stats(index)[:5] == before[index] and stats(index)[5:] == [0] * 5, stats(index)
                 assert command("owner") == owner
                 print("PASS: navigation and focus with accordion enabled leave both client geometries unchanged")
                 fresh = int(command("new"))
-                wait_for(lambda: sum(ws["windows"] for mon in state()["monitors"] for ws in mon["workspaces"]) == 3, "a new client did not join Overview")
+                wait_for(lambda: len(x11.windows(env)) == 3, "a new client did not join Overview")
                 wait_for(lambda: stats(2)[2] > 400, "the new client did not get its initial logical layout")
                 for index in (0, 1):
                     assert stats(index)[:5] == before[index] and stats(index)[5:] == [0] * 5, stats(index)
                 command("destroy 2")
-                wait_for(lambda: sum(ws["windows"] for mon in state()["monitors"] for ws in mon["workspaces"]) == 2, "the destroyed client remained in Overview")
+                wait_for(lambda: len(x11.windows(env)) == 2, "the destroyed client remained in Overview")
                 assert fresh != peer
                 print("PASS: mapping and destroying a client preserves the existing applications")
-                ctl("msg", "view:2")
+                x11.key(env, "super+2")
                 time.sleep(0.15)
                 assert wm.poll() is None
-                ctl("msg", "view:1")
+                x11.key(env, "super+1")
                 time.sleep(0.15)
                 assert wm.poll() is None
-                ctl("msg", "overview_enter")
+                x11.key(env, "super+e")
                 time.sleep(0.15)
                 assert wm.poll() is None and command("owner") == owner
                 print("PASS: View switches and Overview exit release the temporary presentation")
                 for verb in ("float_window", "fullscreen_window"):
-                    ctl("msg", f"{verb}:{first}")
+                    x11.activate(env, first)
+                    x11.key(env, "super+shift+space" if verb == "float_window" else "super+shift+f")
                     time.sleep(0.2)
                     preserved = stats()[:5]
                     prefs = subprocess.run(["xprop", "-id", str(first), "_NET_WM_STATE"], env=env,
                                            text=True, capture_output=True, check=True, timeout=3).stdout
                     command("reset")
-                    ctl("msg", "toggle_overview")
+                    x11.key(env, "super+o")
                     time.sleep(0.15)
                     assert stats()[:5] == preserved and stats()[5:] == [0] * 5
                     current = subprocess.run(["xprop", "-id", str(first), "_NET_WM_STATE"], env=env,
@@ -223,10 +218,11 @@ commands = []
                         preserved = stats()[:5]
                         command("reset")
                         print("PASS: a floating application's requested resize updates the image at the stored scale")
-                    ctl("msg", "toggle_overview")
+                    x11.key(env, "super+o")
                     time.sleep(0.15)
                     assert stats()[:5] == preserved and stats()[5:] == [0] * 5
-                    ctl("msg", f"{verb}:{first}")
+                    x11.activate(env, first)
+                    x11.key(env, "super+shift+space" if verb == "float_window" else "super+shift+f")
                     time.sleep(0.15)
                     print(f"PASS: Overview preserves {verb} client geometry and EWMH state")
             except Exception:

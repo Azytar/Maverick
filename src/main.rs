@@ -1,21 +1,5 @@
 //! Binary entry — process lifecycle, CLI, and handover to the X backend.
 //!
-//! Owns process-level resources only: argv, the `MAVERICK_INSTANCE` export,
-//! terminal detachment, signal disposition, the per-session identity record
-//! (`maverick-sys::identity`), and the control-socket hub. It then hands a
-//! `Cfg` to `backend::x11::WindowManager`, which owns the X connection
-//! (`Rc<XConn>`) and the event loop.
-//!
-//! # Lifecycle
-//!
-//! `log::init` → parse args → `--check-config`? (exits) → detach + signals →
-//! write identity + spawn control socket → `config::load_config` →
-//! `WindowManager::new` → autostart → `state.running = true` → `run()` →
-//! `WindowManager::shutdown(why)` on every exit out of the loop — a clean stop
-//! or a lost X server, which takes the X half of the teardown only if there is
-//! still a server to take it from — or `cleanup_meta` + `exit(1)` if init
-//! failed.
-//!
 //! # Invariants
 //!
 //! `--check-config` never starts the backend: it loads the TOML, dumps
@@ -42,19 +26,24 @@ mod userconfig;
 use std::process;
 
 fn main() {
-    // Consume the private re-exec marker before control threads start and
-    // before any child can inherit it.
+    let launch_args: Vec<String> = std::env::args().skip(1).collect();
+    if let Some(command @ ("reload" | "restart")) = launch_args.first().map(String::as_str) {
+        if launch_args.len() != 1 {
+            eprintln!("usage: maverick {command}");
+            process::exit(2);
+        }
+        if let Err(err) = backend::x11::request_lifecycle(command) {
+            eprintln!("maverick {command}: {err}");
+            process::exit(1);
+        }
+        return;
+    }
     let restart_pid = std::env::var(backend::x11::HANDOFF_ENV).ok();
     std::env::remove_var(backend::x11::HANDOFF_ENV);
     log::init();
-    log::info!("maverick v{} starting", env!("CARGO_PKG_VERSION"));
 
     // Parse args in any order. Unknown arguments abort before any state is
     // created, so a typo cannot leave a half-initialised session behind.
-    #[cfg(feature = "control-ipc")]
-    let mut instance_name = maverick_sys::DEFAULT_NAME.to_string();
-    #[cfg(feature = "control-ipc")]
-    let mut session_id: Option<String> = None;
     // Logging flags, applied after `log::init` (which reads the environment)
     // and before anything is created, so a debug session's very first line is
     // already at the level that was asked for.
@@ -63,7 +52,6 @@ fn main() {
     let mut replace = false;
     let mut show_help = false;
     let mut show_version = false;
-    let mut show_profile = false;
     let mut config_path: Option<String> = None;
     // `--check-config` with an optional path argument. `Some(Some(p))` means the
     // flag was given with an explicit path; `Some(None)` means the flag was
@@ -72,11 +60,10 @@ fn main() {
     let mut check_config: Option<Option<String>> = None;
     let mut bad_arg: Option<String> = None;
 
-    let mut args = std::env::args().skip(1).peekable();
+    let mut args = launch_args.iter().cloned().peekable();
     while let Some(a) = args.next() {
         match a.as_str() {
             "-v" | "--version" => show_version = true,
-            "--build-profile" => show_profile = true,
             "-h" | "--help" => show_help = true,
             "--replace" | "-r" => replace = true,
             "--config" => {
@@ -96,35 +83,6 @@ fn main() {
                     _ => None,
                 };
                 check_config = Some(path);
-            }
-            #[cfg(feature = "control-ipc")]
-            "--name" => {
-                if let Some(n) = args.next() {
-                    instance_name = n
-                } else {
-                    bad_arg = Some("--name requires a value".into());
-                    break;
-                }
-            }
-            #[cfg(feature = "control-ipc")]
-            "--session-id" => {
-                // An explicit id makes this instance's runtime directory, its
-                // control socket and its identity ficha live at a name the user
-                // chose, which is how a session manager addresses a Maverick by
-                // session name instead of by a random per-process id. Rejected
-                // before any state is created: an invalid id would otherwise
-                // produce a directory no tool knows how to find.
-                if let Some(s) = args.next() {
-                    session_id = Some(s)
-                } else {
-                    bad_arg = Some("--session-id requires a value".into());
-                    break;
-                }
-            }
-            #[cfg(not(feature = "control-ipc"))]
-            "--name" | "--session-id" => {
-                bad_arg = Some(format!("{a} requires a Maverick build with control-ipc"));
-                break;
             }
             "--debug" => debug = true,
             "--log-level" => {
@@ -148,11 +106,6 @@ fn main() {
             }
         }
     }
-
-    // Capture the original argv (minus argv[0]) so `restart` can re-exec with
-    // the EXACT same arguments (--config/--name/--replace), never a silently
-    // regenerated/defaulted config.
-    let launch_args: Vec<String> = std::env::args().skip(1).collect();
 
     if let Some(msg) = bad_arg {
         eprintln!("maverick: {msg}");
@@ -202,33 +155,15 @@ fn main() {
         }
     }
 
-    if show_profile {
-        println!(
-            "{}",
-            if cfg!(feature = "control-ipc") {
-                "control"
-            } else {
-                "minimal"
-            }
-        );
-        process::exit(0);
-    }
     if show_version {
         println!("maverick {}", env!("CARGO_PKG_VERSION"));
         process::exit(0);
     }
     if show_help {
-        #[cfg(not(feature = "control-ipc"))]
         println!("Usage: maverick [--replace] [--debug] [--log-level <level>] [--config <path>] [--check-config [path]] [-v] [-h]");
-        #[cfg(feature = "control-ipc")]
-        {
-            println!("Usage: maverick [--name <id>] [--session-id <id>] [--replace] [--debug] [--log-level <level>] [--config <path>] [--check-config [path]] [-v] [-h]");
-            println!("  --name <id>          Instance name for control/identification");
-            println!("  --session-id <id>    Publish this instance under a fixed session id");
-            println!("                        ([A-Za-z0-9_-]), so its runtime directory and");
-            println!("                        control socket are named after it. Used by");
-            println!("                        `maverickctl session`; the default is random.");
-        }
+        println!("       maverick reload | restart");
+        println!("  reload               Request config reload on the current X display");
+        println!("  restart              Request restart with the current layout and arguments");
         println!("  --replace            Replace an already-running WM (adopts your windows)");
         println!("  --debug              Log at debug level (same as MAVERICK_LOG=debug)");
         println!("  --log-level <level>  off|error|warn|info|debug|trace (overrides --debug)");
@@ -236,7 +171,6 @@ fn main() {
         println!("                        $XDG_CONFIG_HOME/maverick/config.toml");
         println!("  --check-config [path] Validate the config TOML and exit (0 = clean,");
         println!("                        1 = warnings/errors). Starts no WM.");
-        println!("  --build-profile     Print minimal or control and exit");
         println!("  -v, --version        Print version and exit");
         println!("  -h, --help           Show this help");
         println!();
@@ -246,39 +180,7 @@ fn main() {
         process::exit(0);
     }
 
-    #[cfg(feature = "control-ipc")]
-    log::info!("instance name: {}", instance_name);
-
-    // Build this instance's identity. The `session_id` is the filesystem key
-    // naming the per-session runtime dir, control socket and identity record;
-    // the human `--name` is kept separately as a label. Computed before
-    // detaching so the tty_nr/start_time metadata are captured reliably.
-    //
-    // A `--session-id` makes the key a name the user chose instead of a random
-    // one, so the session manager can address this instance by session name.
-    // A rejected id aborts here, before anything is created: an instance that
-    // fell back to a random id would write its ficha and bind its socket
-    // somewhere no `maverickctl` command would ever look.
-    #[cfg(feature = "control-ipc")]
-    let info = match &session_id {
-        Some(sid) => match maverick_sys::identity::self_info_with_sid(&instance_name, sid) {
-            Ok(info) => info,
-            Err(e) => {
-                eprintln!("maverick: {e}");
-                process::exit(1);
-            }
-        },
-        None => maverick_sys::self_info(&instance_name),
-    };
-    #[cfg(feature = "control-ipc")]
-    let sid = info.session_id.clone();
-
-    // Export the session id so child processes (notably `maverickctl`) target
-    // *this* instance by default, even when several Mavericks run on different
-    // TTYs/DISPLAYs.
-    #[cfg(feature = "control-ipc")]
-    std::env::set_var("MAVERICK_INSTANCE", &sid);
-
+    log::info!("maverick v{} starting", env!("CARGO_PKG_VERSION"));
     maverick_sys::detach_from_terminal();
     let mut dispositions = maverick_sys::Signal::new().ignore(libc::SIGPIPE);
     for &sig in STOP_SIGNALS {
@@ -294,30 +196,6 @@ fn main() {
     if let Some(report) = uninstalled_report(&uninstalled) {
         log::warn!("{report}");
     }
-
-    // Advertise this instance so an external tool can discover or close it,
-    // even when several Mavericks run on different TTYs/DISPLAYs. Neither of
-    // these is fatal: a WM without a control socket still manages windows.
-    #[cfg(feature = "control-ipc")]
-    let (hub, control) = {
-        if let Err(e) = maverick_sys::identity::write_meta(&info) {
-            log::warn!("failed to write instance ficha: {e}");
-        }
-        let identity_json = maverick_sys::control::identity_json(&info);
-        // The hub bridges the control-socket thread and the WM event loop: it
-        // queues dispatched commands, caches the state snapshot, and fans out
-        // events to `subscribe` clients.
-        let hub = maverick_sys::ControlHub::new();
-        let control = match maverick_sys::ControlServer::spawn(&sid, identity_json, hub.clone()) {
-            Ok(s) => Some(s),
-            Err(e) => {
-                log::warn!("failed to start control socket: {e}");
-                None
-            }
-        };
-
-        (hub, control)
-    };
 
     let cfg = config::load_config(config_path.as_deref().map(std::path::Path::new));
     log::info!(
@@ -336,17 +214,6 @@ fn main() {
         restart_pid,
     ) {
         Ok(mut manager) => {
-            // Hand over the control socket + session id so cleanup() can tear
-            // them down and remove the identity record on exit.
-            #[cfg(feature = "control-ipc")]
-            {
-                manager.set_session_id(sid.clone());
-                manager.set_hub(hub);
-                if let Some(server) = control {
-                    manager.set_control(server);
-                }
-            }
-
             // Autostart runs only after the WM owns the X connection: a bar or
             // portal started earlier would race the EWMH setup it needs.
             // Compositor, bar, wallpaper and portals are all just entries here;
@@ -407,10 +274,6 @@ fn main() {
         }
         Err(e) => {
             eprintln!("maverick: failed to initialise: {e}");
-            // Remove the identity record written before init, so a failed
-            // start does not linger in the instance list.
-            #[cfg(feature = "control-ipc")]
-            maverick_sys::identity::cleanup_meta(&sid);
             process::exit(1);
         }
     }
@@ -426,8 +289,8 @@ fn main() {
 /// signal missing from it is left on its inherited default, which for every
 /// signal here means the process dies without running `cleanup()`. All of them
 /// share one route — [`maverick_sys::Signal::on_sigterm`] records the quit flag,
-/// and the event loop turns that flag into the same `begin_shutdown` a
-/// control-socket `quit` and `Mod4+Shift+Q` use. The list is a superset of
+/// and the event loop turns that flag into the same `begin_shutdown` that
+/// `Mod4+Shift+Q` uses. The list is a superset of
 /// "the signals a user might reasonably type", and that is the point: a signal
 /// nobody registered is a signal whose cleanup silently does not happen.
 ///
@@ -443,9 +306,7 @@ fn main() {
 /// * `SIGHUP` — the terminal going away, which for a `startx` launch is the
 ///   session ending. A display-manager launch is not sent `SIGHUP`, so the only
 ///   source of one is a terminal that went away, and that is precisely a
-///   shutdown. Unhandled it kept the default terminate action, which skips
-///   `cleanup()` and left the identity record in the runtime directory and the
-///   control socket bound for the next start to trip over.
+///   shutdown. Unhandled it kept the default terminate action, which skips cleanup.
 const STOP_SIGNALS: &[libc::c_int] = &[libc::SIGTERM, libc::SIGINT, libc::SIGQUIT, libc::SIGHUP];
 
 /// Describe the signal dispositions that did not install, naming the guarantee
@@ -470,9 +331,7 @@ fn uninstalled_report(uninstalled: &[libc::c_int]) -> Option<String> {
     }
 
     // What each disposition is holding up, if it fails to install. A missed
-    // stop signal is the one that strands the session: the window manager
-    // cannot be asked to stop, so it never runs `cleanup()`, never removes its
-    // identity record and never closes its control socket. A missed `SIGCHLD`
+    // stop signal skips cleanup. A missed `SIGCHLD`
     // turns every autostarted client into a zombie for the life of the process,
     // because nothing in the window manager waits. A signal nobody configured —
     // refused as an invalid number, say — has no consequence this crate can
@@ -594,10 +453,7 @@ mod tests {
     /// `SIGHUP` must shut the window manager down rather than kill it.
     ///
     /// It is the terminal going away, which under a `startx` launch is the user
-    /// ending the session, and it was absent from `STOP_SIGNALS` while sitting
-    /// in the name table below — so closing the terminal left the identity
-    /// record in the runtime directory and the control socket bound, with no
-    /// path to either except `maverickctl prune`.
+    /// ending the session.
     ///
     /// This names `SIGHUP` on its own instead of comparing the whole constant
     /// against a list spelled out again here. A list comparison is vacuous: any
@@ -610,8 +466,7 @@ mod tests {
         assert!(
             STOP_SIGNALS.contains(&libc::SIGHUP),
             "SIGHUP must be a stop signal: without a handler it keeps the default \
-             terminate action, which skips cleanup() and strands the identity \
-             record and the control socket"
+             terminate action, which skips cleanup()"
         );
     }
 

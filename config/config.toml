@@ -4,9 +4,8 @@
 # square corners, no borders, no application rules and no autostart programs.
 # Commented settings show their defaults unless an alternative is described.
 # Validate edits with: maverick --check-config ~/.config/maverick/config.toml
-# Only canonical setting names are accepted; the checker names replacements for
-# removed historical spellings.
 #
+# Apply edits with maverick reload. Use maverick restart to re-exec the WM.
 # Ordinary values override only the fields you set. A [[keybindings]] entry
 # replaces the default keymap: uncomment the whole keybinding section before
 # editing it if you want to retain the other shortcuts. [[rules]] replaces the
@@ -17,15 +16,17 @@ border_width = 0
 corner_radius = 0
 
 # Space between tiles and between the layout and screen edges, in pixels.
+# To set both to the same value, use `gaps = 6` in place of the two lines below.
 # gaps_inner = 4
 # gaps_outer = 8
 # smart_gaps = false
 
 # New-column width as a fraction of the workarea (0.1–1.0).
 # column_width = 0.6
+# Extra width for the focused column (0.0–0.9).
 # accordion_boost = 0.0
 
-# Views per monitor, their labels and automatic numeric bindings.
+# Views per monitor (1–9), their labels and automatic numeric bindings.
 # Super+1..9 selects a View; Super+Shift+1..9 moves the focused window.
 # view_count = 9
 # view_names = ["1", "2", "3", "4", "5", "6", "7", "8", "9"]
@@ -40,6 +41,7 @@ corner_radius = 0
 
 # Overview scales window images while retaining client geometry.
 # Set both values to 1.0 for an Overview without image reduction.
+# Both factors accept 0.05–1.0.
 # overview_scale = 0.76
 # overview_zoom_min = 0.25
 
@@ -132,6 +134,11 @@ corner_radius = 0
 # key = "Mod4+Control+j"
 # action = "collapse_column"
 
+# Reapply the column layout (the only supported layout).
+# [[keybindings]]
+# key = "Mod4+t"
+# action = "set_layout:column"
+
 # Session — `quit` is the WM's own clean shutdown: no confirmation dialog and
 # no auxiliary process on the quit path.
 # [[keybindings]]
@@ -192,15 +199,24 @@ corner_radius = 0
 # Replace "my-app" with a class you chose before enabling an example.
 # [[rules]]
 # class = "my-app"
+# instance = "toolbox"
+# title = "Tools"
+# window_type = "dialog"
 # float = true
 # size = [480, 360]
 # position = [120, 100]
+# sticky = true             # keep this float visible across Views
+# opacity = 0.9             # 0.0–1.0, requires a compositor
+# border_width = 2          # override the global border for this window
+# ignore_initial_state = true
+# deny_fullscreen = true    # block app requests, keep the user shortcut
 
 # Optional per-application placement or fullscreen policy:
 # [[rules]]
 # class = "my-game"
-# view = 2
-# true_fullscreen = true
+# view = 2                 # 1 through view_count
+# honor_initial_state = true  # allow initial maximized/fullscreen state
+# true_fullscreen = true   # exclusive fullscreen, overrides deny_fullscreen
 
 # Autostart — nothing is launched unless you add an entry.
 # Each entry is a program plus separate argv elements, never a shell command.

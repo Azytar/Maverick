@@ -2,14 +2,14 @@
 #
 # Maverick restart-survival harness.
 #
-# Reproduces the reported failure: after `maverickctl restart` (a re-exec), the
+# Reproduces the reported failure: after `maverick restart` (a re-exec), the
 # new process has to re-adopt every window that was already on the display —
 # otherwise the tiles vanish and only the root background shows. This asserts a
 # live window is still drawn after a restart.
 #
 # Scenario:
 #   1. open a solid-colour window, sample it (baseline: drawn).
-#   2. maverickctl restart.
+#   2. maverick restart.
 #   3. sample the SAME window again — must still show its colour (tiles survive).
 #
 # Requires: xephyr, x11-utils, gcc. Helpers are built if missing.
@@ -22,11 +22,7 @@ SCREEN_W=1920
 SCREEN_H=1080
 XEPHYR_DISPLAY=":98"
 MAVERICK_BIN="${MAVERICK_BIN:-./target/debug/maverick}"
-MSG_BIN="${MSG_BIN:-./target/debug/maverickctl}"
 BINDIR="$(cd "$(dirname "$0")" && pwd)"
-# Short, explicit XDG_RUNTIME_DIR so the control-socket path stays under
-# SUN_LEN (the default can be too long in some sandboxes). Shared by the daemon
-# and the client tools (maverickctl/maverickctl).
 RTDIR="$MAV_TEST_RUNTIME"
 export XDG_RUNTIME_DIR="$RTDIR"
 LOG="$(mktemp -t maverick-restart.XXXXXX.log)"
@@ -80,7 +76,7 @@ CLIENT_PID=$!
 sleep 1.5
 
 # ── THE restart ───────────────────────────────────────────────────────────────
-"$MSG_BIN" restart >/dev/null 2>&1
+"$MAVERICK_BIN" restart >/dev/null 2>&1
 # Re-exec + re-adopt + rebind takes a couple seconds.
 sleep 3.5
 

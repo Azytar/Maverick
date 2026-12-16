@@ -5,7 +5,7 @@
 # For each variant: open managed windows, drive the WM into the target state,
 # SIGKILL a client mid-state, then assert the WM did NOT crash:
 #   * maverick process still alive
-#   * `maverickctl state` still answers
+#   * `Maverick` still answers
 #   * no "panic" / "thread panicked" in the log
 #   * report (do not hide) any "BadWindow" occurrences (possible stale id)
 #
@@ -42,10 +42,10 @@ assert_survives() {
     local label="$1"
     if alive "$MAV"; then ok "[$label] maverick alive after client SIGKILL";
     else bad "[$label] maverick CRASHED after client SIGKILL"; fi
-    if DISPLAY="$DISP" "$MAVERICK_CTL" state >/dev/null 2>&1; then
-        ok "[$label] maverickctl state still responds"
+    if DISPLAY="$DISP" "$MAVERICK_BIN" reload >/dev/null 2>&1; then
+        ok "[$label] Maverick still responds"
     else
-        bad "[$label] maverickctl state FAILED after client death"
+        bad "[$label] Maverick FAILED after client death"
     fi
     if grep -qi "panic\|thread '.*' panicked" "$MAV_LOG" 2>/dev/null; then
         bad "[$label] PANIC detected in maverick log"
@@ -66,7 +66,7 @@ P2="$(open_win WIN2)"; PID_WIN2="$P2"
 P3="$(open_win WIN3)"; PID_WIN3="$P3"   # last mapped -> focused
 sleep 1
 # make the focused (WIN3) window fullscreen
-DISPLAY="$DISP" "$MAVERICK_CTL" msg toggle_fullscreen >/dev/null 2>&1
+DISPLAY="$DISP" xdotool key --clearmodifiers super+shift+f >/dev/null 2>&1
 sleep 1
 FS="$(fs_count "$DISP")"
 [ "$FS" -ge 1 ] && ok "a window is fullscreen (count=$FS)" || bad "no fullscreen window (count=$FS)"
@@ -79,11 +79,11 @@ echo "=== F4.2 client death during FOCUS change ==="
 P4="$(open_win WIN4)"; PID_WIN4="$P4"
 P5="$(open_win WIN5)"; PID_WIN5="$P5"
 sleep 1
-DISPLAY="$DISP" "$MAVERICK_CTL" msg focus-left >/dev/null 2>&1
+DISPLAY="$DISP" xdotool key --clearmodifiers super+h >/dev/null 2>&1
 sleep 0.4
 kill -9 "$PID_WIN4" 2>/dev/null
 sleep 0.4
-DISPLAY="$DISP" "$MAVERICK_CTL" msg focus-right >/dev/null 2>&1
+DISPLAY="$DISP" xdotool key --clearmodifiers super+l >/dev/null 2>&1
 sleep 1
 assert_survives "focus-death"
 
@@ -91,11 +91,11 @@ assert_survives "focus-death"
 echo "=== F4.3 client death during LAYOUT / workspace switch ==="
 P6="$(open_win WIN6)"; PID_WIN6="$P6"
 sleep 0.6
-DISPLAY="$DISP" "$MAVERICK_CTL" msg view 2 >/dev/null 2>&1
+DISPLAY="$DISP" xdotool key --clearmodifiers super+2 >/dev/null 2>&1
 sleep 0.4
 kill -9 "$PID_WIN6" 2>/dev/null
 sleep 0.4
-DISPLAY="$DISP" "$MAVERICK_CTL" msg view 1 >/dev/null 2>&1
+DISPLAY="$DISP" xdotool key --clearmodifiers super+1 >/dev/null 2>&1
 sleep 1
 assert_survives "layout-death"
 
@@ -109,8 +109,8 @@ sleep 1
 # mid-stream. There is no animation subsystem to interrupt: the point is that a
 # client dying between two projections leaves the WM consistent.
 for i in 1 2 3 4 5; do
-    DISPLAY="$DISP" "$MAVERICK_CTL" msg focus-left >/dev/null 2>&1
-    DISPLAY="$DISP" "$MAVERICK_CTL" msg focus-right >/dev/null 2>&1
+    DISPLAY="$DISP" xdotool key --clearmodifiers super+h >/dev/null 2>&1
+    DISPLAY="$DISP" xdotool key --clearmodifiers super+l >/dev/null 2>&1
     sleep 0.15
     if [ "$i" = "3" ]; then kill -9 "$PID_WIN8" 2>/dev/null; fi
     sleep 0.15

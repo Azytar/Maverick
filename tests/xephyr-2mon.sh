@@ -18,14 +18,6 @@
 # reports exactly 1 monitor regardless of how many `-screen` args you pass. The
 # `--setmonitor` split is the only way to get 2 logical monitors here.
 #
-# Control-socket caveat: maverick's socket path is
-#   $XDG_RUNTIME_DIR/maverick/<sid>/<sid>.sock
-# With the default /run/user/1000 that path is 108 bytes -> one past SUN_LEN
-# (108 incl. NUL) -> "path must be shorter than SUN_LEN" and the socket never
-# binds. We therefore use a short XDG_RUNTIME_DIR so maverickctl can talk to
-# the instance. (This is an environment/test workaround; it does not change any
-# maverick source.)
-#
 # Everything below is read-only wrt maverick source. No .rs file is touched.
 #
 # Assertions exercised on BOTH monitors:
@@ -44,8 +36,7 @@ MW=1280          # monitor width
 MH=800           # monitor height
 TOTAL_W=2560     # MW*2
 MAVERICK_BIN="${MAVERICK_BIN:-./target/debug/maverick}"
-MSG_BIN="${MSG_BIN:-./target/debug/maverickctl}"
-for binary in "$MAVERICK_BIN" "$MSG_BIN"; do
+for binary in "$MAVERICK_BIN"; do
     [ -x "$binary" ] || { echo "FAIL: required binary is not executable: $binary" >&2; exit 1; }
 done
 # Private runtime dir (mktemp, like common.sh): never rm -rf the session's
@@ -126,27 +117,21 @@ if ! xprop -root >/dev/null 2>&1 || ! kill -0 "$MAV_PID" 2>/dev/null; then
 fi
 ok "maverick started on $DISPLAY (log: $LOG)"
 
-# ── IPC helpers ────────────────────────────────────────────────────────────────
-state() { "$MSG_BIN" query state 2>/dev/null; }
-tree()  { "$MSG_BIN" query tree  2>/dev/null; }
-
-selmon() { state | python3 -c "import sys,json;print(json.load(sys.stdin)['sel_mon'])"; }
-
-# Print one line per managed window: ID MON FS MX X Y W H TITLE.
-# Implemented as tests/tree_lines.py (NOT an inline heredoc): `tree |
-# python3 - <<EOF` can never work — the heredoc replaces the pipe as python's
-# stdin, so every consumer silently got empty input.
 tree_lines() {
     python3 "$HERE/tree_lines.py"
 }
 
+setmon() {
+    xdotool mousemove "$(( $1 * MW + MW / 2 ))" 400 click 1
+    sleep 0.3
+}
 hexid()  { printf '0x%x' "$1"; }
 active_win() { xprop -root -notype _NET_ACTIVE_WINDOW 2>/dev/null | grep -oE '0x[0-9a-f]+' | head -1; }
 
 # window id -> its geom centre, used to focus by synthetic click
 win_center() {
     local id="$1" g
-    g="$(tree | tree_lines | awk -v i="$id" '$1==i{print $5,$6,$7,$8; exit}')"
+    g="$(tree_lines | awk -v i="$id" '$1==i{print $5,$6,$7,$8; exit}')"
     [ -z "$g" ] && { echo 0 0; return; }
     local x y w h; read -r x y w h <<<"$g"
     echo $((x + w/2)) $((y + h/2))
@@ -160,15 +145,6 @@ focus_win() {
     sleep 0.3
 }
 
-# select monitor m via focus_mon:next (2-mon setup: 0<->1)
-setmon() {
-    local tgt="$1" cur i
-    for i in $(seq 1 6); do
-        cur="$(selmon 2>/dev/null)"; [ "$cur" = "$tgt" ] && return 0
-        "$MSG_BIN" focus_mon next >/dev/null 2>&1; sleep 0.3
-    done
-    return 1
-}
 
 spawn_win() {
     local title="$1" id=""
@@ -182,7 +158,7 @@ kill_all() {
     [ -f "$SPIDS_FILE" ] && xargs -r kill <"$SPIDS_FILE" 2>/dev/null
     : >"$SPIDS_FILE"
     for _ in $(seq 1 30); do
-        [ -z "$(tree | tree_lines)" ] && return 0
+        [ -z "$(tree_lines)" ] && return 0
         sleep 0.2
     done
 }
@@ -198,7 +174,7 @@ in_mon() {
 }
 
 # ── sanity: exactly 2 monitors ────────────────────────────────────────────────
-NMON="$(state | python3 -c "import sys,json;print(len(json.load(sys.stdin)['monitors']))")"
+NMON="$(xrandr --listmonitors | head -1 | awk '{print $2}')"
 if [ "$NMON" = "2" ]; then
     ok "Maverick reports 2 monitors (RANDR GetMonitors on 2-output Xephyr)"
 else
@@ -212,7 +188,7 @@ fi
 echo; echo "########## S1 Create/Focus/MoveToMonitor (Applied+Desired ownership) ##########"
 setmon 0
 A="$(spawn_win R6_M0A)"; sleep 0.4
-TL="$(tree | tree_lines)"
+TL="$(tree_lines)"
 AROW="$(echo "$TL" | awk -v i="$A" '$1==i')"
 AMON="$(echo "$AROW" | awk '{print $2}')"
 AX=$(echo "$AROW" | awk '{print $5}'); AY=$(echo "$AROW" | awk '{print $6}')
@@ -224,11 +200,11 @@ else
 fi
 # focus it
 focus_win "$A"; sleep 0.3
-AFOC="$(state | python3 -c "import sys,json;print(json.load(sys.stdin)['monitors'][0]['focused'])")"
+AFOC="$(( $(active_win) ))"
 if [ "$AFOC" = "$A" ]; then ok "S1 Focus: mon0.focused == $A"; else bad "S1 Focus: mon0.focused=$AFOC expected $A"; fi
 # move to mon1
-"$MSG_BIN" move_mon next >/dev/null 2>&1; sleep 0.5
-TL="$(tree | tree_lines)"
+xdotool key super+shift+Tab >/dev/null 2>&1; sleep 0.5
+TL="$(tree_lines)"
 AROW="$(echo "$TL" | awk -v i="$A" '$1==i')"
 AMON="$(echo "$AROW" | awk '{print $2}')"
 AX=$(echo "$AROW" | awk '{print $5}'); AY=$(echo "$AROW" | awk '{print $6}')
@@ -246,8 +222,8 @@ echo; echo "########## S2 Fullscreen ribbon clipping (clip to own monitor) #####
 for m in 0 1; do
     setmon "$m"; sleep 0.2
     B="$(spawn_win "R6_FS$m")"; focus_win "$B"; sleep 0.4
-    "$MSG_BIN" toggle_fullscreen >/dev/null 2>&1; sleep 0.5
-    TL="$(tree | tree_lines)"; ROW="$(echo "$TL" | awk -v i="$B" '$1==i')"
+    xdotool key super+shift+f >/dev/null 2>&1; sleep 0.5
+    TL="$(tree_lines)"; ROW="$(echo "$TL" | awk -v i="$B" '$1==i')"
     FS="$(echo "$ROW" | awk '{print $3}')"
     BX=$(echo "$ROW" | awk '{print $5}'); BY=$(echo "$ROW" | awk '{print $6}')
     BW=$(echo "$ROW" | awk '{print $7}'); BH=$(echo "$ROW" | awk '{print $8}')
@@ -256,7 +232,7 @@ for m in 0 1; do
     else
         bad "S2 mon$m: fullscreen geom ${BW}x${BH}@${BX},${BY} fs=$FS NOT within mon$m"
     fi
-    "$MSG_BIN" toggle_fullscreen >/dev/null 2>&1; sleep 0.3   # unfullscreen
+    xdotool key super+shift+f >/dev/null 2>&1; sleep 0.3   # unfullscreen
 done
 
 # ══════════════════════════════════════════════════════════════════════════════
@@ -266,8 +242,8 @@ echo; echo "########## S3 Maximize ownership (presented_maximize) ##########"
 for m in 0 1; do
     setmon "$m"; sleep 0.2
     C="$(spawn_win "R6_MX$m")"; focus_win "$C"; sleep 0.4
-    "$MSG_BIN" toggle_maximize >/dev/null 2>&1; sleep 0.5
-    TL="$(tree | tree_lines)"
+    xdotool key super+shift+m >/dev/null 2>&1; sleep 0.5
+    TL="$(tree_lines)"
     # count maximized + list their monitors
     MXLIST="$(echo "$TL" | awk '$4==1{print $2}')"
     CMON="$(echo "$TL" | awk -v i="$C" '$1==i{print $2}')"
@@ -280,7 +256,7 @@ for m in 0 1; do
     else
         bad "S3 mon$m: C mx=$CMX mon=$CMON geom ${CW}x${CH}@${CX},${CY} (maximized total=$NMX)"
     fi
-    "$MSG_BIN" toggle_maximize >/dev/null 2>&1; sleep 0.3
+    xdotool key super+shift+m >/dev/null 2>&1; sleep 0.3
 done
 
 # ══════════════════════════════════════════════════════════════════════════════
@@ -289,21 +265,20 @@ done
 echo; echo "########## S4 WorkspaceSwitch (per-monitor active_ws) ##########"
 for m in 0 1; do
     setmon "$m"; sleep 0.2
-    "$MSG_BIN" msg view 2 >/dev/null || { bad "S4 mon$m: view 2 dispatch failed"; exit 1; }
+    xdotool key super+2 >/dev/null || { bad "S4 mon$m: view 2 dispatch failed"; exit 1; }
     sleep 0.3
     D="$(spawn_win "R6_WS${m}2")"; sleep 0.4
-    TL="$(tree | tree_lines)"; ROW="$(echo "$TL" | awk -v i="$D" '$1==i')"
+    TL="$(tree_lines)"; ROW="$(echo "$TL" | awk -v i="$D" '$1==i')"
     DMON="$(echo "$ROW" | awk '{print $2}')"
-    DWS="$(echo "$ROW" | awk '{print $9}')"   # title carries ws tag? use tree monitor+aw
-    DAWS="$(state | python3 -c "import sys,json;print(json.load(sys.stdin)['monitors'][$m]['active_ws'])")"
+    DAWS="$(xdotool get_desktop)"
     if [ "$DMON" = "$m" ] && [ "$DAWS" = "1" ]; then
         ok "S4 mon$m: spawned on active workspace 2 (index 1), window landed on mon$m"
     else
         bad "S4 mon$m: win mon=$DMON active_ws=$DAWS (expected mon$m, ws1)"
     fi
-    "$MSG_BIN" msg view 1 >/dev/null || { bad "S4 mon$m: view 1 dispatch failed"; exit 1; }
+    xdotool key super+1 >/dev/null || { bad "S4 mon$m: view 1 dispatch failed"; exit 1; }
     sleep 0.3
-    DAWS0="$(state | python3 -c "import sys,json;print(json.load(sys.stdin)['monitors'][$m]['active_ws'])")"
+    DAWS0="$(xdotool get_desktop)"
     [ "$DAWS0" = "0" ] && ok "S4 mon$m: switched back to workspace 1 (index 0)" || bad "S4 mon$m: back-switch active_ws=$DAWS0"
 done
 
@@ -312,7 +287,7 @@ done
 # ══════════════════════════════════════════════════════════════════════════════
 echo; echo "########## S5 Destroy ##########"
 kill_all; sleep 0.5
-REMAIN="$(tree | tree_lines | wc -l)"
+REMAIN="$(tree_lines | wc -l)"
 if [ "$REMAIN" -eq 0 ] && kill -0 "$MAV_PID" 2>/dev/null; then
     ok "S5 Destroy: all clients gone ($REMAIN), maverick still alive"
 else
@@ -334,7 +309,7 @@ click_until() {            # $1=target_hex $2=x $3=y
 for m in 0 1; do
     setmon "$m"; sleep 0.2
     A2="$(spawn_win "R6_PF${m}_A")"; focus_win "$A2"; sleep 0.4
-    "$MSG_BIN" toggle_fullscreen >/dev/null 2>&1; sleep 0.5
+    xdotool key super+shift+f >/dev/null 2>&1; sleep 0.5
     # spawn background window behind the overlay
     B2="$(spawn_win "R6_PF${m}_B")"; sleep 0.8
     HEXA="$(hexid "$A2")"; HEXB="$(hexid "$B2")"

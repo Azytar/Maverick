@@ -93,128 +93,6 @@ const TEST_DEFAULT_FEATURES: Step = Step {
     args: &["test", "--workspace", "--all-targets", "--locked"],
 };
 
-const CLIENT_CHECK: Step = Step {
-    label: "independent client check",
-    program: "cargo",
-    args: &[
-        "check",
-        "--manifest-path",
-        "maverickctl/Cargo.toml",
-        "--workspace",
-        "--all-targets",
-        "--all-features",
-        "--locked",
-    ],
-};
-const CLIENT_FMT: Step = Step {
-    label: "independent client format",
-    program: "cargo",
-    args: &[
-        "fmt",
-        "--manifest-path",
-        "maverickctl/Cargo.toml",
-        "--all",
-        "--",
-        "--check",
-    ],
-};
-const CLIENT_CLIPPY: Step = Step {
-    label: "independent client clippy",
-    program: "cargo",
-    args: &[
-        "clippy",
-        "--manifest-path",
-        "maverickctl/Cargo.toml",
-        "--workspace",
-        "--all-targets",
-        "--all-features",
-        "--locked",
-        "--",
-        "-D",
-        "warnings",
-    ],
-};
-const CLIENT_TEST: Step = Step {
-    label: "independent client tests",
-    program: "cargo",
-    args: &[
-        "test",
-        "--manifest-path",
-        "maverickctl/Cargo.toml",
-        "--workspace",
-        "--all-targets",
-        "--all-features",
-        "--locked",
-    ],
-};
-const CLIENT_RELEASE: Step = Step {
-    label: "independent client release",
-    program: "cargo",
-    args: &[
-        "build",
-        "--release",
-        "--manifest-path",
-        "maverickctl/Cargo.toml",
-        "--target-dir",
-        "target",
-        "--locked",
-    ],
-};
-
-const MINIMAL_CLIPPY: Step = Step {
-    label: "isolated Minimal clippy",
-    program: "cargo",
-    args: &[
-        "clippy",
-        "-p",
-        "maverick",
-        "--all-targets",
-        "--no-default-features",
-        "--locked",
-        "--",
-        "-D",
-        "warnings",
-    ],
-};
-const MINIMAL_TEST: Step = Step {
-    label: "isolated Minimal tests",
-    program: "cargo",
-    args: &[
-        "test",
-        "-p",
-        "maverick",
-        "--all-targets",
-        "--no-default-features",
-        "--locked",
-    ],
-};
-const MINIMAL_API: Step = Step {
-    label: "Minimal control API exclusion",
-    program: "cargo",
-    args: &[
-        "test",
-        "-p",
-        "maverick-sys",
-        "--doc",
-        "--no-default-features",
-        "--locked",
-    ],
-};
-const MINIMAL_RELEASE: Step = Step {
-    label: "Minimal release build",
-    program: "cargo",
-    args: &[
-        "build",
-        "--release",
-        "-p",
-        "maverick",
-        "--no-default-features",
-        "--target-dir",
-        "target/minimal",
-        "--locked",
-    ],
-};
-
 const X11_STEPS: &[Step] = &[
     Step {
         label: "stacking startup contracts",
@@ -230,21 +108,6 @@ const X11_STEPS: &[Step] = &[
         label: "shell harness isolation",
         program: "python3",
         args: &["tests/harness-isolation.py"],
-    },
-    Step {
-        label: "session teardown",
-        program: "python3",
-        args: &["tests/session-teardown.py"],
-    },
-    Step {
-        label: "session teardown (exec client)",
-        program: "python3",
-        args: &["tests/session-teardown.py", "--exec-client"],
-    },
-    Step {
-        label: "session teardown (stale group)",
-        program: "python3",
-        args: &["tests/session-teardown.py", "--stale-group"],
     },
     Step {
         label: "live configuration reload",
@@ -308,8 +171,6 @@ const X11_STEPS: &[Step] = &[
             "tests/xvfb-input-hint.py",
             "--wm",
             "target/release/maverick",
-            "--ctl",
-            "target/release/maverickctl",
             "--sanitize",
         ],
     },
@@ -428,15 +289,7 @@ const FOCUS_X11_STEPS: &[Step] = &[
 const RELEASE: Step = Step {
     label: "release build",
     program: "cargo",
-    args: &[
-        "build",
-        "--release",
-        "-p",
-        "maverick",
-        "--features",
-        "maverick/control-ipc",
-        "--locked",
-    ],
+    args: &["build", "--release", "-p", "maverick", "--locked"],
 };
 
 fn main() -> ExitCode {
@@ -472,28 +325,11 @@ fn run() -> Result<(), String> {
             CLIPPY_DEFAULT_FEATURES,
             TEST_ALL_FEATURES,
             TEST_DEFAULT_FEATURES,
-            MINIMAL_CLIPPY,
-            MINIMAL_TEST,
-            MINIMAL_API,
-            CLIENT_FMT,
-            CLIENT_CHECK,
-            CLIENT_CLIPPY,
-            CLIENT_TEST,
         ]),
-        Task::Fmt => run_steps(&[FMT, CLIENT_FMT]),
-        Task::Clippy => run_steps(&[
-            CLIPPY,
-            CLIPPY_DEFAULT_FEATURES,
-            MINIMAL_CLIPPY,
-            CLIENT_CLIPPY,
-        ]),
-        Task::Test => run_steps(&[
-            TEST_ALL_FEATURES,
-            TEST_DEFAULT_FEATURES,
-            MINIMAL_TEST,
-            CLIENT_TEST,
-        ]),
-        Task::Release => run_steps(&[MINIMAL_RELEASE, RELEASE, CLIENT_RELEASE]),
+        Task::Fmt => run_steps(&[FMT]),
+        Task::Clippy => run_steps(&[CLIPPY, CLIPPY_DEFAULT_FEATURES]),
+        Task::Test => run_steps(&[TEST_ALL_FEATURES, TEST_DEFAULT_FEATURES]),
+        Task::Release => run_steps(&[RELEASE]),
         Task::X11 => {
             run_steps(X11_STEPS)?;
             run_steps(FOCUS_X11_STEPS)
@@ -533,7 +369,7 @@ fn run_steps(steps: &[Step]) -> Result<(), String> {
 
 fn print_help() {
     println!(
-        "maverick-xtask\n\n         Usage:\n  cargo run -p maverick-xtask -- <task>\n\n         Tasks:\n           check    Run format, workspace check, clippy and both test configurations\n           fmt      Run cargo fmt --check\n           clippy   Run both feature configurations with warnings denied\n           test     Run all-features and default-features workspace tests\n           release  Build the release maverick and maverickctl binaries\n           x11      Run the existing isolated X11 regression campaign\n           help     Show this help"
+        "maverick-xtask\n\n         Usage:\n  cargo run -p maverick-xtask -- <task>\n\n         Tasks:\n           check    Run format, workspace check, clippy and both test configurations\n           fmt      Run cargo fmt --check\n           clippy   Run both feature configurations with warnings denied\n           test     Run all-features and default-features workspace tests\n           release  Build the release maverick binary\n           x11      Run the existing isolated X11 regression campaign\n           help     Show this help"
     );
 }
 

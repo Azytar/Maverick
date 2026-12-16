@@ -46,7 +46,7 @@ impl Engine {
     }
 
     /// Subscribe a handler to domain events. This is the seam where bars,
-    /// the IPC hub, hooks, and tests observe what changed — without knowing
+    /// hooks and tests observe what changed — without knowing
     /// which command caused it.
     pub fn subscribe(&mut self, handler: Box<dyn EventHandler>) {
         self.bus.subscribe(handler);
@@ -81,17 +81,6 @@ impl Engine {
     ///   * then the safety net's `FocusWindow`, which is itself
     ///     state-changing — the sink writes `sel_mon`, `mon.focused` and
     ///     `presented_maximize` when it applies it;
-    ///   * then exactly one `PublishIpcState`, last.
-    ///
-    /// `PublishIpcState` publishes "the state represented by all effects
-    /// generated for this command": the backend reads `state_json(&state, &cfg)`
-    /// at the moment it drains the effect (`WindowManager::publish_state`), so a
-    /// publish placed before the remaining effects would hand every observer a
-    /// snapshot of an intermediate focus or workspace state that the very same
-    /// command is about to replace. It is emitted only when this command
-    /// generated at least one effect: a command that was absorbed outright
-    /// changed nothing there is to publish, and `publish_state` is in any case
-    /// opportunistic — it drops a snapshot identical to the last one it sent.
     ///
     /// Safety net: before returning, resolves any `pending_focus` whose overlay
     /// owner is no longer presented via `reconcile_pending_focus_after_transition`
@@ -120,28 +109,13 @@ impl Engine {
                 effects.push(Effect::FocusWindow(Some(w)));
             }
         }
-        // Ensure sync IPC subscribers get a fresh snapshot of the state this
-        // command's effects just produced. Appended last, and only for a command
-        // that actually produced something — see the contract above.
-        #[cfg(any(feature = "control-ipc", test))]
-        if !effects.is_empty() && !effects.iter().any(|e| matches!(e, Effect::PublishIpcState)) {
-            effects.push(Effect::PublishIpcState);
-        }
         #[cfg(debug_assertions)]
         self.state.assert_invariants();
         effects
     }
 
-    /// Execute a batch of commands as ONE transaction. This is the answer to
-    /// "macro publishes 50 times": N commands here coalesce into a single
-    /// state publish, no matter how many mutate state or fire events.
     ///
-    /// The effect ordering is the one [`Self::execute`] documents: every
-    /// command's effects in order, then the safety net's `FocusWindow`, then
-    /// exactly one `PublishIpcState` last. A transaction that mutated nothing —
-    /// no effects, no events, no deferral resolved — publishes nothing at all.
-    ///
-    /// Safety net: same `pending_focus` reconciliation as `execute` — after all
+    /// Execute a batch in order. Safety net: same `pending_focus` reconciliation as `execute` — after all
     /// commands have run and events have been published, any orphaned
     /// `pending_focus` (owner no longer presented) is resolved and a
     /// `FocusWindow` appended if needed, before `assert_invariants`.
@@ -177,21 +151,7 @@ impl Engine {
                 .any(|e| matches!(e, Effect::FocusWindow(Some(_))))
             {
                 all.push(Effect::FocusWindow(Some(w)));
-                // The safety net installed a focus that no other effect in this
-                // transaction carries, so it is what "something changed" now
-                // means: a transaction that fired no event and emitted no effects
-                // of its own is still dirty, and its publish is what carries that
-                // focus to observers.
             }
-        }
-        // A transaction that changed nothing publishes nothing; otherwise the
-        // single publish is appended last, so it carries the state of every
-        // effect above.
-        #[cfg(any(feature = "control-ipc", test))]
-        if (!all.is_empty() || !events.is_empty())
-            && !all.iter().any(|e| matches!(e, Effect::PublishIpcState))
-        {
-            all.push(Effect::PublishIpcState);
         }
         #[cfg(debug_assertions)]
         self.state.assert_invariants();
@@ -199,8 +159,8 @@ impl Engine {
     }
 
     /// Canonical wire adapter: converts the serializable `Action` vocabulary
-    /// (keymap, `maverickctl dispatch`, TOML) into typed commands. This is the
-    /// single place that maps a wire action to a command — there is no second
+    /// (keymap, X11 lifecycle requests) into typed commands. This is the
+    /// single place that maps an action to a command — there is no second
     /// imperative path. Domain logic lives in the commands; the adapter only
     /// resolves the focused window when an action needs one.
     pub fn dispatch(&mut self, action: Action) -> Vec<Effect> {

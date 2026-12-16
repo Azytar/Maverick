@@ -36,7 +36,6 @@ def main():
     parser.add_argument("--common", type=Path, default=ROOT / "tests/common.sh")
     parser.add_argument("--matrix", type=Path, default=ROOT / "tests/compat-matrix.sh")
     parser.add_argument("--wm", type=Path, default=ROOT / "target/release/maverick")
-    parser.add_argument("--ctl", type=Path, default=ROOT / "target/release/maverickctl")
     args = parser.parse_args()
     processes, owned_pids = [], []
     with tempfile.TemporaryDirectory(prefix="mhi-", dir="/tmp") as directory:
@@ -45,9 +44,7 @@ def main():
         tools = directory / "bin"
         tools.mkdir()
         attempts = directory / "global-signals"
-        control_log = directory / "control.jsonl"
-        env.update(HARNESS_GLOBAL_LOG=str(attempts), HARNESS_CONTROL_LOG=str(control_log),
-                   HARNESS_REAL_CTL=str(args.ctl.resolve()),
+        env.update(HARNESS_GLOBAL_LOG=str(attempts),
                    HARNESS_REAL_XPROP=shutil.which("xprop") or "xprop",
                    HARNESS_REAL_XVFB=shutil.which("Xvfb") or "Xvfb",
                    MAVERICK_BIN=str(args.wm.resolve()))
@@ -62,13 +59,6 @@ def main():
             tool(name, 'import os,sys\nfrom pathlib import Path\n'
                  'with Path(os.environ["HARNESS_GLOBAL_LOG"]).open("a") as log:\n'
                  ' log.write(repr(sys.argv)+"\\n")\n')
-        ctl = tool("ctl", '''import os,sys,json
-with open(os.environ["HARNESS_CONTROL_LOG"], "a") as log:
- log.write(json.dumps(sys.argv[1:])+"\\n")
-if os.environ.get("HARNESS_DROP_QUIT") == "1" and "quit" in sys.argv:
- sys.exit(1)
-os.execv(os.environ["HARNESS_REAL_CTL"], [os.environ["HARNESS_REAL_CTL"], *sys.argv[1:]])
-''')
         # Exercise the actual shell lifecycle without requiring a host desktop.
         tool("Xephyr", '''import os,sys
 if os.environ.get("HARNESS_REFUSE_SERVER") == "1": sys.exit(12)
@@ -87,7 +77,7 @@ if os.environ.get("HARNESS_REFUSE_SERVER") == "1": sys.exit(0)
 os.execv(os.environ["HARNESS_REAL_XPROP"], ["xprop", *sys.argv[1:]])
 ''')
         unavailable_wm = tool("unavailable-wm", "raise SystemExit(17)\n")
-        env.update(PATH=str(tools) + os.pathsep + env["PATH"], MAVERICK_CTL=str(ctl))
+        env.update(PATH=str(tools) + os.pathsep + env["PATH"])
 
         # This probe is safe even against the old harness: global-kill tools
         # only record requests, and no child PIDs have been registered.
@@ -119,14 +109,14 @@ os.execv(os.environ["HARNESS_REAL_XPROP"], ["xprop", *sys.argv[1:]])
                 outside_env["DISPLAY"] = ":" + server.stdout.readline().strip()
                 outside_lock = Path(f"/tmp/.X{outside_env['DISPLAY'][1:]}-lock")
                 outside_lock_bytes = outside_lock.read_bytes() if outside_lock.exists() else None
-                wm = subprocess.Popen([str(args.wm), "--session-id", "outside-test", "--config", str(config)],
+                wm = subprocess.Popen([str(args.wm), "--config", str(config)],
                                       env=outside_env, stdout=log, stderr=log)
                 processes.append(wm)
 
                 def outside_answers():
-                    result = subprocess.run([str(args.ctl), "query", "inspect", "--session", "outside-test"],
+                    result = subprocess.run(["xprop", "-root", "_NET_SUPPORTING_WM_CHECK"],
                                             env=outside_env, capture_output=True, text=True, timeout=3)
-                    return result.returncode == 0 and json.loads(result.stdout)["windows"]["total"] == 0
+                    return result.returncode == 0 and "window id #" in result.stdout
 
                 wait_for(outside_answers)
                 env.update(outside_env)
@@ -139,6 +129,7 @@ if mav_track "$FOREIGN_PID"; then echo "registered foreign PID" >&2; exit 1; fi
 mav_stop "$FOREIGN_PID"
 server=$(start_xephyr "$2" 800 600)
 wm=$(mav_launch "$2")
+if [ "$HARNESS_STOP_WM" = 1 ]; then kill -STOP "$wm"; fi
 child=$(sleep 60 >/dev/null 2>&1 & p=$!; mav_track "$p"; echo "$p")
 sleep 60 >/dev/null 2>&1 & stale=$!
 mav_track "$stale"
@@ -153,7 +144,7 @@ mav_cleanup
                     display = next(f":{n}" for n in range(200, 600)
                                    if not Path(f"/tmp/.X{n}-lock").exists()
                                    and not Path(f"/tmp/.X11-unix/X{n}").exists())
-                    env["HARNESS_DROP_QUIT"] = drop
+                    env["HARNESS_STOP_WM"] = drop
                     result = subprocess.run(["bash", "-c", script, "harness", str(args.common.resolve()), display],
                                             env=env, capture_output=True, text=True, timeout=25)
                     print(result.stderr, end="")
@@ -169,7 +160,7 @@ mav_cleanup
                     assert wm.poll() is None and server.poll() is None and outside_answers()
                     assert marker.read_text() == "live desktop state\n"
                     assert (outside_lock.read_bytes() if outside_lock.exists() else None) == outside_lock_bytes
-                    print(f"PASS: owned cleanup (IPC failure={drop}) preserves a live foreign WM and stale PID", flush=True)
+                    print(f"PASS: owned cleanup (WM stopped={drop}) preserves a live foreign WM and stale PID", flush=True)
                     os.kill(stale_pid, 15)
 
                 # An occupied display must fail before launching a WM on it.
@@ -190,12 +181,8 @@ if mav_launch "$2"; then exit 1; fi
                 assert result.returncode == 0, result.stdout + result.stderr
                 assert not Path(f"/tmp/.X{display[1:]}-lock").exists(), "failed child left its owned lock"
                 assert (outside_lock.read_bytes() if outside_lock.exists() else None) == outside_lock_bytes
-                calls = [json.loads(line) for line in control_log.read_text().splitlines()]
-                quits = [call for call in calls if "quit" in call]
-                assert len(quits) == 2 and all("--session" in call and "--yes" in call for call in quits), quits
-                assert all("outside-test" not in call for call in calls), calls
                 assert not attempts.exists(), "a global signal request escaped the lifecycle checks"
-                print("PASS: quit targets private sessions; failed children clean only their own locks; occupied displays are refused", flush=True)
+                print("PASS: cleanup targets private processes; failed children clean only their own locks; occupied displays are refused", flush=True)
 
                 matrix_env = env.copy()
                 matrix_env.update(HARNESS_REFUSE_SERVER="1", MAVERICK_BIN=str(unavailable_wm),

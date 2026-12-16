@@ -32,7 +32,6 @@ SCREEN_W=1920
 SCREEN_H=1080
 XEPHYR_DISPLAY=":99"
 MAVERICK_BIN="${MAVERICK_BIN:-./target/release/maverick}"
-MAVERICK_MSG="${MAVERICK_MSG:-./target/debug/maverickctl}"
 CONFIG="${CONFIG:-./tests/xephyr-config.toml}"
 LOG="$(mktemp -t maverick-xephyr.XXXXXX.log)"
 PASS=0
@@ -261,15 +260,11 @@ if command -v xterm >/dev/null 2>&1; then
     if [ "$ACT" != "$THEX" ]; then
         bad "viewport zoom: focus never landed on T (active=$ACT, want $THEX) — key would hit the wrong window"
     else
-        # Drive the zoom via IPC, NOT via xdotool keys: XTEST through a nested
-        # Xephyr on a live host produces phantom autorepeats (40ms cadence long
-        # after release), which the WM dutifully dispatches — making key-driven
-        # zoom counts nondeterministic. IPC gives exactly one step per command.
         # Round-trip: zoom in, then back out, must restore the exact geometry.
-        "$MAVERICK_MSG" msg "viewport_zoom 0.2" >/dev/null 2>&1
+        xdotool key --clearmodifiers super+equal >/dev/null 2>&1
         sleep 0.8
         read -r W1 _ < <(xwininfo -id "$T" 2>/dev/null | awk '/Width:/{print $2}')
-        "$MAVERICK_MSG" msg "viewport_zoom -0.2" >/dev/null 2>&1
+        xdotool key --clearmodifiers super+minus >/dev/null 2>&1
         sleep 0.8
         read -r W2 _ < <(xwininfo -id "$T" 2>/dev/null | awk '/Width:/{print $2}')
         if [ "${W1:-0}" -ne "${W0:-0}" ] && [ "${W2:-0}" -eq "${W0:-0}" ]; then

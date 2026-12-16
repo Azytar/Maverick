@@ -235,26 +235,6 @@ impl WindowManager {
         Ok(())
     }
 
-    /// Read the root window's `WM_NAME` into `state.status`. External bars
-    /// (polybar, waybar, …) and `maverickctl state`/`subscribe` consume this
-    /// through IPC, so an external bar has a status source without having to
-    /// parse `xsetroot` output.
-    pub(super) fn update_status(&mut self) -> Result<(), Box<dyn std::error::Error>> {
-        let prop = self
-            .conn
-            .get_property(
-                false,
-                self.root,
-                AtomEnum::WM_NAME,
-                AtomEnum::STRING,
-                0,
-                256,
-            )?
-            .reply()?;
-        self.engine.state.status = String::from_utf8_lossy(&prop.value).into_owned();
-        Ok(())
-    }
-
     /// Drain the deferred `_NET_CLIENT_LIST` update. Set on manage/unmanage and
     /// flushed at settled boundaries in `run_once`, before it can wait.
     /// A call with no dirty state emits no requests.

@@ -156,7 +156,7 @@ pub(super) fn enabled() -> bool {
 pub(super) fn record(event: &'static str, args: fmt::Arguments<'_>) {
     BUFFER.with(|slot| {
         let mut slot = slot.borrow_mut();
-        // A thread that never ran `init` (the control-socket thread) has no
+        // A thread that never ran `init` has no
         // buffer and records nothing.
         let Some(buffer) = slot.as_mut() else { return };
         // Past the cap, drop the record instead of overwriting: the tail is what

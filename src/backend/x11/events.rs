@@ -580,10 +580,6 @@ impl WindowManager {
             }
             return Ok(());
         }
-        if e.window == self.root && e.atom == u32::from(AtomEnum::WM_NAME) {
-            self.update_status()?;
-            return Ok(());
-        }
         // `WM_PROTOCOLS` changed (or was cleared): drop the cached list so the
         // next `has_protocol` re-reads it. Before the DELETE guard, since a
         // removed property is a change too.
@@ -687,6 +683,14 @@ impl WindowManager {
         &mut self,
         e: ClientMessageEvent,
     ) -> Result<(), Box<dyn std::error::Error>> {
+        if e.type_ == self.atoms.maverick_lifecycle {
+            if e.window == self.check_win && e.format == 32 && self.shutdown_deadline.is_none() {
+                if let Some(action) = lifecycle::decode(e.data.as_data32()) {
+                    self.do_action(action)?;
+                }
+            }
+            return Ok(());
+        }
         if e.type_ == self.atoms.net_wm_state {
             let data = e.data.as_data32();
             let action = data[0];
@@ -802,8 +806,6 @@ impl WindowManager {
                 }
                 if changed {
                     self.write_net_wm_state(e.window);
-                    #[cfg(feature = "control-ipc")]
-                    self.publish_state();
                 }
             }
         } else if e.type_ == self.atoms.net_current_desktop {

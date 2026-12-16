@@ -19,12 +19,8 @@ BIN_DIR="$APP_DIR/tests"
 cd "$APP_DIR"
 
 MAVERICK_BIN="${MAVERICK_BIN:-./target/debug/maverick}"
-MAVERICK_CTL="${MAVERICK_CTL:-./target/debug/maverickctl}"
-MAVERICK_MSG="${MAVERICK_MSG:-./target/debug/maverickctl}"
 MAV_TEST_HOST_DISPLAY="${DISPLAY:-}"
 
-# Short, explicit XDG_RUNTIME_DIR so the control-socket path stays under
-# SUN_LEN (the default can be too long in some sandboxes).
 source "$(dirname "${BASH_SOURCE[0]}")/private-env.sh"
 mkdir -p "$MAV_TEST_RUNTIME/pids"
 
@@ -81,10 +77,8 @@ mav_cleanup() {
         pid="${record##*/}"
         mav_owned "$pid" || continue
         mapfile -t info <"$record"
-        if [ "${info[1]}" = wm ] && [ -n "${info[2]}" ]; then
-            env -u MAVERICK_INSTANCE -u MAVERICK_SESSION DISPLAY="${info[3]}" \
-                XDG_RUNTIME_DIR="${info[4]}" timeout 6 "$MAVERICK_CTL" \
-                quit --session "${info[2]}" --yes >/dev/null 2>&1 || true
+        if [ "${info[1]}" = wm ]; then
+            kill -TERM "$pid" 2>/dev/null || true
             mav_wait_exit "$pid" 4 || mav_stop "$pid"
         fi
     done
@@ -144,19 +138,16 @@ start_xephyr() {
 # ── start maverick on DISP with ARGS; echo its pid ───────────────────────────
 mav_launch() {
     local disp="$1"; shift
-    local server sid
+    local server
     { IFS= read -r server <"$MAV_TEST_RUNTIME/server-${disp#:}"; } 2>/dev/null || return 1
     mav_owned "$server" || return 1
-    sid="$(mktemp -d "$MAV_TEST_RUNTIME/test-XXXXXX")" || return 1
-    sid="${sid##*/}"
-    DISPLAY="$disp" "$MAVERICK_BIN" --session-id "$sid" "$@" >"/tmp/mav${disp}.log" 2>&1 &
+    DISPLAY="$disp" "$MAVERICK_BIN" "$@" >"/tmp/mav${disp}.log" 2>&1 &
     local pid=$!
-    mav_track "$pid" wm "$sid" "$disp" || return 1
+    mav_track "$pid" wm "" "$disp" || return 1
     local i=0
     while [ $i -lt 80 ]; do
-        # Query the WM thread, rather than waiting on the hub's startup cache.
         mav_owned "$pid" || break
-        if DISPLAY="$disp" "$MAVERICK_CTL" query tree --session "$sid" 2>/dev/null | grep -q '"monitors"'; then
+        if DISPLAY="$disp" xprop -root _NET_SUPPORTING_WM_CHECK 2>/dev/null | grep -q 'window id #' ; then
             echo "$pid"
             return 0
         fi
@@ -170,21 +161,14 @@ mav_launch() {
 # is a process (by pid) still alive?
 alive() { mav_process "$1" >/dev/null; }
 
-# count workspaces reported by `maverickctl state` on DISP
-ws_count() {
-    DISPLAY="$1" "$MAVERICK_CTL" state 2>/dev/null \
-        | python3 -c "import sys,json;d=json.load(sys.stdin);print(len(d['monitors'][0]['workspaces']))" 2>/dev/null
-}
 
-# count MANAGED clients reported by `maverickctl query tree` on DISP
-# (every managed window emits an "instance":"…" field in the per-window JSON).
-win_count() {
-    DISPLAY="$1" "$MAVERICK_CTL" query tree 2>/dev/null | grep -c '"instance":"'
-}
-
-# count fullscreen windows reported by `maverickctl query tree` on DISP
+ws_count() { DISPLAY="$1" xprop -root _NET_NUMBER_OF_DESKTOPS | awk '{print $NF}'; }
+managed_ids() { DISPLAY="$1" xprop -root _NET_CLIENT_LIST | grep -oE '0x[0-9a-fA-F]+'; }
+win_count() { managed_ids "$1" | wc -l; }
 fs_count() {
-    DISPLAY="$1" "$MAVERICK_CTL" query tree 2>/dev/null | grep -c '"fullscreen":true'
+    managed_ids "$1" | while read -r id; do
+        DISPLAY="$1" xprop -id "$id" _NET_WM_STATE
+    done | grep -c _NET_WM_STATE_FULLSCREEN
 }
 
 # wait up to $2 seconds for pid $1 to exit (0 = exited, 1 = still alive)

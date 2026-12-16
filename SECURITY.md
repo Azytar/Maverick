@@ -17,21 +17,11 @@ repository: everything except the vulnerability itself is public.
 
 ## What counts as a vulnerability
 
-Maverick is a per-user program that manages an X11 display, and it enforces a
-boundary between one local user's session and another's. A report is worth
-making when something crosses that boundary, or weakens it:
+Maverick trusts clients on its X display, including requests to reload or restart.
+Report failures that cross that boundary, for example:
 
-- Another local user reaching a session's control socket, identity record or log.
-- Bypassing the peer-credential check on the control socket.
 - An X display cookie being exposed — in a log, an error message, a JSON document
   or any other output.
-- A session's X server reachable by another user, or listening where it should
-  not be.
-- The display claim files under `/tmp` being used to make Maverick act on a path
-  it did not create, including through a symlink or a file planted by another
-  user.
-- A window or client gaining an unintended privilege: managing another user's
-  window, spoofing `_NET_WM_PID`, or influencing the claim files above.
 - Anything that lets input or a command reach a session that does not belong to
   the sender.
 
@@ -44,11 +34,10 @@ or a build failure.
 - Which Maverick version and commit: `maverick --version`, plus
   `git rev-parse --short HEAD` for a build from source.
 - Which local user and display, and whether the display was started by `startx`,
-  a display manager, or `maverickctl session`.
+  or a display manager.
 - The steps to reproduce, as commands where possible.
 - What you observed, and what you expected instead.
-- The relevant log. [docs/sessions.md](docs/sessions.md) documents the session
-  logs; `maverickctl logs <session>` reads a session's own log.
+- The relevant Maverick log.
 - Whether the issue needs two different local accounts to observe. If so, say
   what each account attempted.
 

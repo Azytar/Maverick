@@ -1530,8 +1530,6 @@ impl WindowManager {
             from: Some(from),
             to: Some(to),
         });
-        #[cfg(feature = "control-ipc")]
-        self.publish_state();
         #[cfg(debug_assertions)]
         self.engine.state.assert_invariants();
         trace!("client_focus_accepted", "from={from:#x} to={to:#x}");

@@ -438,7 +438,6 @@ mod tests {
         for &win in original.clients.keys() {
             let mut client = Client::new(win, 0, fresh.monitors[0].ws().id);
             client.name = "fresh X11 title".into();
-            client.pid = Some(42);
             snapshot.restore_client(&mut client);
             fresh.clients.insert(win, client);
         }
@@ -460,7 +459,6 @@ mod tests {
             original.clients[&1].fs_snapshot
         );
         assert_eq!(fresh.clients[&3].name, "fresh X11 title");
-        assert_eq!(fresh.clients[&3].pid, Some(42));
         assert_eq!(fresh.monitors[0].create_view().get(), 3);
     }
 

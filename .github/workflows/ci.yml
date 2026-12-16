@@ -27,13 +27,6 @@ jobs:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
-      - name: Checkout pinned independent client
-        uses: actions/checkout@v4
-        with:
-          repository: Azytar/maverickctl
-          ref: 60ca498354643bac7b8a7b47b0e20e44692a5e39
-          path: maverickctl
-          persist-credentials: false
       - uses: dtolnay/rust-toolchain@stable
         with:
           toolchain: '1.85.0'
@@ -48,7 +41,6 @@ jobs:
         run: |
           cargo check --workspace --all-targets --all-features --locked
           cargo check -p maverick --all-targets --no-default-features --locked
-          cargo check --manifest-path maverickctl/Cargo.toml --workspace --all-targets --all-features --locked
 
   # The WM and its runtime libraries live in the workspace. Lint + test them
   # together so the dev loop is covered.
@@ -57,13 +49,6 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - name: Checkout pinned independent client
-        uses: actions/checkout@v4
-        with:
-          repository: Azytar/maverickctl
-          ref: 60ca498354643bac7b8a7b47b0e20e44692a5e39
-          path: maverickctl
-          persist-credentials: false
       - uses: dtolnay/rust-toolchain@stable
         with:
           components: clippy, rustfmt
@@ -104,13 +89,6 @@ jobs:
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
-      - name: Checkout pinned independent client
-        uses: actions/checkout@v4
-        with:
-          repository: Azytar/maverickctl
-          ref: 60ca498354643bac7b8a7b47b0e20e44692a5e39
-          path: maverickctl
-          persist-credentials: false
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
       - name: Install X11 test and development dependencies
@@ -135,11 +113,8 @@ jobs:
         # that profile: it is the one `installer/install.sh` produces and
         # installs. A debug build is not the artifact that ships, and the gate
         # must not pass against it instead.
-        # Build Minimal in target/minimal and explicit control-ipc in target,
-        # so the client-independent suite can verify both compiled variants.
         run: cargo run -p maverick-xtask --locked -- release
       - name: X11 regression campaign
-        # Retain main's Python/C X11 oracles with the pinned independent client.
         run: cargo run -p maverick-xtask --locked -- x11
       - name: Preserve C probe evidence
         if: always()

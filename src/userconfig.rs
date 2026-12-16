@@ -1108,7 +1108,7 @@ fn apply_colors(cfg: &mut Cfg, colors: ColorsCfg, _diag: &mut Diagnostics) {
 }
 
 /// Force the runtime View-name vector to be exactly `view_count` long: surplus
-/// names are dropped and missing ones are auto-numbered, so bar/IPC consumers
+/// names are dropped and missing ones are auto-numbered, so bars
 /// can index it without a range check.
 fn normalize_view_names(cfg: &mut Cfg) {
     cfg.tag_names.truncate(cfg.n_tags);
@@ -1482,12 +1482,6 @@ fn keybind_from_str(input: &str) -> Option<(u16, u32)> {
 }
 
 /// Parse the TOML action vocabulary (`spawn:...`, `focus:left`, `view:2`, …).
-///
-/// Delegates to the single shared vocabulary in `core::action` (the same one
-/// the IPC channel uses), so a new action is available in both places and the
-/// two cannot diverge. The TOML form is colon separated (`focus:left`); the IPC
-/// form is dash/space separated (`focus-left`) — both resolve to the same
-/// `Action`.
 pub fn action_from_str(input: &str) -> Option<Action> {
     crate::core::action::parse(input)
 }
@@ -2576,13 +2570,6 @@ commands = [["picom"], ["polybar", "main"]]
             Some(&(sup_shift, q, Action::Quit)),
             "example config must quit natively"
         );
-        assert!(
-            !cfg.keybinds.iter().any(|(_, _, a)| matches!(
-                a,
-                Action::Spawn(cmd) if cmd.iter().any(|c| c == "maverickctl")
-            )),
-            "example config must not shell out to maverickctl"
-        );
     }
 
     #[test]
@@ -2602,16 +2589,7 @@ commands = [["picom"], ["polybar", "main"]]
         let user = parse_user(&bindings, &mut diag).expect("keybinding examples parse");
         let cfg = merge_config(compiled_config(), user, &mut diag);
         assert!(diag.is_clean(), "{diag:?}");
-        let mut expected = default_config().keybinds;
-        // The sample intentionally omits the no-op layout selector.
-        let omitted = (
-            u16::from(ModMask::M4),
-            u32::from(b't'),
-            Action::SetLayout(crate::types::LayoutKind::Column),
-        );
-        assert!(expected.contains(&omitted));
-        expected.retain(|binding| binding != &omitted);
-        assert_eq!(cfg.keybinds, expected);
+        assert_eq!(cfg.keybinds, default_config().keybinds);
     }
 
     #[test]

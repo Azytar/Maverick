@@ -1,9 +1,8 @@
 //! Single source of truth for the *vocabulary* of actions — the canonical
-//! name of every `Action` variant, and one parser that both the TOML config
-//! and the IPC/`maverickctl` channels delegate to.
+//! name of every `Action` variant, and one parser used by the TOML config.
 //!
 //! Keeping the vocabulary in one place (and deriving `name()` via an exhaustive
-//! `match` over `Action`) is what keeps the two channels from drifting: a new
+//! `match` over `Action`) is what keeps the vocabulary complete: a new
 //! `Action` variant without a name here is a compile error, not a silently
 //! unreachable action.
 //!
@@ -133,10 +132,9 @@ fn dir_from(s: &str) -> Option<Dir> {
     }
 }
 
-/// Parse a window id as a control client writes it.
+/// Parse a window id in decimal or hexadecimal.
 ///
-/// Both spellings an id appears in are accepted: hexadecimal (`0x42003`, what
-/// `maverickctl window list` prints and what the EWMH conversation uses) and
+/// Both spellings an id appears in are accepted: hexadecimal (`0x42003`) and
 /// plain decimal. Nothing else is — a trailing word, an empty argument, a
 /// negative number all fail, because an id that parsed to *some* number would
 /// address a window the caller did not name.
@@ -174,10 +172,6 @@ fn parse_finite_f32(s: &str) -> Option<f32> {
 
 /// Parse a signed percentage, with or without the sign character a user types.
 ///
-/// `+10%`, `10`, `-5%` and `-5` all mean the same three things respectively;
-/// the trailing `%` is stripped rather than required because a control client
-/// that already rendered the number as a percentage should not have to
-/// reproduce the decoration.
 fn parse_percent(s: &str) -> Option<f32> {
     parse_finite_f32(s.trim().trim_end_matches('%').trim())
 }
@@ -212,20 +206,16 @@ fn split_verb_arg(input: &str) -> (&str, &str) {
     (input, "")
 }
 
-/// Parse an action name shared by both the TOML config (`focus:left`,
-/// `grow_col:-50`, `spawn:cmd`, …) and the IPC/control-socket channel
-/// (`focus-left`, `grow-col 40`, `spawn cmd`, …). All spellings resolve to the
-/// same `Action`. Returns `None` for unknown/invalid input (the caller logs and
-/// ignores it).
+/// Parse an action such as `focus:left` or `spawn:cmd`.
 pub fn parse(input: &str) -> Option<Action> {
     let input = input.trim();
     if input.is_empty() {
         return None;
     }
 
-    // Legacy fused IPC verbs: `focus-left`, `move-down`, `shrink-col N`. These
+    // Legacy fused verbs: `focus-left`, `move-down`, `shrink-col N`. These
     // predate the colon-separated TOML grammar and must keep parsing, so old
-    // `maverickctl` invocations and user scripts do not break. Each is
+    // configuration files do not break. Each is
     // equivalent to the canonical form below (`focus-left` == `focus:left`,
     // `shrink-col N` == `grow_col:-N`).
     if let Some(rest) = input.strip_prefix("focus-") {
@@ -270,10 +260,6 @@ pub fn parse(input: &str) -> Option<Action> {
         "toggle_fullscreen" => none_if_arg(has_arg, Action::ToggleFullscreen),
         "toggle_maximize" => none_if_arg(has_arg, Action::ToggleMaximize),
         "restore_layout" => none_if_arg(has_arg, Action::RestoreLayout),
-        // Window-targeted verbs. Not in the `ACTIONS` table: their target is
-        // resolved at dispatch time by whoever asks, so there is no fixed
-        // argument to put in a TOML keymap — they exist for the control
-        // channel, where the target is part of the request.
         "focus_window" => has_arg
             .then(|| parse_window_id(arg))
             .flatten()
@@ -425,10 +411,6 @@ mod tests {
         }
     }
 
-    /// A window id arrives from a control client in whichever spelling it was
-    /// printed in. Both must resolve to the same window, and everything else
-    /// must fail: an id that parsed to *some* number would address a window the
-    /// caller did not name.
     #[test]
     fn window_ids_parse_in_every_spelling_a_client_prints() {
         for text in ["0x42003", "0X42003", "270339"] {
@@ -480,8 +462,6 @@ mod tests {
         }
     }
 
-    /// A control client and a keybinding reach the same `Action`, so an alias
-    /// is a convenience, not a second behaviour.
     #[test]
     fn window_targeted_aliases_name_the_same_action() {
         for (alias, canonical) in [
@@ -557,7 +537,7 @@ mod tests {
     }
 
     #[test]
-    fn legacy_ipc_aliases_still_parse() {
+    fn legacy_action_aliases_still_parse() {
         assert!(matches!(
             parse("focus-left"),
             Some(Action::FocusDir(Dir::Left))
@@ -571,22 +551,22 @@ mod tests {
         assert_eq!(
             parse("focus-left"),
             parse("focus:left"),
-            "IPC focus-left must equal TOML focus:left"
+            "legacy focus-left must equal TOML focus:left"
         );
         assert_eq!(
             parse("move-up"),
             parse("move:up"),
-            "IPC move-up must equal TOML move:up"
+            "legacy move-up must equal TOML move:up"
         );
         assert_eq!(
             parse("shrink-col 50"),
             parse("grow_col:-50"),
-            "IPC shrink-col must equal TOML grow_col:-N"
+            "legacy shrink-col must equal TOML grow_col:-N"
         );
     }
 
     #[test]
-    fn toml_and_ipc_yeargent_same_results() {
+    fn alternate_spellings_give_same_results() {
         // A sample of the overlap between the two channels.
         assert_eq!(parse("view 3"), parse("view:3"));
         assert_eq!(parse("grow-col 40"), parse("grow_col:40"));

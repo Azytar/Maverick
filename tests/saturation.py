@@ -3,7 +3,7 @@
 
 Brings up an isolated Xephyr display, the WM, and N managed clients; drives
 synthetic XTEST input at a controlled rate; and samples the WM's CPU, RSS, FD
-count and control-plane round-trip latency throughout, before, during and after
+count and X11 property query latency throughout, before, during and after
 the burst.
 
 Three independent instrumentation channels are combined, each with an
@@ -31,13 +31,13 @@ constant-offset delta.
 Usage:
   saturation.py --scenario NAME --mode MODE --rate R --duration S
                 [--clients 6] [--out DIR] [--display :97]
-                [--wm PATH] [--ctl PATH] [--ring on|off] [--wire on|off]
+                [--wm PATH] [--ring on|off] [--wire on|off]
                 [--macro on|off] [--baseline-s 3] [--recovery-s 30]
 
   saturation.py --suite --out DIR          # the full scenario matrix
 
 Per scenario it writes DIR/NAME/:
-  samples.csv        250 ms sample series (cpu, rss, fds, ctl latency, x rtt)
+  samples.csv        250 ms sample series (cpu, rss, fds, ewmh latency, x rtt)
   summary.json       every measured number for the scenario
   ring.tsv           window-manager event-ring trace dump (if --ring on)
   wire.bin           raw X11 wire capture (if --wire on)
@@ -301,20 +301,17 @@ class Run:
             env["XWIRE_ONLY"] = "maverick"
         wlog = open(self.outdir / "wlog", "w")
         self.wm = self.spawn([self.args.wm], env=env, stdout=wlog, stderr=wlog)
-        # Readiness probe: `query tree` forces a round trip through the WM event
-        # loop. (`state` answers from a cached snapshot and returns {} on an idle
-        # WM, so it cannot be used to detect readiness.)
         deadline = time.monotonic() + 30
         while time.monotonic() < deadline:
-            r = self.popen([self.args.ctl, "query", "tree"], env=self.env())
-            if r.returncode == 0 and r.stdout.strip():
+            r = self.popen(["xprop", "-root", "_NET_SUPPORTING_WM_CHECK"], env=self.env())
+            if r.returncode == 0 and "window id #" in r.stdout:
                 return
             if self.wm.poll() is not None:
                 raise RuntimeError(
                     f"WM exited rc={self.wm.returncode}\n"
                     + (self.outdir / "wlog").read_text()[-2000:])
             time.sleep(0.1)
-        raise RuntimeError("WM never answered `query tree`")
+        raise RuntimeError("WM did not publish the EWMH client list")
 
     def start_clients(self, n):
         pids = []
@@ -325,13 +322,9 @@ class Run:
             pids.append(p)
         deadline = time.monotonic() + 30
         while time.monotonic() < deadline:
-            r = self.popen([self.args.ctl, "query", "tree"], env=self.env())
+            r = self.popen(["xprop", "-root", "_NET_CLIENT_LIST"], env=self.env())
             if r.returncode == 0:
-                try:
-                    tree = json.loads(r.stdout)
-                except json.JSONDecodeError:
-                    tree = None
-                n_managed = count_tree(tree)
+                n_managed = len(re.findall(r"0x[0-9a-fA-F]+", r.stdout))
                 if n_managed >= n:
                     return pids, n_managed
             time.sleep(0.2)
@@ -361,10 +354,10 @@ class Run:
         except Exception:
             return None
 
-    def probe_ctl(self, timeout=30):
+    def probe_ewmh(self, timeout=30):
         t0 = time.monotonic()
         try:
-            r = subprocess.run([self.args.ctl, "query", "tree"], env=self.env(),
+            r = subprocess.run(["xprop", "-root", "_NET_CLIENT_LIST"], env=self.env(),
                                capture_output=True, text=True, timeout=timeout)
         except subprocess.TimeoutExpired:
             return None, "timeout"
@@ -376,24 +369,16 @@ class Run:
 
         `xwininfo -root -children` counts the server's own toplevel windows and
         `xprop _NET_CLIENT_LIST` the WM's own EWMH claim, so a disagreement
-        between them, the WM and the control plane localises the failure.
+        between them localises the failure.
         """
         r = self.popen(["xwininfo", "-root", "-children"], env=self.env())
         n_top = 0
         for m in re.finditer(r"^\s+0x[0-9a-f]+ ", r.stdout, re.M):
             n_top += 1
         rp = self.popen(["xprop", "-root", "_NET_CLIENT_LIST"], env=self.env())
-        clist = re.search(r"_NET_CLIENT_LIST\(([^)]*)\)", rp.stdout)
-        n_ewmh = len(re.findall(r"window id # 0x", clist.group(1))) if clist else 0
-        rq = self.popen([self.args.ctl, "query", "tree"], env=self.env())
-        n_ctl = -1
-        if rq.returncode == 0:
-            try:
-                n_ctl = count_tree(json.loads(rq.stdout))
-            except json.JSONDecodeError:
-                n_ctl = -2
+        n_ewmh = len(re.findall(r"0x[0-9a-fA-F]+", rp.stdout))
         return {"toplevel_xwininfo": n_top, "net_client_list": n_ewmh,
-                "ctl_tree": n_ctl, "wm_alive": self.wm.poll() is None,
+                "wm_alive": self.wm.poll() is None,
                 "clients_alive": sum(1 for c in self.clients if c.poll() is None)
                 if hasattr(self, "clients") else None}
 
@@ -403,19 +388,19 @@ class Run:
         return time.monotonic() - t0 if r.returncode == 0 else None
 
     def sample(self, tag, t_rel, note=""):
-        ctl, ctl_status = self.probe_ctl()
+        ewmh, ewmh_status = self.probe_ewmh()
         x = self.probe_x()
         row = {
             "t": round(t_rel, 3), "tag": tag, "note": note,
             "cpu_s": f"{v:.3f}" if (v := self.proc_stat(self.wm.pid)) is not None else "",
             "rss_kb": self.proc_rss(self.wm.pid) or "",
             "fds": self.proc_fds(self.wm.pid) or "",
-            "ctl_ms": f"{ctl * 1000:.2f}" if ctl is not None else "",
-            "ctl_status": ctl_status,
+            "ewmh_ms": f"{ewmh * 1000:.2f}" if ewmh is not None else "",
+            "ewmh_status": ewmh_status,
             "x_ms": f"{x * 1000:.2f}" if x is not None else "",
         }
         self.rows.append(row)
-        return ctl
+        return ewmh
 
     # ── teardown ─────────────────────────────────────────────────────────
     def teardown(self):
@@ -437,24 +422,6 @@ class Run:
 def kw_timeouts(**kw):
     kw.setdefault("timeout", 60)
     return kw
-
-
-def count_tree(tree):
-    """Number of managed windows in a `query tree` reply.
-
-    The reply is `{"sel_mon":..,"monitors":[{"workspaces":[{"columns":
-    [{"windows":[W,...],"floats":[W,...]}]}]}]}`; every leaf here is one
-    client the WM is actually tracking (src/core/ipc.rs `tree_json`).
-    """
-    if not isinstance(tree, dict):
-        return 0
-    n = 0
-    for mon in tree.get("monitors") or []:
-        for ws in mon.get("workspaces") or []:
-            for col in ws.get("columns") or []:
-                n += len(col.get("windows") or [])
-            n += len(ws.get("floats") or [])
-    return n
 
 
 # ── ring trace analysis ──────────────────────────────────────────────────
@@ -674,7 +641,7 @@ def turn_cost(ring):
     if dispatch:
         dt = sorted(x[1] for x in dispatch)
         out["dispatch_p50_us"] = round(dt[len(dt) // 2] / 1000, 1)
-    for name in ("wait", "control", "x_flush", "action", "state_action"):
+    for name in ("wait", "x_flush", "action", "state_action"):
         s = ring["spans"].get(name)
         if s:
             dd = sorted(x[1] for x in s)
@@ -885,7 +852,6 @@ def run_scenario(args, spec):
     # at runtime, so the traced binary keeps paying for it.
     if a.macro == "off" and "wm" not in spec:
         a.wm = a.wm.replace("-traced", "-plain")
-        a.ctl = a.ctl.replace("-traced", "-plain")
     run = Run(a)
     started = time.time()
     try:
@@ -904,7 +870,7 @@ def run_scenario(args, spec):
                 base.append(c)
             time.sleep(0.25)
         base_lat = sorted(base)[len(base) // 2] if base else 0.05
-        print(f"[{name}] idle ctl median = {base_lat*1000:.1f} ms", flush=True)
+        print(f"[{name}] idle ewmh median = {base_lat*1000:.1f} ms", flush=True)
 
         # ── burst ───────────────────────────────────────────────────────
         inject = run.outdir / "inject.txt"
@@ -926,10 +892,10 @@ def run_scenario(args, spec):
 
         # ── recovery ────────────────────────────────────────────────────
         t_rec0 = time.monotonic()
-        recovery_s, quiet, ctl_series = None, 0, []
+        recovery_s, quiet, ewmh_series = None, 0, []
         while time.monotonic() - t_rec0 < a.recovery_s:
             c = run.sample("recovery", time.monotonic() - t_stress1)
-            ctl_series.append((round(time.monotonic() - t_stress1, 3),
+            ewmh_series.append((round(time.monotonic() - t_stress1, 3),
                                round(c * 1000, 1) if c is not None else None))
             if c is not None and c < base_lat * 1.5:
                 quiet += 1
@@ -948,9 +914,9 @@ def run_scenario(args, spec):
         print(f"[{name}] recovery {recovery_s:.2f}s", flush=True)
 
         # ── post-burst liveness probe: still managing? still focused? ───
-        r = run.popen([a.ctl, "query", "tree"], env=run.env())
+        r = run.popen(["xprop", "-root", "_NET_CLIENT_LIST"], env=run.env())
         post_tree_ok = r.returncode == 0
-        post_managed = count_tree(json.loads(r.stdout)) if post_tree_ok else -1
+        post_managed = len(re.findall(r"0x[0-9a-fA-F]+", r.stdout)) if post_tree_ok else -1
 
         # ── shutdown (dumps the ring buffer) ────────────────────────────
         wm_exited = run.wm.poll() is not None
@@ -988,7 +954,7 @@ def run_scenario(args, spec):
     # events it received, restricted to the burst window.
     amp = amplification(ring, burst)
 
-    base_rows = [r for r in run.rows if r["tag"] == "baseline" and r["ctl_ms"]]
+    base_rows = [r for r in run.rows if r["tag"] == "baseline" and r["ewmh_ms"]]
     str_rows = [r for r in run.rows if r["tag"] == "stress" and r["cpu_s"]]
     rec_rows = [r for r in run.rows if r["tag"] == "recovery"]
 
@@ -999,7 +965,7 @@ def run_scenario(args, spec):
     cpu_total = f(float(run.rows[-1]["cpu_s"]) - float(run.rows[0]["cpu_s"])) if run.rows[-1]["cpu_s"] and run.rows[0]["cpu_s"] else None
     rss = [int(r["rss_kb"]) for r in run.rows if r["rss_kb"]]
     fds = [int(r["fds"]) for r in run.rows if r["fds"]]
-    ctl = [float(r["ctl_ms"]) for r in run.rows if r["ctl_ms"]]
+    ewmh = [float(r["ewmh_ms"]) for r in run.rows if r["ewmh_ms"]]
 
     summary = {
         "scenario": name, "mode": a.mode, "rate": a.rate, "duration_s": a.duration,
@@ -1011,10 +977,10 @@ def run_scenario(args, spec):
         "input_rate_per_s": f(float(sent_fields.get("rate_sent", 0)), 1),
         "input_actual_rate_per_s": f(
             float(sent_fields.get("sent", 0)) / max(float(sent_fields.get("elapsed", 1)), 1e-9), 1),
-        "idle_ctl_ms": f(base_lat * 1000, 1),
-        "ctl_ms_min": min(ctl) if ctl else None, "ctl_ms_max": max(ctl) if ctl else None,
-        "ctl_ms_median": f(sorted(ctl)[len(ctl) // 2], 1) if ctl else None,
-        "ctl_timeout_samples": sum(1 for r in run.rows if r["ctl_status"] != "ok"),
+        "idle_ewmh_ms": f(base_lat * 1000, 1),
+        "ewmh_ms_min": min(ewmh) if ewmh else None, "ewmh_ms_max": max(ewmh) if ewmh else None,
+        "ewmh_ms_median": f(sorted(ewmh)[len(ewmh) // 2], 1) if ewmh else None,
+        "ewmh_timeout_samples": sum(1 for r in run.rows if r["ewmh_status"] != "ok"),
         "x_rtt_ms_max": f(max(float(r["x_ms"]) for r in run.rows if r["x_ms"]), 1) if any(r["x_ms"] for r in run.rows) else None,
         "cpu_s_stress": cpu_stress, "cpu_s_total": cpu_total,
         "rss_kb_start": rss[0] if rss else None, "rss_kb_max": max(rss) if rss else None,
@@ -1022,7 +988,7 @@ def run_scenario(args, spec):
         "fds_start": fds[0] if fds else None, "fds_max": max(fds) if fds else None,
         "fds_end": fds[-1] if fds else None,
         "recovery_s": f(recovery_s, 2),
-        "post_burst_ctl_ok": post_tree_ok, "post_burst_managed": post_managed,
+        "post_burst_ewmh_ok": post_tree_ok, "post_burst_managed": post_managed,
         "wm_exited_before_shutdown": wm_exited,
         "audits": audits,
         "burst_window_ns": burst,
@@ -1039,12 +1005,12 @@ def run_scenario(args, spec):
         "wire_whole_run": wire_all,
         "per_input_x11": per_input_x11(wire, amp_early),
         "macro": wlog,
-        "ctl_series": ctl_series,
+        "ewmh_series": ewmh_series,
     }
     (run.outdir / "summary.json").write_text(json.dumps(summary, indent=2) + "\n")
     with open(run.outdir / "samples.csv", "w", newline="") as fh:
         w = csv.DictWriter(fh, fieldnames=["t", "tag", "note", "cpu_s", "rss_kb",
-                                           "fds", "ctl_ms", "ctl_status", "x_ms"])
+                                           "fds", "ewmh_ms", "ewmh_status", "x_ms"])
         w.writeheader()
         w.writerows(run.rows)
     print(f"[{name}] amplification={json.dumps(amp)}", flush=True)
@@ -1248,7 +1214,6 @@ def main():
     ap.add_argument("--out", default="/tmp/kilo/sat")
     ap.add_argument("--display", default=":97")
     ap.add_argument("--wm", default="/tmp/kilo/bin/maverick-traced")
-    ap.add_argument("--ctl", default="/tmp/kilo/bin/maverickctl-traced")
     ap.add_argument("--ring", choices=["on", "off"], default="on")
     ap.add_argument("--wire", choices=["on", "off"], default="on")
     ap.add_argument("--macro", choices=["on", "off"], default="on")

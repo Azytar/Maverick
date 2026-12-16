@@ -72,7 +72,6 @@ mod unit_tests {
         assert!(effects
             .iter()
             .any(|e| matches!(e, Effect::ArrangeMonitor(0))));
-        assert!(effects.iter().any(|e| matches!(e, Effect::PublishIpcState)));
     }
 
     fn default_cfg() -> Cfg {
@@ -1899,8 +1898,7 @@ mod unit_tests {
 
     // Commands are pure `State`/`Cfg` transformations that emit `Effect`s. The
     // effect set is the contract the backend drains, so a mutation that changes
-    // geometry must ask for the arrange, and a no-op must stay completely silent
-    // rather than waking every IPC subscriber.
+    // geometry must ask for the arrange, and a no-op must stay completely silent.
 
     #[test]
     fn test_set_layout_command_emits_arrange() {
@@ -1916,112 +1914,13 @@ mod unit_tests {
                 .any(|e| matches!(e, crate::core::Effect::ArrangeMonitor(0))),
             "SetLayout must emit ArrangeMonitor for the selected monitor"
         );
-        // The engine appends a state publish so IPC subscribers stay in sync.
-        assert!(
-            effects
-                .iter()
-                .any(|e| matches!(e, crate::core::Effect::PublishIpcState)),
-            "mutation must end with PublishIpcState"
-        );
     }
 
     #[test]
-    fn test_noop_command_emits_no_publish() {
-        // A command that produces no effects (e.g. focusing a nonexistent
-        // window) must not spam IPC state to subscribers.
+    fn test_noop_command_emits_no_effects() {
         let mut engine = setup_engine();
         let effects = engine.execute(crate::core::commands::FocusWindow(None));
-        assert!(
-            effects.is_empty(),
-            "no-op command must emit nothing (incl. no PublishIpcState)"
-        );
-    }
-
-    // `PublishIpcState` publishes "the state represented by all effects generated
-    // for this command", and the backend builds that snapshot from `State` at
-    // the moment it drains the effect (`WindowManager::publish_state`). So it has
-    // to be the LAST effect: a publish placed before the remaining effects hands
-    // every subscriber a picture of an intermediate focus or workspace state that
-    // the very same command is about to replace. Both state-changing halves are
-    // covered below — a focus the command itself requested, and a focus only the
-    // engine's post-command safety net installed.
-    #[test]
-    fn the_state_publish_is_the_last_effect_of_the_command_that_produced_it() {
-        use crate::core::effect::Effect;
-
-        // A focus the command requested itself: the monitor move arranges both
-        // monitors and asks the sink to focus the window on the new one.
-        let mut engine = setup_engine_multi();
-        for win in [1, 2] {
-            let mut c = Client::new(win, 0, view_of(&engine.state, 0, 0));
-            c.border_w = 2;
-            engine.state.add_client(c);
-            engine.state.monitors[0].workspaces[0].add_tiled(win, 0.6);
-        }
-        t_focus(&mut engine, 1);
-        let effects = engine.execute(crate::core::commands::MoveWindowToMonitor(
-            1,
-            crate::types::Dir::Next,
-        ));
-        assert!(
-            matches!(effects.last(), Some(Effect::PublishIpcState)),
-            "the publish must follow the focus it publishes: {effects:?}"
-        );
-        let focus_at = effects
-            .iter()
-            .position(|e| matches!(e, Effect::FocusWindow(Some(1))))
-            .expect("the move requests the focus");
-        let publish_at = effects
-            .iter()
-            .position(|e| matches!(e, Effect::PublishIpcState))
-            .expect("a command with effects publishes");
-        assert!(
-            focus_at < publish_at,
-            "the published snapshot must already contain the new focus: {effects:?}"
-        );
-        assert_eq!(
-            effects
-                .iter()
-                .filter(|e| matches!(e, Effect::PublishIpcState))
-                .count(),
-            1,
-            "exactly one publish per command: {effects:?}"
-        );
-
-        // A focus ONLY the safety net installs. The overlay is torn down outside
-        // `Command::execute` (the shape of the EWMH per-axis maximize path), and
-        // the command issued afterwards is absorbed outright, so the deferral
-        // resolution is the only thing the turn did. That resolution still
-        // installs a logical focus, and the contract says the publish carries it.
-        let mut engine = setup_engine();
-        let mi = engine.state.sel_mon;
-        let ws_i = engine.state.monitors[mi].active_index();
-        engine.state.monitors[mi].workspaces[ws_i].layout = LayoutKind::Column;
-        t_manage(&mut engine, 1);
-        t_set_fullscreen(&mut engine, 1, true);
-        assert!(
-            !t_manage(&mut engine, 2),
-            "window 2 is deferred behind the overlay"
-        );
-        t_set_fullscreen(&mut engine, 1, false);
-
-        let effects = engine.execute(crate::core::commands::FocusWindow(None));
-        assert_eq!(
-            effects.len(),
-            2,
-            "an absorbed command publishes only for the focus the safety net \
-             installed: {effects:?}"
-        );
-        assert!(
-            matches!(effects[0], Effect::FocusWindow(Some(2))),
-            "the resolved deferral's focus is the only other effect: {effects:?}"
-        );
-        assert!(
-            matches!(effects[1], Effect::PublishIpcState),
-            "and it is published: {effects:?}"
-        );
-        assert_eq!(engine.state.monitors[mi].focused, Some(2));
-        assert!(engine.state.pending_focus.is_none());
+        assert!(effects.is_empty(), "no-op command must emit nothing");
     }
 
     #[test]
@@ -2037,10 +1936,9 @@ mod unit_tests {
             "Quit must lead with Effect::Quit, got {effects:?}"
         );
         assert!(
-            effects.iter().all(|e| matches!(
-                e,
-                crate::core::Effect::Quit | crate::core::Effect::PublishIpcState
-            )),
+            effects
+                .iter()
+                .all(|e| matches!(e, crate::core::Effect::Quit)),
             "Quit must not emit a follow-up action effect, got {effects:?}"
         );
         // The core never clears `running` itself: the backend arms the global
@@ -2076,46 +1974,6 @@ mod unit_tests {
         );
     }
 
-    #[test]
-    fn test_execute_batch_publishes_state_once() {
-        use crate::core::commands::{FocusDirection, GrowColumn, SetLayout};
-        use crate::types::Dir;
-        let mut engine = setup_engine();
-        // Seed a column so the commands actually mutate state.
-        {
-            let ws = &mut engine.state.monitors[0].workspaces[0];
-            ws.columns.push(crate::types::Column {
-                windows: vec![10],
-                focused: 0,
-                weight: 0.5,
-            });
-            ws.focus = crate::types::Focus { column_idx: 0 };
-        }
-        engine
-            .state
-            .clients
-            .insert(10, crate::types::Client::new(10, 0, ViewId::new(0)));
-        engine.state.monitors[0].focused = Some(10);
-
-        let batch: Vec<Box<dyn crate::core::commands::Command>> = vec![
-            Box::new(SetLayout(LayoutKind::Column)),
-            Box::new(GrowColumn(50)),
-            Box::new(FocusDirection(Dir::Down)),
-        ];
-        let effects = engine.execute_batch(batch);
-        let publishes = effects
-            .iter()
-            .filter(|e| matches!(e, crate::core::Effect::PublishIpcState))
-            .count();
-        assert_eq!(
-            publishes, 1,
-            "a 3-command transaction must coalesce into exactly one state publish, got {publishes}",
-        );
-    }
-
-    // External consumers (bars, hooks, tests) read through `Engine::query()` and
-    // `query_json`, never by reaching into `State`/`Client` directly.
-
     fn seed_engine_with_window() -> Engine {
         use crate::types::{Client, Column, Focus};
         let mut engine = setup_engine();
@@ -2150,60 +2008,6 @@ mod unit_tests {
         assert_eq!(q.current_layout(), LayoutKind::Column);
         assert_eq!(q.monitor_count(), 1);
         assert_eq!(q.workspace_count(), 9);
-    }
-
-    // `query tree` carries the non-semantic desired/applied/real/focus/
-    // x11_focus/overlay/pending mirrors so a live session can be audited
-    // end-to-end. They are read-only; this locks in their presence and that a
-    // focused seeded window reports `focus:true`.
-    #[test]
-    fn query_tree_includes_observability_fields() {
-        let engine = seed_engine_with_window();
-        let json = crate::core::ipc::query_json(&engine.state, &engine.cfg, "tree");
-        for key in [
-            "\"desired\"",
-            "\"applied\"",
-            "\"real\"",
-            "\"focus\"",
-            "\"x11_focus\"",
-            "\"overlay\"",
-            "\"pending\"",
-        ] {
-            assert!(
-                json.contains(key),
-                "query tree missing observability key {key}"
-            );
-        }
-        // mon0.focused == 42 in the seed, so its window_obj must report focus.
-        assert!(
-            json.contains("\"focus\":true"),
-            "seeded focused window should report focus:true"
-        );
-    }
-
-    // `query tree` carries the client PID so a tool can go window → process.
-    // Absent `_NET_WM_PID` must serialize as JSON `null`, never as `0` (a pid of
-    // 0 is a live "signal my whole process group" to every consumer).
-    #[test]
-    fn query_tree_reports_client_pid() {
-        let mut engine = seed_engine_with_window();
-        engine.state.clients.get_mut(&42).unwrap().pid = Some(18_251);
-        let json = crate::core::ipc::query_json(&engine.state, &engine.cfg, "tree");
-        assert!(
-            json.contains("\"pid\":18251"),
-            "tree must carry the client pid: {json}"
-        );
-
-        engine.state.clients.get_mut(&42).unwrap().pid = None;
-        let json = crate::core::ipc::query_json(&engine.state, &engine.cfg, "tree");
-        assert!(
-            json.contains("\"pid\":null"),
-            "a window without _NET_WM_PID must report pid:null: {json}"
-        );
-        assert!(
-            !json.contains("\"pid\":0"),
-            "pid must never be reported as 0: {json}"
-        );
     }
 
     #[test]
@@ -2273,217 +2077,6 @@ mod unit_tests {
             .flags
             .clear(WinFlags::FULLSCREEN);
         assert_eq!(engine.state.best_focus(0), Some(42));
-    }
-
-    /// Every `query` topic must parse.
-    ///
-    /// Substring assertions cannot see malformed JSON — `"workspace":view#0`
-    /// still contains every key name this module used to grep for — so the
-    /// document is handed to `maverick_sys::json::parse`, the same parser
-    /// `maverickctl` uses to read the snapshot. A state with a managed client
-    /// inside a View is required: the interesting fields only exist for a
-    /// client, and a test over an empty tree would pass on a writer that mangles
-    /// every entry.
-    #[test]
-    fn test_query_json_topics_return_wellformed_documents() {
-        use crate::core::ipc::query_json;
-        let mut engine = setup_engine();
-
-        for topic in ["state", "workspaces", "tree", "focused", "inspect"] {
-            let doc = query_json(&engine.state, &engine.cfg, topic);
-            assert!(
-                maverick_sys::json::parse(&doc).is_some(),
-                "`query {topic}` is not well-formed JSON: {doc}"
-            );
-        }
-
-        let workspaces = query_json(&engine.state, &engine.cfg, "workspaces");
-        assert!(workspaces.starts_with('{'));
-        assert!(workspaces.contains("\"monitors\":["));
-        assert!(workspaces.contains("\"sel_mon\":"));
-        assert!(workspaces.contains("\"windows\":[]"));
-
-        let tree = query_json(&engine.state, &engine.cfg, "tree");
-        assert!(tree.contains("\"columns\":"));
-        assert!(tree.contains("\"floats\":"));
-        assert!(tree.contains("\"layout\":\"column\""));
-
-        let focused = query_json(&engine.state, &engine.cfg, "focused");
-        assert!(focused.contains("\"window\":null"));
-
-        // A workspace with a window reports it by id.
-        engine
-            .state
-            .monitors
-            .get_mut(0)
-            .unwrap()
-            .workspaces
-            .get_mut(0)
-            .unwrap()
-            .floats
-            .push(9);
-        engine
-            .state
-            .clients
-            .insert(9, crate::types::Client::new(9, 0, ViewId::new(0)));
-        engine.state.monitors[0].focused = Some(9);
-        let focused = query_json(&engine.state, &engine.cfg, "focused");
-        assert!(focused.contains("\"window\":9"));
-        let workspaces = query_json(&engine.state, &engine.cfg, "workspaces");
-        assert!(workspaces.contains("\"windows\":[9]"));
-
-        for topic in ["state", "workspaces", "tree", "focused", "inspect"] {
-            let doc = query_json(&engine.state, &engine.cfg, topic);
-            assert!(
-                maverick_sys::json::parse(&doc).is_some(),
-                "`query {topic}` is not well-formed JSON: {doc}"
-            );
-        }
-    }
-
-    /// `tree`'s `workspace` is the carousel index of the View the client sits in,
-    /// as a bare number — never the `view#N` the `ViewId` renders as.
-    ///
-    /// `maverickctl`'s `workspace_of` reads the field with `as_u64` and falls
-    /// back to the index its own walk reached, so a quoted string is not a
-    /// parse error but a silent substitution: the entry would be attributed to
-    /// whichever View the reader happened to be walking. Asserting the parsed
-    /// number is what makes that substitution impossible.
-    #[test]
-    fn query_tree_workspace_is_the_workspace_index() {
-        use crate::core::ipc::query_json;
-        use maverick_sys::json::Json;
-        let mut engine = setup_engine();
-
-        // View 3, so an index that happened to be 0 could not pass by luck.
-        let ws_i = 3;
-        let view = view_of(&engine.state, 0, ws_i);
-        engine.state.monitors[0].workspaces[ws_i].add_tiled(11, 1.0);
-        engine.state.clients.insert(11, Client::new(11, 0, view));
-
-        let doc = query_json(&engine.state, &engine.cfg, "tree");
-        let parsed = maverick_sys::json::parse(&doc)
-            .unwrap_or_else(|| panic!("`query tree` is not well-formed JSON: {doc}"));
-        let entry = find_window_entry(&parsed, 11).unwrap_or_else(|| {
-            panic!("window 11 missing from the tree: {doc}");
-        });
-        assert_eq!(
-            entry.get("workspace").and_then(Json::as_u64),
-            Some(ws_i as u64),
-            "workspace must be the carousel index of the client's View: {doc}"
-        );
-    }
-
-    /// One number per workspace, including for a floating client: the index is
-    /// the View's, never the column's and never the flag's.
-    #[test]
-    fn query_tree_workspace_tracks_each_clients_own_view() {
-        use crate::core::ipc::query_json;
-        use maverick_sys::json::Json;
-        let mut engine = setup_engine();
-
-        let placements = [
-            (0u32, 0usize, false),
-            (21, 0, true),
-            (22, 2, false),
-            (23, 8, true),
-        ];
-        for (win, ws_i, float) in placements {
-            let view = view_of(&engine.state, 0, ws_i);
-            if float {
-                engine.state.monitors[0].workspaces[ws_i].floats.push(win);
-            } else {
-                engine.state.monitors[0].workspaces[ws_i].add_tiled(win, 1.0);
-            }
-            engine.state.clients.insert(win, Client::new(win, 0, view));
-        }
-
-        let doc = query_json(&engine.state, &engine.cfg, "tree");
-        let parsed = maverick_sys::json::parse(&doc)
-            .unwrap_or_else(|| panic!("`query tree` is not well-formed JSON: {doc}"));
-        for (win, ws_i, _) in placements {
-            let entry = find_window_entry(&parsed, win)
-                .unwrap_or_else(|| panic!("window {win} missing from the tree: {doc}"));
-            assert_eq!(
-                entry.get("workspace").and_then(Json::as_u64),
-                Some(ws_i as u64),
-                "window {win} must report workspace {ws_i}: {doc}"
-            );
-        }
-    }
-
-    /// An entry with no `Client` has no placement facts to report, so
-    /// `workspace` is absent rather than invented — and the document must still
-    /// parse. Inventing an index here would be a claim about a window whose
-    /// View nobody knows.
-    #[test]
-    fn query_tree_without_clients_omits_workspace_and_still_parses() {
-        use crate::core::ipc::query_json;
-        let mut engine = setup_engine();
-
-        let doc = query_json(&engine.state, &engine.cfg, "tree");
-        assert!(
-            !doc.contains("\"workspace\":"),
-            "an empty tree must carry no placement fields: {doc}"
-        );
-        assert!(
-            maverick_sys::json::parse(&doc).is_some(),
-            "`query tree` is not well-formed JSON: {doc}"
-        );
-
-        // A window the tree still lists after its `Client` is gone.
-        engine.state.monitors[0].workspaces[0].floats.push(31);
-        let doc = query_json(&engine.state, &engine.cfg, "tree");
-        assert!(
-            doc.contains("\"id\":31"),
-            "an unmanaged window must still be listed: {doc}"
-        );
-        assert!(
-            !doc.contains("\"workspace\":"),
-            "a window with no Client has no workspace to report: {doc}"
-        );
-        assert!(
-            maverick_sys::json::parse(&doc).is_some(),
-            "`query tree` is not well-formed JSON: {doc}"
-        );
-    }
-
-    // The entry carrying `id` under `columns[].windows[]` or `floats[]`,
-    // located by walking the parsed document rather than by substring match — a
-    // caller must not be able to pass by matching an id that appears in some
-    // other field.
-    fn find_window_entry(
-        tree: &maverick_sys::json::Json,
-        id: u32,
-    ) -> Option<&maverick_sys::json::Json> {
-        fn is_window(entry: &maverick_sys::json::Json, id: u32) -> bool {
-            entry.get("id").and_then(maverick_sys::json::Json::as_u64) == Some(id as u64)
-        }
-        for mon in tree.get("monitors")?.as_array() {
-            for ws in mon.get("workspaces")?.as_array() {
-                for col in ws.get("columns")?.as_array() {
-                    for entry in col.get("windows")?.as_array() {
-                        if is_window(entry, id) {
-                            return Some(entry);
-                        }
-                    }
-                }
-                for entry in ws.get("floats")?.as_array() {
-                    if is_window(entry, id) {
-                        return Some(entry);
-                    }
-                }
-            }
-        }
-        None
-    }
-
-    #[test]
-    fn query_json_unknown_topic_is_an_error() {
-        use crate::core::ipc::query_json;
-        let engine = setup_engine();
-        let bad = query_json(&engine.state, &engine.cfg, "nonsense");
-        assert!(bad.starts_with("error unknown-query:"));
     }
 
     #[test]
@@ -3970,7 +3563,6 @@ mod unit_tests {
     fn restore_layout_clears_presentation_once_without_rebuilding_columns() {
         use crate::core::commands::{apply_maximize, ToggleFullscreen};
         use crate::core::effect::Effect;
-        use crate::core::ipc::state_json;
         for mask in 1..8 {
             for ribbon in [false, true] {
                 let mut engine = column_resize_engine(2, 20, 10);
@@ -4015,12 +3607,11 @@ mod unit_tests {
                         .count(),
                     1
                 );
-                assert!(matches!(effects.last(), Some(Effect::PublishIpcState)));
                 engine.state.monitors[0].ws_mut().camera.retarget(-137.5);
-                let restored = state_json(&engine.state, &engine.cfg);
+                let restored = format!("{:?}", engine.state);
                 for _ in 0..8 {
                     assert!(engine.dispatch(Action::RestoreLayout).is_empty());
-                    assert_eq!(state_json(&engine.state, &engine.cfg), restored);
+                    assert_eq!(format!("{:?}", engine.state), restored);
                 }
                 engine.execute(ToggleFullscreen(Some(2)));
                 assert!(engine.state.clients[&2].is_fullscreen());
@@ -4239,7 +3830,6 @@ mod unit_tests {
 
     #[test]
     fn column_resize_unchanged_width_preserves_state_without_effects() {
-        use crate::core::ipc::state_json;
         for (weight, action) in [
             (1.0, Action::GrowCol(50)),
             (0.05, Action::GrowCol(-50)),
@@ -4251,11 +3841,11 @@ mod unit_tests {
             let mut engine = column_resize_engine(2, 100, 0);
             engine.state.monitors[0].ws_mut().columns[1].weight = weight;
             engine.state.monitors[0].ws_mut().camera.retarget(-137.5);
-            let before = state_json(&engine.state, &engine.cfg);
+            let before = format!("{:?}", engine.state);
             for _ in 0..16 {
                 let effects = engine.dispatch(action.clone());
                 assert!(effects.is_empty(), "unchanged resize emitted {effects:?}");
-                assert_eq!(state_json(&engine.state, &engine.cfg), before);
+                assert_eq!(format!("{:?}", engine.state), before);
             }
         }
     }
@@ -4279,7 +3869,6 @@ mod unit_tests {
     #[test]
     fn column_resize_fullscreen_preserves_the_restored_layout() {
         use crate::core::commands::ToggleFullscreen;
-        use crate::core::ipc::state_json;
         for policy in [FullscreenPolicy::Normal, FullscreenPolicy::True] {
             let mut engine = column_resize_engine(2, 100, 40);
             settle(&mut engine);
@@ -4287,7 +3876,7 @@ mod unit_tests {
             engine.execute(ToggleFullscreen(Some(2)));
             engine.state.clients.get_mut(&2).unwrap().fullscreen_policy = policy;
             engine.state.monitors[0].ws_mut().camera.retarget(-137.5);
-            let fullscreen = state_json(&engine.state, &engine.cfg);
+            let fullscreen = format!("{:?}", engine.state);
             for action in [
                 Action::GrowCol(50),
                 Action::GrowCol(-50),
@@ -4297,7 +3886,7 @@ mod unit_tests {
                 for _ in 0..8 {
                     let effects = engine.dispatch(action.clone());
                     assert!(effects.is_empty(), "fullscreen resize emitted {effects:?}");
-                    assert_eq!(state_json(&engine.state, &engine.cfg), fullscreen);
+                    assert_eq!(format!("{:?}", engine.state), fullscreen);
                 }
             }
             engine.execute(ToggleFullscreen(Some(2)));
@@ -4342,7 +3931,6 @@ mod unit_tests {
 
     #[test]
     fn column_resize_fullscreen_focus_does_not_resize_a_stale_column() {
-        use crate::core::ipc::state_json;
         let mut engine = column_resize_engine(2, 100, 0);
         engine
             .state
@@ -4352,9 +3940,9 @@ mod unit_tests {
             .flags
             .set(WinFlags::FULLSCREEN);
         engine.state.monitors[0].ws_mut().focus.column_idx = 0;
-        let before = state_json(&engine.state, &engine.cfg);
+        let before = format!("{:?}", engine.state);
         assert!(engine.dispatch(Action::GrowCol(50)).is_empty());
-        assert_eq!(state_json(&engine.state, &engine.cfg), before);
+        assert_eq!(format!("{:?}", engine.state), before);
     }
 
     #[test]
@@ -11386,7 +10974,7 @@ mod unit_tests {
     // Each property below states a *contract* rather than a restatement of the
     // code under test: the structural invariant list in `maverick-core`'s crate
     // docs (A–F), the `Command` purity and effect-ordering rules, the focus and
-    // overlay ownership rules, and the IPC/action vocabulary rules. Generated
+    // overlay ownership rules, and the action vocabulary rules. Generated
     // states are always built through the public API (`Monitor::new`,
     // `Client::new`, `add_client`, `add_tiled`, `Engine::execute`), because a
     // fabricated inconsistent state would make an invariant property vacuous.
@@ -11404,7 +10992,6 @@ mod unit_tests {
         };
         use crate::core::effect::Effect;
         use crate::core::event::CommandReport;
-        use crate::core::ipc::{query_json, state_json};
         use crate::core::Engine;
         use crate::types::{
             Action, Client, Dir, LayoutKind, PendingFocus, Rect, State, ViewId, WinFlags, WindowId,
@@ -11459,7 +11046,7 @@ mod unit_tests {
 
         /// The typed command vocabulary, generated with arguments taken from each
         /// command's *legal* input space. Deliberately included are the inputs a
-        /// hostile IPC/config channel can deliver and that the commands are
+        /// hostile config channel can deliver and that the commands are
         /// documented to absorb: workspace indices past the tag count, extreme
         /// pixel deltas, `u32::MAX` gaps and border widths, and non-finite zoom
         /// steps. Absorbing those wrongly is exactly the corruption these
@@ -11830,13 +11417,8 @@ mod unit_tests {
             let mut d = String::new();
             let _ = writeln!(
                 d,
-                "sel_mon={} running={} status={:?} x11={:?} pending={:?} transients={:?}",
-                s.sel_mon,
-                s.running,
-                s.status,
-                s.x11_input_focus,
-                s.pending_focus,
-                s.pending_transients
+                "sel_mon={} running={} x11={:?} pending={:?} transients={:?}",
+                s.sel_mon, s.running, s.x11_input_focus, s.pending_focus, s.pending_transients
             );
             for (mi, mon) in s.monitors.iter().enumerate() {
                 let _ = writeln!(
@@ -11955,80 +11537,6 @@ mod unit_tests {
                 }
             }
             out
-        }
-
-        /// Structural JSON check for the IPC snapshots: every string literal is
-        /// terminated and free of raw control bytes, and no bare `NaN`/`inf`
-        /// token is emitted. Neither is legal JSON, and both are exactly what a
-        /// poisoned camera position or column weight would produce without the
-        /// guards in `core::ipc`.
-        fn json_defect(doc: &str) -> Option<String> {
-            if !doc.starts_with('{') || !doc.ends_with('}') {
-                return Some(format!("not a JSON object: {doc}"));
-            }
-            let b = doc.as_bytes();
-            let mut i = 0;
-            let mut in_str = false;
-            let mut outside = String::new();
-            while i < b.len() {
-                let c = b[i];
-                if in_str {
-                    match c {
-                        b'\\' => i = (i + 2).min(b.len()),
-                        b'"' => {
-                            in_str = false;
-                            outside.push('"');
-                            i += 1;
-                        }
-                        _ => {
-                            if c < 0x20 {
-                                return Some(format!(
-                                    "raw control byte {c:#04x} inside a JSON string at {i}"
-                                ));
-                            }
-                            i += 1;
-                        }
-                    }
-                } else {
-                    outside.push(c as char);
-                    if c == b'"' {
-                        in_str = true;
-                    }
-                    i += 1;
-                }
-            }
-            if in_str {
-                return Some("unterminated JSON string literal".to_string());
-            }
-            for tok in ["NaN", "inf", "Infinity"] {
-                if outside.contains(tok) {
-                    return Some(format!("non-JSON numeric token {tok:?} emitted"));
-                }
-            }
-            None
-        }
-
-        /// Strings built from the characters that break a naive JSON emitter:
-        /// quote, backslash, the C0 controls that must become `\u00XX`, and a
-        /// multi-byte code point.
-        fn arb_hostile_string() -> impl Strategy<Value = String> {
-            proptest::collection::vec(
-                prop_oneof![
-                    Just('"'),
-                    Just('\\'),
-                    Just('\n'),
-                    Just('\r'),
-                    Just('\t'),
-                    Just('\u{1}'),
-                    Just('\u{1f}'),
-                    Just('/'),
-                    Just(' '),
-                    Just('a'),
-                    Just('é'),
-                ],
-                0..=6,
-            )
-            .prop_map(|v| v.into_iter().collect())
         }
 
         /// Contract: a workspace move leaves window 1 referenced from exactly one
@@ -12485,7 +11993,7 @@ mod unit_tests {
                     // Alternate the two documented entry points: `execute` for a
                     // single gesture, `execute_batch` for the coalesced
                     // transaction, which runs the same post-conditions.
-                    let effects = if i % 2 == 0 {
+                    let _effects = if i % 2 == 0 {
                         run_op(&mut engine, op)
                     } else {
                         match op {
@@ -12498,14 +12006,6 @@ mod unit_tests {
                             _ => run_op(&mut engine, op),
                         }
                     };
-                    // Map/unmap produce no effects; every command that produced
-                    // some must have asked for a state publish.
-                    if !effects.is_empty() {
-                        prop_assert!(
-                            effects.iter().any(|e| matches!(e, Effect::PublishIpcState)),
-                            "step {i} ({op:?}) returned effects without a state publish"
-                        );
-                    }
                     if let Err(v) = engine.state.check_invariants() {
                         prop_assert!(
                             false,
@@ -12674,7 +12174,6 @@ mod unit_tests {
             Quit,
             Restart,
             Reload,
-            PublishIpcState,
         }
 
         fn effect_kind(e: &Effect) -> EffectKind {
@@ -12698,7 +12197,6 @@ mod unit_tests {
                 Effect::Quit => EffectKind::Quit,
                 Effect::Restart => EffectKind::Restart,
                 Effect::Reload => EffectKind::Reload,
-                Effect::PublishIpcState => EffectKind::PublishIpcState,
             }
         }
 
@@ -12795,7 +12293,7 @@ mod unit_tests {
             /// commands that bail out on an already-satisfied target must all
             /// leave the state *and* the effect list unchanged when repeated.
             /// A second application that re-arranges, re-publishes or re-flips a
-            /// flag is a real bug: users repeat keybinds, and IPC replays.
+            /// flag is a real bug: users repeat keybinds, and actions repeat.
             #[test]
             fn prop_absorbing_commands_reach_fixpoint(sc in arb_scenario(), op in arb_absorb()) {
                 let mut engine = seed_engine(&sc);
@@ -12836,7 +12334,7 @@ mod unit_tests {
                     prop_assert!(false, "{op:?} restored a geometry snapshot twice");
                 }
                 // A target that is already satisfied must be absorbed outright:
-                // no arrange, no focus, not even an IPC publish.
+                // no arrange, no focus, no reconfiguration.
                 if matches!(
                     op,
                     Absorb::ViewCurrent | Absorb::MoveToCurrent
@@ -12869,13 +12367,6 @@ mod unit_tests {
 
             /// Contract: every command produces a well-formed effect list.
             ///
-            /// Three rules the backend depends on: exactly one `PublishIpcState`
-            /// and always last, so a synchronous IPC subscriber sees the
-            /// post-command snapshot; `MarkRestack` before the `ArrangeMonitor`
-            /// that consumes it ("emit before `ArrangeMonitor` when stacking
-            /// changed"); and every window an effect names is a client the WM
-            /// still manages — the backend turns a stale id straight into an X
-            /// error.
             #[test]
             fn prop_effects_are_well_formed(sc in arb_scenario()) {
                 let mut engine = seed_engine(&sc);
@@ -12895,30 +12386,6 @@ mod unit_tests {
                     } else {
                         run_op(&mut engine, op)
                     };
-                    let publishes: Vec<usize> = effects
-                        .iter()
-                        .enumerate()
-                        .filter(|(_, e)| matches!(e, Effect::PublishIpcState))
-                        .map(|(k, _)| k)
-                        .collect();
-                    if !effects.is_empty() {
-                        prop_assert_eq!(
-                            publishes.len(),
-                            1,
-                            "step {} ({:?}) emitted {} state publishes",
-                            i,
-                            op,
-                            publishes.len()
-                        );
-                        prop_assert_eq!(
-                            *publishes.last().unwrap(),
-                            effects.len() - 1,
-                            "step {} ({:?}) put the state publish before other effects: {:?}",
-                            i,
-                            op,
-                            effects
-                        );
-                    }
                     // "Emit before `ArrangeMonitor` when stacking changed": for
                     // each monitor, the restack request must precede the arrange
                     // that consumes it.
@@ -13010,8 +12477,6 @@ mod unit_tests {
 
                 let effects = engine.execute(MoveResize(win, Rect::new(x, y, w, h)));
                 let stored = engine.state.clients[&win].geom;
-                // `Engine::execute` appends the state publish; the command
-                // itself contributes exactly one configure.
                 let configures: Vec<&Effect> = effects
                     .iter()
                     .filter(|e| matches!(e, Effect::ConfigureWindow { .. }))
@@ -13124,9 +12589,8 @@ mod unit_tests {
             /// parser, and both channel spellings agree.
             ///
             /// `action::name` is the single source of truth shared by the TOML
-            /// config and the control socket; a name that does not parse (or
-            /// parses to a different action) silently makes a keybind or an IPC
-            /// client unreachable. The legacy fused forms (`focus-left`,
+            /// configuration; a name that does not parse (or
+            /// parses to a different action) silently makes a keybinding unreachable. The legacy fused forms (`focus-left`,
             /// `shrink-col 40`) must stay exactly equivalent to the canonical
             /// ones, and workspace 0 must stay rejected because workspaces are
             /// 1-indexed on the wire.
@@ -13289,76 +12753,6 @@ mod unit_tests {
                 ..ProptestConfig::default()
             })]
 
-            /// Contract: the IPC snapshots are always well-formed JSON, whatever
-            /// the state carries.
-            ///
-            /// The writers promise a deterministic, consumer-parseable document
-            /// — including the explicit guards for a poisoned camera position or
-            /// column weight, because a bare `NaN` is not valid JSON and would
-            /// break every bar and script reading the socket. The generated state
-            /// is deliberately poisoned here, so the guards are what is under
-            /// test rather than a lucky finite state.
-            #[test]
-            fn prop_ipc_json_is_well_formed(
-                sc in arb_scenario(),
-                status in arb_hostile_string(),
-                name in arb_hostile_string(),
-                class in arb_hostile_string(),
-                instance in arb_hostile_string(),
-            ) {
-                let mut engine = seed_engine(&sc);
-                engine.state.status = status;
-                for win in live_windows(&engine.state) {
-                    let c = engine.state.clients.get_mut(&win).unwrap();
-                    c.name = name.clone();
-                    c.class = class.clone();
-                    c.instance = instance.clone();
-                }
-                // Hostile float state: a non-finite camera and a non-finite
-                // weight are exactly what a corrupt session file or a bad
-                // arithmetic path would leave behind.
-                for mon in &mut engine.state.monitors {
-                    for ws in &mut mon.workspaces {
-                        // Alternate the two kinds of poison, so both are covered
-                        // instead of the second write clobbering the first.
-                        ws.camera.position = if ws.id.get() % 2 == 0 {
-                            f32::NAN
-                        } else {
-                            f32::INFINITY
-                        };
-                        for col in &mut ws.columns {
-                            col.weight = f32::NAN;
-                        }
-                    }
-                }
-                let docs = [
-                    ("state_json", state_json(&engine.state, &engine.cfg)),
-                    ("query state", query_json(&engine.state, &engine.cfg, "state")),
-                    (
-                        "query workspaces",
-                        query_json(&engine.state, &engine.cfg, "workspaces"),
-                    ),
-                    ("query tree", query_json(&engine.state, &engine.cfg, "tree")),
-                    (
-                        "query focused",
-                        query_json(&engine.state, &engine.cfg, "focused"),
-                    ),
-                ];
-                for (what, doc) in docs {
-                    if let Some(defect) = json_defect(&doc) {
-                        prop_assert!(
-                            false,
-                            "{what} emitted a malformed document: {defect}\nDOC: {}",
-                            &doc[..doc.len().min(400)]
-                        );
-                    }
-                }
-                prop_assert_eq!(
-                    state_json(&engine.state, &engine.cfg),
-                    state_json(&engine.state, &engine.cfg),
-                    "the snapshot must be deterministic"
-                );
-            }
         }
     }
 

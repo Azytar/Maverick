@@ -13,13 +13,15 @@ before it makes no compatibility promise.
 
 ### Changed
 
-- Control restart and quit commands cannot execute before their socket receipt
-  has been written; pending receipts never block the WM event loop.
-- Minimal builds omit the control listener, discovery records and control
-  threads. Enable `control-ipc` explicitly for the independent `maverickctl`
-  client; installation pins its source to an immutable commit and preserves
-  personal configuration and foreign clients when changing modes.
-- Super+Control+R reloads configuration without requiring remote control.
+- Maverick now builds and installs one binary. Use `maverick reload` and
+  `maverick restart` on the target X display, or press `Super+Ctrl+R` and
+  `Super+Shift+R`. These commands send asynchronous X11 requests.
+- Removed the optional control server, instance registry, JSON queries,
+  subscriptions, session tools and separate client build. Scripts using those
+  interfaces must migrate. Upgrades only remove an unchanged client owned by
+  the old installer.
+- The sample configuration now shows every default shortcut and all supported
+  rule fields. Application rules remain opt-in.
 - Pointer focus leaves the cursor in place even when automatic cursor warping
   is enabled; keyboard focus continues to warp to the selected window.
 - Column resize commands are ignored while the target column or focused window
@@ -44,12 +46,11 @@ before it makes no compatibility promise.
 
 ### Added
 
-- An optional isolated performance workload reports WM CPU/RSS and control
-  round trips, with existing runtime traces available for internal spans.
+- An optional isolated performance workload reports WM CPU/RSS and X11
+  activation request timings, with runtime traces available for internal spans.
   Documentation distinguishes those measurements from visible frame rate and
   application input latency.
-- `restore_layout`, bound to `Super+Shift+Escape` and available through
-  `maverickctl msg`, explicitly leaves fullscreen and both maximized axes while
+- `restore_layout`, bound to `Super+Shift+Escape`, leaves fullscreen and both maximized axes while
   preserving the underlying layout or floating placement. Repeated restoration
   on a normal window does no work. Normal fullscreen exit still restores the
   previous presentation, and subsequent client fullscreen requests remain valid.
@@ -61,6 +62,8 @@ before it makes no compatibility promise.
 
 ### Fixed
 
+- Reloading a changed `view_count` updates the workarea list published to
+  desktop bars so it matches the number of live Views.
 - The stacking regression gives Xvfb its own bounded startup deadline, handles
   partial readiness records and early exits, and preserves the original failure
   when diagnostic tools cannot run. Startup failures never query an inherited
@@ -68,17 +71,12 @@ before it makes no compatibility promise.
 
 - Input eligibility regressions now use a native Xlib client instead of manual
   ctypes structure serialization, check real focus throughout each observation
-  interval, and cover a missing InputHint flag. Invalid query-tree JSON now fails
-  the shell test helper instead of appearing to be an empty desktop.
+  interval, and cover a missing InputHint flag.
 
 - X11 C probes reject empty stress runs and incomplete or malformed result
   streams. Fullscreen lifecycle checks also verify real focus and remap
   visibility; isolated property tests, sanitizers and deliberate faulty probes
   check that the test harness detects failures and reaps its own processes.
-- The control accept thread waits for socket readiness instead of checking
-  every 50 ms. Short `maverickctl` requests no longer inherit that polling delay,
-  and shutdown wakes an idle accept wait explicitly. Handler limits, peer
-  credential checks and error backoff remain in place.
 - `_NET_CLIENT_LIST_STACKING` follows the server's actual window order after
   restacking instead of publishing a separate approximation. Floating focus,
   fullscreen and dock changes refresh the stack without rewriting the unchanged
@@ -91,13 +89,6 @@ before it makes no compatibility promise.
   including after another window was inserted behind fullscreen. A column with
   no other row leaves focus and a manually positioned camera untouched instead
   of arranging and refocusing the same window.
-- Nested session shutdown also terminates programs launched with
-  `maverickctl exec` and their verified group members. Group records pair the leader PID with
-  its kernel start time; stale and legacy identities never authorise signals,
-  and live unverified groups are reported instead of silently claiming success.
-- Nested session shutdown distinguishes exited zombies from running processes.
-  WM/X-server identity checks remain strict, but unreaped children no longer
-  cause false shutdown failures or unnecessary grace-period waits.
 - Live View creation/removal refreshes `_NET_WORKAREA` with the desktop count
   and names. Root desktop metadata uses the largest live View count and publishes
   one physical workarea rectangle per desktop, rather than one per monitor.
@@ -126,8 +117,7 @@ before it makes no compatibility promise.
   cursors. Missing or invalid themes and servers without Render fall back to a
   visible core arrow.
 - X11 shell tests use private runtime/configuration directories and refuse
-  occupied displays. Shared cleanup quits only its explicit test instance via
-  `maverickctl`, then uses registered PIDs with start-time checks as a bounded
+  occupied displays. Shared cleanup uses registered PIDs and start-time checks with a bounded
   fallback. Removed global process-name kills and deletion of inherited runtime
   directories; command-substitution children remain tracked for cleanup.
 - Restart preserves the live View layout, column widths, floating geometry,
@@ -540,4 +530,3 @@ The first Maverick.
 ### Fixed
 
 - The configuration no longer forces a Dvorak layout at startup.
-
