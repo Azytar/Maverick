@@ -60,9 +60,6 @@ fn x(scenario: &Scenario, window: Window) -> TestResult<i16> {
 fn one_column(scenario: &Scenario, windows: &[Window]) -> TestResult<()> {
     for remaining in (1..windows.len()).rev() {
         scenario.chord(COLLAPSE)?;
-        // `collapse_column` is a discrete action and keeps the 60 ms duplicate
-        // window; the next identical chord must arrive after it.
-        sleep(Duration::from_millis(80));
         scenario.wait("two columns merge", |_| {
             let mut xs: Vec<i16> = windows
                 .iter()
@@ -72,6 +69,11 @@ fn one_column(scenario: &Scenario, windows: &[Window]) -> TestResult<()> {
             xs.dedup();
             Ok((xs.len() == remaining).then_some(()))
         })?;
+        // The 60 ms duplicate guard starts when the WM handles the key.
+        // Measure from the observed merge before repeating the shortcut.
+        if remaining > 1 {
+            sleep(Duration::from_millis(60));
+        }
     }
     Ok(())
 }

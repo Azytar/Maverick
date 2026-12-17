@@ -709,8 +709,7 @@ impl State {
     /// `Err(violations)` listing *every* broken invariant (never just the first).
     ///
     /// Single source of truth shared by:
-    ///   * `State::assert_invariants`, which `Engine::execute` /
-    ///     `execute_batch` call in debug builds only, and
+    ///   * `State::assert_invariants`, which `Engine::execute` calls in debug builds, and
     ///   * the fixed-seed chaos harness
     ///     (`property_invariants_hold_under_chaos`), which checks after every
     ///     step in every profile.
@@ -987,7 +986,7 @@ impl State {
     }
 
     /// `#[cfg(debug_assertions)]` only — panic on the first broken invariant.
-    /// Called by `Engine::execute` / `execute_batch` so a bad transition blows up
+    /// Called by `Engine::execute` so a bad transition blows up
     /// immediately in debug builds instead of corrupting the model silently.
     #[cfg(debug_assertions)]
     pub fn assert_invariants(&self) {

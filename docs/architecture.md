@@ -36,9 +36,16 @@ than inside it:
   read at startup and on `reload`; it never influences a frame.
 - **`maverick-sys`** — the OS boundary: signals, terminal detachment and `poll`.
 
-`maverick reload` and `maverick restart` send a fixed `_MAVERICK_LIFECYCLE_V1`
-message to the current screen’s supporting WM window. The event loop validates
-the target, format and payload, then dispatches the same actions as the keymap.
+`maverick reload` and `maverick restart` run in a separate process with one
+short-lived XCB connection. They verify the selected screen's supporting
+window and its Maverick marker before sending a fixed
+`_MAVERICK_LIFECYCLE_V1` message. The WM validates the target, format and
+payload, then dispatches the same actions as the keymap. Success tells the
+caller that X accepted the message. The WM applies it asynchronously.
+
+The engine consumes the ordered effects of each command and reconciles
+deferred focus once. Library users can read the optional domain event from
+the command report. The WM keeps no subscriber list.
 
 Configuration is data. It is validated, normalised, and reported on at load
 time (`src/userconfig.rs`), and it is never consulted to decide what a window's
@@ -46,7 +53,7 @@ geometry is.
 
 ### The runtime dependency set
 
-Two external crates, five workspace-local ones:
+The binary has two external and four workspace-local direct dependencies.
 
 ```
 maverick → maverick-core, maverick-x11, maverick-toml,
@@ -63,14 +70,9 @@ server, a GPU, or a config file.
 
 ## Desktop composition stays external
 
-Maverick draws through X11 and nothing else. There is no `default` feature, no
-optional GPU renderer: `[features]` in
-`Cargo.toml:59-63` declares `input-trace` and `window-trace` and nothing else,
-neither is on by default, and both are empty feature sets that only turn on
-logging. `cargo build` and `cargo build --no-default-features` therefore select
-the same code, and the runtime dependency list is exactly `Cargo.toml:43-54`:
-`maverick-core`, `maverick-sys`, `maverick-toml`, `maverick-x11`, `libc` and
-`x11rb`. No GL, Vulkan or graphics-library binding appears in any manifest.
+Maverick draws through X11. The default feature set is empty. The optional
+`input-trace`, `window-trace`, `work-accounting` and `fault-injection` features
+support diagnostics and testing. None adds a graphics backend.
 
 Client geometry changes reach the server as one configure at their final
 position. Overview changes only the temporary image presentation. The properties

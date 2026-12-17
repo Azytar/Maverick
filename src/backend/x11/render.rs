@@ -1250,18 +1250,6 @@ impl WindowManager {
             self.publish_active_window(None);
         }
 
-        // Announce the transition on the typed EventBus. Every focus move —
-        // pointer clicks, button grabs, EnterNotify, manage/unmanage re-focus,
-        // commands — funnels through `focus`, so this is the single choke point.
-        // `Window` and `WindowId` are both `u32` aliases, so the values pass
-        // straight through to the core's id space.
-        if prev_focused != valid_win {
-            self.engine.notify(crate::core::event::Event::FocusChanged {
-                from: prev_focused,
-                to: valid_win,
-            });
-        }
-
         Ok(())
     }
 
@@ -1381,10 +1369,6 @@ impl WindowManager {
         let retargeted =
             retarget_focus_to_window(&mut self.engine.state, &self.engine.cfg.domain(), to);
         self.pending.mark(retargeted.unwrap_or(mi), Some(to));
-        self.engine.notify(crate::core::event::Event::FocusChanged {
-            from: Some(from),
-            to: Some(to),
-        });
         #[cfg(debug_assertions)]
         self.engine.state.assert_invariants();
         trace!("client_focus_accepted", "from={from:#x} to={to:#x}");

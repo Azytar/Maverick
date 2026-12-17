@@ -10,7 +10,16 @@ sets its supported contract. The `0.x` line makes no compatibility promise.
 
 ## [Unreleased]
 
-Nothing yet.
+### Changed
+
+- The standalone reload and restart commands use the same XCB transport as
+  the window manager. Each command batches independent discovery requests.
+
+### Fixed
+
+- `maverick reload` and `maverick restart` report that no compatible Maverick
+  is running if the supporting window disappears. They also reject a root
+  window that claims to be its own supporting window.
 
 ## [2.0.0-rc.1] - not released
 

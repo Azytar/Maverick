@@ -134,8 +134,7 @@ impl Scenario {
 
     /// The root's `_NET_SUPPORTING_WM_CHECK` window, when published.
     ///
-    /// The value changes when a new window-manager instance takes over, which
-    /// is how a restart is observed without trusting a log line.
+    /// An XID can be reused after exec, so this alone cannot identify a restart.
     pub fn supporting_check(&self) -> TestResult<Option<Window>> {
         Ok(
             oracle::property_windows(&self.connection, self.root, b"_NET_SUPPORTING_WM_CHECK")?
@@ -179,30 +178,34 @@ impl Scenario {
     /// instance's own readiness record is counted instead, then EWMH state is
     /// required to be republished before the caller snapshots the session.
     pub fn restart(&mut self, restart_chord: &[u32]) -> TestResult<()> {
-        let ready_before = self.ready_records();
-        self.chord(restart_chord)?;
-        self.wait("replacement instance becomes ready", |_| {
-            Ok(if self.ready_records() > ready_before {
-                Some(())
-            } else {
-                None
-            })
-        })?;
+        self.restart_by(|scenario| scenario.chord(restart_chord))
+    }
+
+    /// Like [`restart`](Self::restart), for a request that is not a key chord.
+    pub fn restart_by(&mut self, request: impl FnOnce(&Self) -> TestResult<()>) -> TestResult<()> {
+        let ready_before = self.wait_for_instance_after(0)?;
+        request(self)?;
+        self.wait_for_instance_after(ready_before)?;
         self.wait("replacement republishes EWMH state", |c| {
-            Ok(if oracle::current_desktop(c, self.root)?.is_some() {
-                Some(())
-            } else {
-                None
-            })
+            Ok(oracle::current_desktop(c, self.root)?.map(|_| ()))
         })?;
         Ok(())
     }
 
-    /// Count the `maverick ready` records the owned process has written.
+    /// Desktop properties appear before the initial readiness record. Wait for
+    /// that record before taking a baseline, or it can look like a restart.
+    pub fn wait_for_instance_after(&self, previous: usize) -> TestResult<usize> {
+        self.wait("window manager reports ready", |_| {
+            let count = self.instances();
+            Ok((count > previous).then_some(count))
+        })
+    }
+
+    /// How many instances of the owned process have reported `maverick ready`.
     ///
     /// The logs are regular files inherited across `exec`, so the count grows
     /// once per instance and cannot be forged by the old process staying up.
-    fn ready_records(&self) -> usize {
+    pub fn instances(&self) -> usize {
         self.wm
             .log_paths()
             .iter()

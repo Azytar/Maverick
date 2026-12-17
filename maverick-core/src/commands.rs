@@ -1,42 +1,7 @@
-//! Typed command surface for Maverick.
-//!
-//! What owns: the `Command` trait (`&mut State, &DomainConfig` → `CommandReport`)
-//! plus every typed command (`FocusDirection`, `MoveWindow`, `ToggleFullscreen`,
-//! `ToggleMaximize`, `RestoreLayout`, `GrowColumn`, `PageSnap`, …) and the pure
-//! helpers they share (`apply_fullscreen_topology`, `apply_maximize`,
-//! `decide_manage_focus`, `reconcile_pending_focus_after_transition`).
-//!
-//! Exposes: `Command`, the single mutation entry point for `Engine::execute`,
-//! and the shared focus/overlay helpers used by both the keyboard and the EWMH
-//! paths.
-//!
-//! Leaves to others: X11/GL execution (the backend drains the returned
-//! `Effect`s in order), `layout::arrange` geometry, `present::present_into`
-//! overlays, and `EventBus` dispatch.
-//!
-//! # The purity contract
-//!
-//! Every command is a pure transformation over `State`/`DomainConfig`:
-//!
-//! - It performs no I/O, makes no X11 round trip, and never reads the wall
-//!   clock. Anything that must happen outside the process is *returned* as an
-//!   ordered `Vec<Effect>` for the backend to apply, never performed inline.
-//! - It returns at most one `Event` naming the domain fact it represents (see
-//!   `core::event`). A command knows its own event, never its consumers; the
-//!   backend, bars, hooks and tests all subscribe to the `Engine`'s
-//!   `EventBus`.
-//!
-//! This is what makes the reducer testable at all: tests assert on the returned
-//! `Effect` list with no X server and no timing. It also means
-//! the returned order *is* the contract — the backend applies effects in
-//! sequence, so `MarkRestack` before `ArrangeMonitor` when stacking changed and
-//! `SetFullscreen`/`SetMaximized` after the arrange that the new presentation
-//! state implies.
-//!
-//! The `pending_focus` safety net (`reconcile_pending_focus_after_transition`)
-//! is the centralized post-condition check that `Engine::execute` and
-//! `execute_batch` run after every command, before the debug-only
-//! `assert_invariants`.
+//! Pure commands mutate state and report ordered effects plus an optional
+//! domain event. The backend applies effects in sequence, so a restack must
+//! precede the arrange that consumes it. Commands never perform I/O or read
+//! the wall clock.
 
 use crate::config::DomainConfig;
 use crate::effect::Effect;
@@ -396,7 +361,7 @@ pub fn consume_pending_focus(
 /// that `consume_pending_focus` and the invariant check share): if the deferred
 /// window is still alive, focus it; otherwise drop the deferral.
 ///
-/// Centralized safety net called from `Engine::execute`/`execute_batch` right
+/// Centralized safety net called from `Engine::execute` right
 /// before `assert_invariants`, so the `pending_focus` invariant holds right after
 /// every `Command::execute()`. Sharing the exact predicate with
 /// `consume_pending_focus` is what makes double resolution impossible: those
@@ -705,10 +670,7 @@ impl Command for PageSnap {
 
 /// Pure mutation of `State`/`DomainConfig` into `Effect`s and an optional `Event`.
 ///
-/// The single entry point `Engine::execute`/`execute_batch` call. Implementors
-/// never touch X11/GL — they decide *what* (`Effect` vocabulary) and *which
-/// domain fact* (`Event`), leaving *how* to the backend. Every `Engine` mutation
-/// funnels through this trait so effects and events stay auditable.
+/// The caller reconciles pending focus before applying the effects.
 pub trait Command {
     fn execute(&mut self, state: &mut State, cfg: &DomainConfig) -> CommandReport;
 }

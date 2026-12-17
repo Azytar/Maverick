@@ -17,6 +17,9 @@ const SESSION_KEYS: &[&str] = &[
     "DBUS_SESSION_BUS_ADDRESS",
     "SESSION_MANAGER",
     "LD_PRELOAD",
+    // Maverick falls back to RUST_LOG when MAVERICK_LOG is unset. Restart
+    // tests count the default info-level readiness record across exec.
+    "RUST_LOG",
 ];
 
 /// An isolated directory tree for one test process.
@@ -157,6 +160,7 @@ mod tests {
             .env("XAUTHORITY", "/tmp/real-authority")
             .env("WAYLAND_DISPLAY", "wayland-0")
             .env("MAVERICK_CONFIG", "/tmp/leak.toml")
+            .env("RUST_LOG", "off")
             .env("MAVERICK_LOG", "debug");
         environment.configure(&mut command);
         let variables: std::collections::HashMap<_, _> = command
@@ -168,6 +172,7 @@ mod tests {
             "XAUTHORITY",
             "WAYLAND_DISPLAY",
             "MAVERICK_CONFIG",
+            "RUST_LOG",
             "MAVERICK_LOG",
         ] {
             assert_eq!(

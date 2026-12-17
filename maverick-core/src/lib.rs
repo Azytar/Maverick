@@ -25,7 +25,7 @@
 //! # Invariants
 //!
 //! Checked by [`State::check_invariants`], which `State::assert_invariants`
-//! runs after every `Engine::execute` / `execute_batch` in debug builds:
+//! runs after every `Engine::execute` in debug builds:
 //!
 //! A. Every window is referenced from exactly one place — a column's window
 //!    list (`Workspace::columns`) or a View's float list

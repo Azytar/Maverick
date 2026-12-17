@@ -2,13 +2,13 @@
 //!
 //! This module owns the *logical* window-manager state machine:
 //! what windows exist, where they should be placed, what effects
-//! must be applied to X11, and what domain events to publish.
+//! must be applied to X11.
 //! It deliberately knows nothing about X11 — that lives in `crate::backend`.
 //!
 //! # State flow
 //!
 //! ```text
-//! input/event → Engine::dispatch(Action) → Command::execute → effects + Event
+//! input/event → Engine::dispatch(Action) → Command::execute → effects
 //!     → Backend::execute → DesiredState → Reconciler → AppliedState → X11
 //! ```
 //!
@@ -16,8 +16,6 @@
 //!   *what* should happen; commands never touch X11 or GPU handles.
 //! - **Effect** — the semantic vocabulary the core uses to tell the
 //!   backend what to do. The backend decides *how* (which X11 calls).
-//! - **Event** — a domain fact published to subscribers after a command
-//!   mutates state. Consumers react without knowing which command caused it.
 //! - **`DesiredState`** — the explicit, pure snapshot of where every window
 //!   should be, produced by `layout::arrange` + `present::present_into`.
 //! - **`AppliedState`** — what X11 *actually* has; the reconciler diffs
@@ -27,12 +25,10 @@
 //! # Modules
 //!
 //! - `action` — single source of truth for the action vocabulary
-//! - `capability` — read-only public API for bars/hooks.
 //! - `commands` — typed `Command` implementations for every action.
 //! - `desired` — `DesiredState` / `DesiredWindow` for the reconcile pipeline.
 //! - `effect` — the `Effect` enum vocabulary.
 //! - `engine` — `Engine` struct: central mutation entry point.
-//! - `event` — `EventBus` publish/subscribe + domain event types.
 //! - `layout` — columnar layout engine (coordinates only, never stored).
 //! - `present` — presentation overlay: fullscreen/maximize geometry rewrites.
 //! - `invariants` — test-only end-state contract between the focus pipeline
@@ -42,7 +38,9 @@
 
 // Pure domain vocabulary now lives in `maverick-core`; re-exporting the module
 // keeps every existing `crate::core::<module>::…` path valid.
-pub use maverick_core::{action, capability, desired, effect, event};
+#[cfg(test)]
+use maverick_core::event;
+pub use maverick_core::{action, desired, effect};
 
 pub mod commands;
 pub mod engine;
@@ -70,9 +68,7 @@ pub(crate) mod test_support;
 #[global_allocator]
 static COUNTING_ALLOCATOR: framebench::Counting = framebench::Counting;
 
-pub use capability::{Query, WindowInfo};
 pub use commands::Command;
 pub use engine::Engine;
 pub use maverick_core::action::{name as action_name, parse as parse_action};
 pub use maverick_core::effect::Effect;
-pub use maverick_core::event::{CommandReport, Event, EventHandler};

@@ -1,20 +1,5 @@
-//! Central mutation entry point — the only writer of `State`/`Cfg`.
-//!
-//! What owns: `Engine` (`State` + `Cfg` + `EventBus`), and the wiring that maps
-//! a wire `Action` into typed `Command`s via `dispatch`.
-//!
-//! Exposes: `Engine::new`, `subscribe`/`notify`, `query`,
-//! `execute` (single command), `execute_batch` (coalesced transaction), and
-//! `dispatch` (canonical wire → command adapter).
-//!
-//! Leaves to others: all X11/GL side-effects (owned by `Backend::execute` over
-//! `Effect`s), layout projection (`layout::arrange`), presentation overlays
-//! (`present::present_into`), and the `AppliedState`/reconciler diff.
-//!
-//! Invariants: every mutation funnels through `execute`/`execute_batch`, which
-//! publish exactly one `Event` stream and append a centralized `pending_focus`
-//! safety net (`reconcile_pending_focus_after_transition`) before the debug-only
-//! `assert_invariants`. Batches coalesce effects/events into a single publish.
+//! Convert each action to a domain command and return its ordered effects.
+//! Pending focus is reconciled once, before the backend sees the effects.
 
 use crate::config::Cfg;
 use crate::core::commands::{
@@ -26,15 +11,11 @@ use crate::core::commands::{
     Spawn, ToggleFloat, ToggleFullscreen, ToggleMaximize, ToggleOverview, ViewWorkspace,
 };
 use crate::core::effect::Effect;
-use crate::core::event::{Event, EventBus, EventHandler};
 use crate::types::*;
 
-/// Central state machine: owns `State` + `Cfg` and is the sole path that
-/// mutates them. Backends observe via `Effect`s; bars/tests via `EventBus`.
 pub struct Engine {
     pub state: State,
     pub cfg: Cfg,
-    bus: EventBus,
 }
 
 impl Engine {
@@ -42,69 +23,18 @@ impl Engine {
         Self {
             state: State::new(),
             cfg,
-            bus: EventBus::new(),
         }
     }
 
-    /// Subscribe a handler to domain events. This is the seam where bars,
-    /// hooks and tests observe what changed — without knowing
-    /// which command caused it.
-    pub fn subscribe(&mut self, handler: Box<dyn EventHandler>) {
-        self.bus.subscribe(handler);
-    }
-
-    /// Publish a domain event that did NOT originate from a `Command` — e.g. a
-    /// pointer-driven focus change, or a window entering/leaving the managed set
-    /// from the backend's own X11 handling. Subscribers then see exactly one
-    /// event stream no matter who caused the transition: commands announce
-    /// their own events through `execute`, the backend announces the rest here.
-    pub fn notify(&mut self, ev: Event) {
-        self.bus.publish(&ev);
-    }
-
-    /// Read-only public view of the WM for external consumers (bars, hooks,
-    /// tests). Never write through this — write via `execute(Command)`.
-    pub fn query(&self) -> crate::core::capability::Query<'_> {
-        crate::core::capability::Query::new(&self.state)
-    }
-
-    /// Execute a single command: applies it to `State`/`Cfg`, publishes its
-    /// domain event, and returns the effects for the backend. A single user
-    /// gesture maps to one command, so one state publish here is correct.
-    ///
-    /// The returned list is the complete, ordered script for this command, and
-    /// the backend drains it in sequence (`Backend::execute`). The order is part
-    /// of the contract, not an implementation detail:
-    ///
-    ///   * the command's own state-changing effects first, in the order its
-    ///     domain logic decided (e.g. `MarkRestack` before the `ArrangeMonitor`
-    ///     that consumes it);
-    ///   * then the safety net's `FocusWindow`, which is itself
-    ///     state-changing — the sink writes `sel_mon`, `mon.focused` and
-    ///     `presented_maximize` when it applies it;
-    ///
-    /// Safety net: before returning, resolves any `pending_focus` whose overlay
-    /// owner is no longer presented via `reconcile_pending_focus_after_transition`
-    /// (appending `FocusWindow` if no such effect already exists), then checks
-    /// `assert_invariants` in debug.
+    /// Keep the command's order, including restack before arrange. If an overlay
+    /// disappeared, append the deferred focus unless the command chose a target.
     pub fn execute(&mut self, mut cmd: impl Command) -> Vec<Effect> {
         crate::work::bump(crate::work::Work::Commands);
-        let domain = self.cfg.domain();
-        let report = cmd.execute(&mut self.state, &domain);
-        if let Some(ev) = &report.event {
-            self.bus.publish(ev);
-        }
-        let mut effects = report.effects;
-        // Centralized safety net: resolve any `pending_focus` whose overlay owner
-        // is no longer presented, right before the debug-only invariant check,
-        // so no transition can leave a transient violation behind.
+        let mut effects = cmd.execute(&mut self.state, &self.cfg.domain()).effects;
         if let Some(w) =
             crate::core::commands::reconcile_pending_focus_after_transition(&mut self.state)
         {
-            // Match only `Some`: a command that already emitted
-            // `FocusWindow(None)` (e.g. `ViewWorkspace` with no focus target)
-            // must NOT suppress the reconciled `Some(w)` — otherwise the
-            // logical focus the safety net just installed never reaches X.
+            // FocusWindow(None) still needs the reconciled target to reach X11.
             if !effects
                 .iter()
                 .any(|e| matches!(e, Effect::FocusWindow(Some(_))))
@@ -117,70 +47,26 @@ impl Engine {
         effects
     }
 
-    ///
-    /// Execute a batch in order. Safety net: same `pending_focus` reconciliation as `execute` — after all
-    /// commands have run and events have been published, any orphaned
-    /// `pending_focus` (owner no longer presented) is resolved and a
-    /// `FocusWindow` appended if needed, before `assert_invariants`.
-    pub fn execute_batch(
-        &mut self,
-        commands: impl IntoIterator<Item = Box<dyn Command>>,
-    ) -> Vec<Effect> {
-        let mut all = Vec::new();
-        let mut events = Vec::new();
-        for mut cmd in commands {
-            crate::work::bump(crate::work::Work::Commands);
-            let domain = self.cfg.domain();
-            let report = cmd.execute(&mut self.state, &domain);
-            if let Some(event) = report.event {
-                events.push(event);
-            }
-            if !report.effects.is_empty() {
-                all.extend(report.effects);
-            }
-        }
-        // Publish domain events after all commands ran, so observers see a
-        // coherent final state rather than intermediate snapshots.
-        for ev in &events {
-            self.bus.publish(ev);
-        }
-        // Same centralized safety net as `execute`, run once for the whole
-        // transaction: an intermediate step of the batch may legitimately have
-        // left the overlay owner unpresented, so only the end state matters.
-        if let Some(w) =
-            crate::core::commands::reconcile_pending_focus_after_transition(&mut self.state)
+    // A stale selection must not redirect a shortcut to a different monitor.
+    // State::mon() clamps the index, so use the exact selection here.
+    fn on_focused<C: Command>(&mut self, command: impl FnOnce(WindowId) -> C) -> Vec<Effect> {
+        match self
+            .state
+            .monitors
+            .get(self.state.sel_mon)
+            .and_then(|m| m.focused)
         {
-            // Same `Some`-only rule as `execute` (see above).
-            if !all
-                .iter()
-                .any(|e| matches!(e, Effect::FocusWindow(Some(_))))
-            {
-                all.push(Effect::FocusWindow(Some(w)));
-            }
+            Some(win) => self.execute(command(win)),
+            None => Vec::new(),
         }
-        #[cfg(debug_assertions)]
-        self.state.assert_invariants();
-        all
     }
 
-    /// Canonical wire adapter: converts the serializable `Action` vocabulary
-    /// (keymap, X11 lifecycle requests) into typed commands. This is the
-    /// single place that maps an action to a command — there is no second
-    /// imperative path. Domain logic lives in the commands; the adapter only
-    /// resolves the focused window when an action needs one.
+    /// Key bindings and X11 requests share the same command implementations.
     pub fn dispatch(&mut self, action: Action) -> Vec<Effect> {
         match action {
             Action::CenterFocusedColumn => self.execute(CenterFocusedColumn),
             Action::FocusDir(dir) => self.execute(FocusDirection(dir)),
-            Action::MoveDir(dir) => match self
-                .state
-                .monitors
-                .get(self.state.sel_mon)
-                .and_then(|m| m.focused)
-            {
-                Some(w) => self.execute(MoveWindow(w, dir)),
-                None => vec![],
-            },
+            Action::MoveDir(dir) => self.on_focused(|w| MoveWindow(w, dir)),
             Action::View(ws_idx) => self.execute(ViewWorkspace(ws_idx)),
             Action::ViewNext => self.execute(NextView),
             Action::ViewPrev => self.execute(PreviousView),
@@ -192,10 +78,7 @@ impl Engine {
             }
             Action::GrowCol(px) => self.execute(GrowColumn(px)),
             Action::GrowColPct(pct) => {
-                // Resolved here, against the live workarea, rather than by the
-                // caller: the percentage is a statement about *this* monitor,
-                // and a tool that had to know the workarea to convert it would
-                // be duplicating a layout decision outside the layout.
+                // Percentage steps track the selected monitor's current workarea.
                 let workarea_w = self
                     .state
                     .monitors
@@ -211,31 +94,8 @@ impl Engine {
             Action::NewColumn => self.execute(NewColumn),
             Action::CollapseColumn => self.execute(CollapseColumn),
             Action::FocusMon(dir) => self.execute(FocusMonitor(dir)),
-            Action::MoveMon(dir) => {
-                let mi = self.state.sel_mon;
-                if mi >= self.state.monitors.len() {
-                    return vec![];
-                }
-                let win = match self.state.monitors.get(mi).and_then(|m| m.focused) {
-                    Some(w) => w,
-                    None => return vec![],
-                };
-                self.execute(MoveWindowToMonitor(win, dir))
-            }
-            Action::Kill => {
-                let mi = self.state.sel_mon;
-                if let Some(w) = self.state.monitors.get(mi).and_then(|m| m.focused) {
-                    self.execute(KillWindow(w))
-                } else {
-                    vec![]
-                }
-            }
-            // Window-targeted actions. Each names the window instead of
-            // resolving the focused one, and each is the *same* command the
-            // keybinding uses — only the target differs. That is the whole
-            // point: a tool and a keypress cannot reach different code, so
-            // there is no second implementation of "float a window" to keep
-            // in step.
+            Action::MoveMon(dir) => self.on_focused(|w| MoveWindowToMonitor(w, dir)),
+            Action::Kill => self.on_focused(KillWindow),
             Action::FocusWindow(win) => self.execute(FocusWindow(Some(win))),
             Action::MoveWindow(dir, win) => self.execute(MoveWindow(win, dir)),
             Action::CloseWindow(win) => self.execute(KillWindow(win)),
@@ -261,22 +121,8 @@ impl Engine {
             Action::Reload => self.execute(Reload),
             Action::ToggleFloat => self.execute(ToggleFloat(None)),
             Action::RestoreLayout => self.execute(RestoreLayout(None)),
-            Action::ToggleFullscreen => {
-                let mi = self.state.sel_mon;
-                if let Some(win) = self.state.monitors.get(mi).and_then(|m| m.focused) {
-                    self.execute(ToggleFullscreen(Some(win)))
-                } else {
-                    vec![]
-                }
-            }
-            Action::ToggleMaximize => {
-                let mi = self.state.sel_mon;
-                if let Some(win) = self.state.monitors.get(mi).and_then(|m| m.focused) {
-                    self.execute(ToggleMaximize(Some(win)))
-                } else {
-                    vec![]
-                }
-            }
+            Action::ToggleFullscreen => self.on_focused(|w| ToggleFullscreen(Some(w))),
+            Action::ToggleMaximize => self.on_focused(|w| ToggleMaximize(Some(w))),
             Action::ToggleOverview => self.execute(ToggleOverview),
             Action::OverviewNav(dir) => self.execute(OverviewNav(dir)),
             Action::OverviewEnter => self.execute(OverviewEnter),

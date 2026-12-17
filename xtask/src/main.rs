@@ -278,6 +278,8 @@ const TESTKIT_RESTART: Step = Step {
         "maverick-testkit",
         "--test",
         "restart",
+        "--test",
+        "lifecycle_request",
         "--locked",
         "--",
         "--ignored",
