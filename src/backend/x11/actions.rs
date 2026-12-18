@@ -166,7 +166,7 @@ impl WindowManager {
                 self.update_ewmh_desktop_count()?;
                 self.update_workarea()?;
             }
-            Effect::Spawn(cmd) => Self::spawn(&cmd, "spawn"),
+            Effect::Spawn(cmd) => autostart::spawn(&cmd, "spawn"),
             Effect::Quit => self.begin_shutdown(),
             Effect::Restart => self.restart(),
             Effect::Reload => self.reload_config()?,
@@ -211,6 +211,15 @@ impl WindowManager {
         // original launch exactly.
         let args = self.launch_args.clone();
 
+        // Keep the old WM in control until replacements can start safely.
+        if !self.managed.stop_all() {
+            log::error!("restart cancelled: managed children are still exiting");
+            let _ = self
+                .conn
+                .delete_property(self.root, self.atoms.maverick_restart);
+            return;
+        }
+
         crate::fault::inject(crate::fault::FaultPoint::BeforeX11Release);
         let _ = self.cleanup();
         crate::fault::inject(crate::fault::FaultPoint::AfterX11Release);
@@ -240,24 +249,6 @@ impl WindowManager {
             .conn
             .delete_property(self.root, self.atoms.maverick_restart);
         self.engine.state.running = false;
-    }
-
-    pub(super) fn spawn(cmd: &[String], source: &str) {
-        use std::process::{Command, Stdio};
-
-        let Some((bin, args)) = cmd.split_first() else {
-            return;
-        };
-        // Inherited terminal descriptors can keep the login session alive.
-        if let Err(error) = Command::new(bin)
-            .args(args)
-            .stdin(Stdio::null())
-            .stdout(Stdio::null())
-            .stderr(Stdio::null())
-            .spawn()
-        {
-            log::error!("{source} '{bin}' failed: {error}");
-        }
     }
 
     pub(super) fn kill(&self, win: Window) -> Result<(), Box<dyn std::error::Error>> {
@@ -351,7 +342,7 @@ impl WindowManager {
         // The check sits above `reconcile_workspaces` on purpose — it must run
         // before anything is mutated for a rejected reload to leave the session
         // untouched.
-        let (source, cfg, diag) = crate::userconfig::load_from_path_classified(&path);
+        let (source, mut cfg, diag) = crate::userconfig::load_from_path_classified(&path);
         crate::userconfig::dump_diagnostics(&path, &diag);
         if source != crate::userconfig::ConfigSource::UserFile {
             log::warn!(
@@ -359,6 +350,11 @@ impl WindowManager {
                 path.display()
             );
             return Ok(());
+        }
+
+        if diag.invalid_managed {
+            log::warn!("reload: keeping previous managed autostart list");
+            cfg.managed.clone_from(&self.engine.cfg.managed);
         }
 
         let tags_changed =
@@ -444,12 +440,16 @@ impl WindowManager {
             }
             self.arrange(mi)?;
         }
+        if !diag.invalid_managed && self.shutdown_deadline.is_none() {
+            self.managed.reconcile(&self.engine.cfg.managed);
+        }
         log::info!(
-            "reload: {} tags, {} keybinds, {} rules, {} autostart",
+            "reload: {} tags, {} keybinds, {} rules, {} autostart, {} managed",
             self.engine.cfg.tag_names.len(),
             self.engine.cfg.keybinds.len(),
             self.engine.cfg.rules.len(),
             self.engine.cfg.autostart.len(),
+            self.engine.cfg.managed.len(),
         );
         Ok(())
     }

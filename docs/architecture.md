@@ -34,7 +34,7 @@ than inside it:
 
 - **`maverick-toml`** — a zero-dependency TOML-subset parser. Configuration is
   read at startup and on `reload`; it never influences a frame.
-- **`maverick-sys`** — the OS boundary: signals, terminal detachment and `poll`.
+- **`maverick-sys`** — the OS boundary: signals, child pidfds, terminal detachment and `poll`.
 
 `maverick reload` and `maverick restart` run in a separate process with one
 short-lived XCB connection. They verify the selected screen's supporting
@@ -235,6 +235,24 @@ image rectangles belong to the camera presentation and are never written back
 to clients.
 
 ---
+
+## Autostart and process ownership
+
+`Startup::detect` consumes the one-shot PID marker before any child can
+inherit it. A cold launch runs `commands` once after EWMH publication.
+The decision is independent of the optional layout snapshot.
+
+`src/backend/x11/autostart.rs` reconciles `managed` by full argv. The
+`maverick-sys` handle pins the child with a pidfd and checks direct parentage
+after capture because `SA_NOCLDWAIT` allows early PID reuse. Signals go
+through that descriptor. The WM never waits for a child exit status or
+stores PIDs in X properties.
+
+During reload only retiring children add descriptors and deadlines to the
+event loop. The most recent configuration supplies replacements after all
+pending exits. Final teardown uses a bounded poll across those descriptors
+because the loop will no longer run. Restart checks that the old children
+have exited before releasing X11 ownership.
 
 ## Restart handoff
 

@@ -200,11 +200,12 @@ fn main() {
 
     let cfg = config::load_config(config_path.as_deref().map(std::path::Path::new));
     log::info!(
-        "config: {} tags, {} keybinds, {} rules, {} autostart",
+        "config: {} tags, {} keybinds, {} rules, {} autostart, {} managed",
         cfg.tag_names.len(),
         cfg.keybinds.len(),
         cfg.rules.len(),
         cfg.autostart.len(),
+        cfg.managed.len(),
     );
 
     match backend::x11::WindowManager::new(

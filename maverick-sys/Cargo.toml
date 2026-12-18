@@ -17,4 +17,5 @@ libc = "0.2"
 rustix = { version = "1", default-features = false, features = [
     "std",
     "event",
+    "process",
 ] }

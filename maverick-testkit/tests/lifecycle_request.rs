@@ -319,3 +319,152 @@ fn extra_arguments_are_a_usage_error_and_send_nothing() -> TestResult<()> {
     assert_eq!(views(&scenario)?, Some(3));
     Ok(())
 }
+
+// Read only this WM's direct children. Multiple instances of the same binary
+// have distinct arguments, so killing by executable name would fail the test.
+fn sleep_pids(scenario: &Scenario, seconds: &[u32]) -> TestResult<Vec<u32>> {
+    let pid = scenario.wm().id();
+    let children = format!("/proc/{pid}/task/{pid}/children");
+    scenario.wait("exact set of foreground children", |_| {
+        let list = fs::read_to_string(&children)?;
+        if list.split_whitespace().count() != seconds.len() {
+            return Ok(None);
+        }
+        let mut result = vec![0; seconds.len()];
+        for child in list.split_whitespace() {
+            let Ok(cmd) = fs::read(format!("/proc/{child}/cmdline")) else {
+                return Ok(None);
+            };
+            let matches = |n: &u32| cmd == format!("sleep\0{n}\0").as_bytes();
+            let Some(slot) = seconds.iter().position(matches) else {
+                return Ok(None);
+            };
+            result[slot] = child.parse::<u32>()?;
+        }
+        Ok((!result.contains(&0)).then_some(result))
+    })
+}
+
+fn with_managed(views: u32, managed: &str) -> String {
+    format!(
+        "[general]\nview_count = {views}\n[autostart]\n\
+         commands = [[\"sleep\", \"120\"]]\nmanaged = {managed}\n"
+    )
+}
+
+#[test]
+#[ignore = "requires Xvfb and a release Maverick binary"]
+fn managed_reloads_diff_argv_and_restart_replaces_only_managed_children() -> TestResult<()> {
+    let config = with_managed(3, r#"[["sleep", "121"], ["sleep", "122"]]"#);
+    let mut scenario = Scenario::start(&config)?;
+    let original = sleep_pids(&scenario, &[120, 121, 122])?;
+
+    let reordered = with_managed(4, r#"[["sleep", "122"], ["sleep", "121"]]"#);
+    scenario.write_config(&reordered)?;
+    accept(&scenario, "reload")?;
+    wait_views(&scenario, 4)?;
+    assert_eq!(sleep_pids(&scenario, &[120, 121, 122])?, original);
+
+    scenario.write_config(&with_managed(3, "true"))?;
+    accept(&scenario, "reload")?;
+    wait_views(&scenario, 3)?;
+    assert_eq!(sleep_pids(&scenario, &[120, 121, 122])?, original);
+
+    let changed = reordered.replace("122", "123");
+    scenario.write_config(&changed)?;
+    accept(&scenario, "reload")?;
+    wait_views(&scenario, 4)?;
+    let updated = sleep_pids(&scenario, &[120, 121, 123])?;
+    assert_eq!(updated[..2], original[..2]);
+    assert_ne!(updated[2], original[2]);
+
+    restart_without_layout(&mut scenario, &changed)?;
+    let restarted = sleep_pids(&scenario, &[120, 121, 123])?;
+    assert_eq!(restarted[0], original[0]);
+    assert_ne!(restarted[1], updated[1]);
+    assert_ne!(restarted[2], updated[2]);
+    Ok(())
+}
+
+#[test]
+#[ignore = "requires Xvfb and a release Maverick binary"]
+fn managed_removal_and_shutdown_stop_only_owned_children() -> TestResult<()> {
+    let config = format!("{CONFIG}managed = [[\"sleep\", \"121\"]]\n");
+    let mut scenario = Scenario::start(&config)?;
+    let first = sleep_pids(&scenario, &[121])?;
+    scenario.write_config(&format!("{}managed = []\n", four_views()))?;
+    accept(&scenario, "reload")?;
+    wait_views(&scenario, 4)?;
+    sleep_pids(&scenario, &[])?;
+
+    scenario.write_config(&config)?;
+    accept(&scenario, "reload")?;
+    wait_views(&scenario, 3)?;
+    let second = sleep_pids(&scenario, &[121])?;
+    assert_ne!(first, second);
+    scenario.wm().signal(Signal::TERM)?;
+    let status = scenario
+        .wm_mut()
+        .wait_until(Deadline::new(Duration::from_secs(5)))?
+        .ok_or("Maverick did not shut down")?;
+    assert!(status.success());
+    let child = std::path::PathBuf::from(format!("/proc/{}", second[0]));
+    scenario.wait("managed child exits with Maverick", |_| {
+        Ok((!child.exists()).then_some(()))
+    })?;
+    Ok(())
+}
+
+#[test]
+#[ignore = "requires Xvfb and a release Maverick binary"]
+fn a_slow_stop_keeps_serving_x11_and_uses_the_latest_reload() -> TestResult<()> {
+    use rustix::process::{pidfd_open, pidfd_send_signal, Pid, PidfdFlags};
+
+    let config = with_managed(3, r#"[["sleep", "121"]]"#);
+    let scenario = Scenario::start(&config)?;
+    let original = sleep_pids(&scenario, &[120, 121])?;
+    let child = Pid::from_raw(original[1] as i32).ok_or("invalid child PID")?;
+    let handle = pidfd_open(child, PidfdFlags::empty())?;
+    pidfd_send_signal(&handle, Signal::STOP)?;
+    let status = format!("/proc/{}/status", original[1]);
+    scenario.wait("child is stopped", |_| {
+        let state = fs::read_to_string(&status)?;
+        Ok(state.contains("State:\tT").then_some(()))
+    })?;
+
+    // A stopped child cannot handle SIGTERM. The WM must apply the next
+    // reload while that child still exists, before escalating on its deadline.
+    scenario.write_config(&with_managed(4, r#"[["sleep", "122"]]"#))?;
+    accept(&scenario, "reload")?;
+    wait_views(&scenario, 4)?;
+    scenario.write_config(&with_managed(3, r#"[["sleep", "123"]]"#))?;
+    accept(&scenario, "reload")?;
+    wait_views(&scenario, 3)?;
+    assert_eq!(sleep_pids(&scenario, &[120, 121])?, original);
+    let final_pids = sleep_pids(&scenario, &[120, 123])?;
+    assert_eq!(final_pids[0], original[0]);
+    Ok(())
+}
+
+#[test]
+#[ignore = "requires Xvfb and a release Maverick binary"]
+fn a_managed_child_that_exits_is_retried_on_explicit_reload() -> TestResult<()> {
+    use rustix::process::{pidfd_open, pidfd_send_signal, Pid, PidfdFlags};
+
+    let managed = r#"[["sleep", "121"]]"#;
+    let scenario = Scenario::start(&with_managed(3, managed))?;
+    let original = sleep_pids(&scenario, &[120, 121])?;
+    let child = Pid::from_raw(original[1] as i32).ok_or("invalid child PID")?;
+    let handle = pidfd_open(child, PidfdFlags::empty())?;
+    pidfd_send_signal(&handle, Signal::TERM)?;
+    scenario.switch_view(2)?;
+    assert_eq!(sleep_pids(&scenario, &[120])?, &original[..1]);
+
+    scenario.write_config(&with_managed(4, managed))?;
+    accept(&scenario, "reload")?;
+    wait_views(&scenario, 4)?;
+    let updated = sleep_pids(&scenario, &[120, 121])?;
+    assert_eq!(updated[0], original[0]);
+    assert_ne!(updated[1], original[1]);
+    Ok(())
+}

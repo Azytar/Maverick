@@ -10,6 +10,13 @@ sets its supported contract. The `0.x` line makes no compatibility promise.
 
 ## [Unreleased]
 
+### Added
+
+- Optional `[autostart].managed` entries follow the window manager's lifetime.
+  Reload keeps matching children, removes old entries and starts missing ones.
+  Restart replaces managed children while `commands` continues to run once per
+  fresh launch.
+
 ### Changed
 
 - The standalone reload and restart commands use the same XCB transport as

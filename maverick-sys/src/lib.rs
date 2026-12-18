@@ -27,6 +27,9 @@
 //! valid `pollfd`s and treats `EINTR`/errors as wakeups. `detach_from_terminal`
 //! is best-effort, never calls `setsid`, and only redirects terminal stdin/stdout to /dev/null.
 
+mod child;
+pub use child::ManagedChild;
+
 use std::os::fd::{AsRawFd, OwnedFd};
 use std::sync::atomic::{AtomicBool, AtomicI32, Ordering};
 use std::sync::OnceLock;

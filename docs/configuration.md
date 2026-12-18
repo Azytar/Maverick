@@ -115,24 +115,67 @@ position = [120, 100]
 
 ## Autostart
 
-`[autostart] commands` is a list of argument lists:
+Choose a list for each program according to what should happen when you
+restart Maverick. Both lists default to empty. Existing configurations that
+use only `commands` keep their behaviour.
 
 ```toml
 [autostart]
-commands = [["polybar", "main"], ["picom", "--vsync"]]
+commands = [["picom"], ["feh", "--bg-fill", "/path/to/wallpaper.png"]]
+managed = [["polybar", "main"]]
 ```
 
-A list replaces the compiled one. The default is empty. Maverick runs each
-entry once on a fresh launch, after it has published the X11 desktop.
-`maverick reload` and `maverick restart` leave those processes alone, even
-if the saved window layout cannot be restored. Edits to the list take effect
-on the next fresh launch. A separate `maverick --replace` is a fresh launch.
+This starts Picom, sets the wallpaper and launches a panel. Running
+`maverick restart` replaces only the panel. Both lists use one array per
+invocation. The first string names the executable and each remaining string
+is a separate argument. Maverick does not perform shell expansion.
+`apps` and `programs` remain aliases for `commands`.
 
-Maverick does not monitor or respawn these programs. Docks that publish
-struts reserve workarea automatically.
+| Event | `commands` | `managed` |
+| --- | --- | --- |
+| Fresh launch | Run each entry once after X11 setup | Start each distinct entry |
+| `maverick reload` | Leave running processes alone | Keep matching children, stop removed entries and start missing ones |
+| `maverick restart` | Leave running processes alone, even if layout recovery fails | Stop the old children before re-exec and start the new list after X11 setup |
+| Normal WM exit | No stop signal from autostart | Stop the tracked children |
 
-An empty `[autostart].commands = []` (also `apps` / `programs` aliases) is a
-valid way to disable the compiled autostart list.
+The usual X11 client shutdown and session logout rules still apply. A new
+`maverick --replace` is a fresh launch and can run `commands` again.
+
+### Editing a running session
+
+Maverick compares the entire argument list. Reordering entries preserves
+their processes. Changing `["polybar", "main"]` to `["polybar", "work"]`
+stops the old panel before launching its replacement. New entries wait for
+pending stops to finish. Further reloads use the latest valid list.
+
+To stop all managed children, set `managed = []` and reload. Removing the
+key has the same effect. Use `maverick --check-config` before reloading.
+A missing file or invalid TOML leaves the active configuration intact.
+A malformed managed list keeps the previous managed list on reload.
+Duplicate managed entries produce a warning and run once. An identical
+entry in both lists belongs to `commands`.
+
+Edits to `commands` take effect on the next fresh launch. When moving a
+program from `commands` to `managed`, close its existing instance first or
+make the change between sessions. Maverick never adopts a running process
+by name. If a managed child exits on its own, Maverick retries the entry on
+the next valid reload or restart. There is no automatic respawn loop.
+
+### Which programs can be managed?
+
+Use foreground processes that can safely be stopped. Keep editors, terminals
+and one-shot commands in `commands`. For a program that forks into the
+background, select its foreground mode. Only the direct child is tracked.
+Avoid starting the same program through a session service as well.
+
+Managed entries require Linux pidfds and a readable `/proc`. Maverick logs
+launch and tracking errors. It sends `SIGTERM` to each retiring child and
+escalates to `SIGKILL` after two seconds. It continues handling X11 events
+during a reload. If a child still has not exited after the bounded restart
+wait, Maverick cancels the restart to avoid a duplicate. Abrupt termination
+of Maverick can leave children running.
+
+Docks that publish struts reserve workarea automatically.
 
 ## Optional file chooser portals
 

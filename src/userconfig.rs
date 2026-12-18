@@ -23,7 +23,7 @@
 //! only the keys it actually sets, and everything else keeps the compiled
 //! value. The order-sensitive cases are:
 //!
-//! * `[[keybindings]]`, `[[rules]]` and `[autostart].commands` *replace* the
+//! * `[[keybindings]]`, `[[rules]]` and the two `[autostart]` lists replace the
 //!   compiled lists wholesale. A file with no `[[keybindings]]`/`[[rules]]`
 //!   keeps the compiled keymap/rules; a file that declares one of them drops
 //!   the compiled list entirely (there is no "append" or "clear" form).
@@ -76,6 +76,8 @@ use crate::types::{Action, RibbonAlignment};
 pub struct Diagnostics {
     pub warnings: Vec<String>,
     pub errors: Vec<String>,
+    /// A rejected managed list must never be applied as an instruction to stop children.
+    pub invalid_managed: bool,
 }
 
 impl Diagnostics {
@@ -104,7 +106,8 @@ struct UserConfig {
     colors: Option<ColorsCfg>,
     keybindings: Vec<KeybindEntry>,
     rules: Vec<RuleEntry>,
-    autostart: Option<AutostartCfg>,
+    autostart: Option<Vec<Vec<String>>>,
+    managed: Option<Vec<Vec<String>>>,
 }
 
 #[derive(Debug, Default)]
@@ -189,11 +192,6 @@ struct RuleEntry {
     /// Exclusive, ribbon-free fullscreen for games. Wins over
     /// `deny_fullscreen`; see `config::Rule::true_fullscreen`.
     true_fullscreen: bool,
-}
-
-#[derive(Debug, Default)]
-struct AutostartCfg {
-    commands: Vec<Vec<String>>,
 }
 
 /// The current top-level table the event stream is inside. `Plain` tables are
@@ -434,35 +432,7 @@ fn parse_user(source: &str, diag: &mut Diagnostics) -> Result<UserConfig, ParseE
                     apply_color_key(c, key, &value, diag);
                 }
                 Some(Cur::Plain("autostart")) => {
-                    if matches!(key, "commands" | "apps" | "programs") {
-                        if let Some(grid) = grid_strings(&value) {
-                            let commands = grid
-                                .into_iter()
-                                .enumerate()
-                                .filter_map(|(index, command)| {
-                                    if command
-                                        .first()
-                                        .is_some_and(|bin| !bin.trim().is_empty())
-                                    {
-                                        Some(command)
-                                    } else {
-                                        diag.warnings.push(format!(
-                                            "[autostart].commands entry #{} has no executable; ignoring it",
-                                            index + 1
-                                        ));
-                                        None
-                                    }
-                                })
-                                .collect();
-                            user.autostart = Some(AutostartCfg { commands });
-                        } else {
-                            diag.warnings.push(format!(
-                                "[autostart].{key} must be a list of string lists; ignoring it"
-                            ));
-                        }
-                    } else {
-                        warn_unknown_key(diag, "[autostart]", key);
-                    }
+                    apply_autostart_key(&mut user, key, &value, diag);
                 }
                 Some(Cur::Row("keybindings")) => {
                     if let Some(row) = user.keybindings.last_mut() {
@@ -748,6 +718,49 @@ fn grid_strings(value: &Value<'_>) -> Option<Vec<Vec<String>>> {
     )
 }
 
+fn apply_autostart_key(
+    user: &mut UserConfig,
+    key: &str,
+    value: &Value<'_>,
+    diag: &mut Diagnostics,
+) {
+    let managed = key == "managed";
+    if !managed && !matches!(key, "commands" | "apps" | "programs") {
+        warn_unknown_key(diag, "[autostart]", key);
+        diag.invalid_managed = true;
+        return;
+    }
+    let Some(rows) = grid_strings(value) else {
+        diag.warnings.push(format!(
+            "[autostart].{key} must be a list of string lists; ignoring it"
+        ));
+        diag.invalid_managed |= managed;
+        return;
+    };
+    let mut commands = Vec::with_capacity(rows.len());
+    for (index, argv) in rows.into_iter().enumerate() {
+        if argv.first().is_none_or(|bin| bin.trim().is_empty()) {
+            diag.warnings.push(format!(
+                "[autostart].{key} entry #{} has no executable; ignoring it",
+                index + 1
+            ));
+            diag.invalid_managed |= managed;
+        } else if managed && commands.contains(&argv) {
+            diag.warnings.push(format!(
+                "[autostart].managed entry #{} is a duplicate; ignoring it",
+                index + 1
+            ));
+        } else {
+            commands.push(argv);
+        }
+    }
+    if managed {
+        user.managed = Some(commands);
+    } else {
+        user.autostart = Some(commands);
+    }
+}
+
 /// Assign `key`'s `u32` value into `slot`, warning (via `diag`) when the value
 /// has the wrong type (the key is then left untouched).
 fn set_u32(slot: &mut Option<u32>, key: &str, value: &Value<'_>, diag: &mut Diagnostics) {
@@ -874,7 +887,7 @@ const GENERAL_KEYS: &[&str] = &[
 
 const COLOR_KEYS: &[&str] = &["normal", "focused", "urgent"];
 
-const AUTOSTART_KEYS: &[&str] = &["commands"];
+const AUTOSTART_KEYS: &[&str] = &["commands", "managed"];
 const KEYBIND_KEYS: &[&str] = &["key", "action"];
 const RULE_KEYS: &[&str] = &[
     "class",
@@ -964,6 +977,7 @@ fn warn_unknown_section_if_typo(diag: &mut Diagnostics, name: &str, array: bool)
     }
     let other_kind = if array { PLAIN } else { ROWS };
     if other_kind.contains(&name) {
+        diag.invalid_managed |= name == "autostart";
         let (open, close, expected_open, expected_close) = if array {
             ("[[", "]]", "[", "]")
         } else {
@@ -975,6 +989,7 @@ fn warn_unknown_section_if_typo(diag: &mut Diagnostics, name: &str, array: bool)
         return;
     }
     if let Some(suggestion) = nearest_name(name, candidates) {
+        diag.invalid_managed |= suggestion == "autostart";
         let open = if array { "[[" } else { "[" };
         let close = if array { "]]" } else { "]" };
         diag.warnings.push(format!(
@@ -1055,7 +1070,20 @@ fn merge_config(mut cfg: Cfg, user: UserConfig, diag: &mut Diagnostics) -> Cfg {
         cfg.rules = parse_rules(user.rules, cfg.n_tags, diag);
     }
     if let Some(autostart) = user.autostart {
-        cfg.autostart = autostart.commands;
+        cfg.autostart = autostart;
+    }
+    if let Some(mut managed) = user.managed {
+        managed.retain(|argv| {
+            if cfg.autostart.contains(argv) {
+                diag.warnings.push(
+                    "[autostart] command also listed in managed; keeping it in commands".into(),
+                );
+                false
+            } else {
+                true
+            }
+        });
+        cfg.managed = managed;
     }
     normalize_view_names(&mut cfg);
     cfg
@@ -2112,6 +2140,54 @@ view_count = 3
     }
 
     #[test]
+    fn managed_and_ordinary_commands_merge_independently() {
+        for key in ["commands", "apps", "programs"] {
+            let source = format!(
+                "[autostart]\nmanaged = [[\"panel\", \"left\"], [\"panel\", \"right\"]]\n\
+                 {key} = [[\"term\"]]\n"
+            );
+            let mut diag = Diagnostics::default();
+            let user = parse_user(&source, &mut diag).unwrap();
+            let cfg = merge_config(compiled_config(), user, &mut diag);
+            assert!(diag.is_clean(), "{diag:?}");
+            assert_eq!(cfg.autostart, vec![vec!["term"]]);
+            let expected = vec![vec!["panel", "left"], vec!["panel", "right"]];
+            assert_eq!(cfg.managed, expected);
+        }
+    }
+
+    #[test]
+    fn managed_duplicates_and_overlap_with_commands_are_diagnosed() {
+        let source = r#"
+[autostart]
+commands = [["keep"]]
+managed = [["keep"], ["bar"], ["bar"]]
+"#;
+        let mut diag = Diagnostics::default();
+        let user = parse_user(source, &mut diag).unwrap();
+        let cfg = merge_config(compiled_config(), user, &mut diag);
+        assert_eq!(cfg.autostart, vec![vec!["keep"]]);
+        assert_eq!(cfg.managed, vec![vec!["bar"]]);
+        assert_eq!(diag.warnings.len(), 2);
+    }
+
+    #[test]
+    fn rejected_managed_list_is_distinct_from_explicit_removal() {
+        for value in ["true", r#"["panel"]"#, r#"[[" "]]"#] {
+            let mut diag = Diagnostics::default();
+            let source = format!("[autostart]\nmanaged = {value}\n");
+            parse_user(&source, &mut diag).unwrap();
+            assert!(diag.invalid_managed);
+            assert!(diag.warnings[0].starts_with("line 2:"));
+        }
+        let mut diag = Diagnostics::default();
+        let user = parse_user("[autostart]\nmanaged = []\n", &mut diag).unwrap();
+        assert_eq!(user.managed, Some(Vec::new()));
+        assert!(!diag.invalid_managed);
+        assert!(diag.is_clean());
+    }
+
+    #[test]
     fn nonempty_flat_autostart_lists_still_warn() {
         let path = write_temp("[autostart]\ncommands = [\"example\"]\n");
         let (_, diag) = load_from_path(&path);
@@ -2786,7 +2862,7 @@ commands = [["picom"], ["polybar", "main"]]
         let (cfg, diag) = load_from_path(Path::new("config/config.toml"));
         assert!(diag.is_clean(), "{diag:?}");
         assert!(
-            cfg.autostart.is_empty(),
+            cfg.autostart.is_empty() && cfg.managed.is_empty(),
             "commented sample commands must stay opt-in"
         );
     }

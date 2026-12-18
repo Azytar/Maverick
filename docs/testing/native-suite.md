@@ -69,6 +69,13 @@ and X can reuse a window ID, so the tests wait for the first readiness record
 before counting replacements. They also check that the CLI refuses absent or
 foreign managers and that malformed messages leave the session alone.
 
+The autostart cases inspect the private WM's direct child PIDs and argument
+lists. They cover unchanged commands across ten re-execs, a missing layout
+handoff, managed additions, reordering, argument changes, malformed lists,
+removal and normal exit. A stopped managed child exercises the grace deadline
+while two reloads change the desired list. Run these with
+`cargo xtask test restart` on Linux with Xvfb, procfs, pidfds and `sleep`.
+
 Benchmarks are never part of `test all`. Their waits retry every 200 µs, which
 is the resolution of every reported latency. Each workload warms up before
 recording (`MAVERICK_BENCH_WARMUP`, default 3) and records a fixed number of
