@@ -166,7 +166,7 @@ impl WindowManager {
                 self.update_ewmh_desktop_count()?;
                 self.update_workarea()?;
             }
-            Effect::Spawn(cmd) => self.spawn(&cmd),
+            Effect::Spawn(cmd) => Self::spawn(&cmd, "spawn"),
             Effect::Quit => self.begin_shutdown(),
             Effect::Restart => self.restart(),
             Effect::Reload => self.reload_config()?,
@@ -242,16 +242,22 @@ impl WindowManager {
         self.engine.state.running = false;
     }
 
-    pub(super) fn spawn(&self, cmd: &[String]) {
-        if cmd.is_empty() {
+    pub(super) fn spawn(cmd: &[String], source: &str) {
+        use std::process::{Command, Stdio};
+
+        let Some((bin, args)) = cmd.split_first() else {
             return;
+        };
+        // Inherited terminal descriptors can keep the login session alive.
+        if let Err(error) = Command::new(bin)
+            .args(args)
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn()
+        {
+            log::error!("{source} '{bin}' failed: {error}");
         }
-        let _ = std::process::Command::new(&cmd[0])
-            .args(&cmd[1..])
-            .stdin(std::process::Stdio::null())
-            .stdout(std::process::Stdio::null())
-            .stderr(std::process::Stdio::null())
-            .spawn();
     }
 
     pub(super) fn kill(&self, win: Window) -> Result<(), Box<dyn std::error::Error>> {

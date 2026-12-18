@@ -15,5 +15,6 @@ x11rb = { version = "0.13", default-features = false, features = ["xtest"] }
 rustix = { version = "1", default-features = false, features = [
     "std",
     "event",
+    "fs",
     "process",
 ] }

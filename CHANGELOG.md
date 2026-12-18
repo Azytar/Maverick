@@ -17,6 +17,9 @@ sets its supported contract. The `0.x` line makes no compatibility promise.
 
 ### Fixed
 
+- `maverick restart` keeps autostart programs running without launching them
+  again when the saved layout is missing, invalid or incompatible with the
+  current monitors.
 - `maverick reload` and `maverick restart` report that no compatible Maverick
   is running if the supporting window disappears. They also reject a root
   window that claims to be its own supporting window.

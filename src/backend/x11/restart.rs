@@ -3,7 +3,32 @@
 use super::*;
 use maverick_core::types::restart::{RestartState, MAX_WORDS};
 
-pub(crate) const HANDOFF_ENV: &str = "MAVERICK_RESTART_PID";
+pub(super) const HANDOFF_ENV: &str = "MAVERICK_RESTART_PID";
+
+/// Only our own re-exec keeps the PID. The X11 property carries layout data
+/// and can disappear independently of the processes started by this session.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) enum Startup {
+    Cold,
+    Restart,
+}
+
+impl Startup {
+    pub(crate) fn detect() -> Self {
+        let marker = std::env::var(HANDOFF_ENV).ok();
+        // Consume it before a child can inherit it.
+        std::env::remove_var(HANDOFF_ENV);
+        Self::from_marker(marker.as_deref(), std::process::id())
+    }
+
+    fn from_marker(marker: Option<&str>, pid: u32) -> Self {
+        if marker == Some(pid.to_string().as_str()) {
+            Self::Restart
+        } else {
+            Self::Cold
+        }
+    }
+}
 
 pub(super) struct Handoff {
     pub layout: RestartState,
@@ -23,19 +48,19 @@ pub(super) fn take(
     conn: &XConn,
     root: Window,
     atom: Atom,
-    marker: Option<&str>,
+    startup: Startup,
     cfg: &Cfg,
 ) -> Option<Handoff> {
-    let expected = std::process::id().to_string();
+    if startup == Startup::Cold {
+        let _ = conn.delete_property(root, atom);
+        return None;
+    }
     let reply = conn
         .get_property(true, root, atom, AtomEnum::CARDINAL, 0, MAX_WORDS as u32)
         .ok()?
         .reply()
         .ok()?;
     let _ = conn.delete_property(root, atom);
-    if marker != Some(expected.as_str()) {
-        return None;
-    }
     let words: Vec<u32> = reply.value32()?.collect();
     let (&pid, words) = words.split_first()?;
     if pid != std::process::id() || reply.bytes_after != 0 {
@@ -111,5 +136,18 @@ impl WindowManager {
         }
         log::info!("restart: restored logical window layout");
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::Startup;
+
+    #[test]
+    fn only_the_current_process_marker_identifies_a_restart() {
+        assert_eq!(Startup::from_marker(Some("42"), 42), Startup::Restart);
+        for marker in [None, Some(""), Some("41"), Some("042"), Some("invalid")] {
+            assert_eq!(Startup::from_marker(marker, 42), Startup::Cold);
+        }
     }
 }
