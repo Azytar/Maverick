@@ -10,7 +10,25 @@ sets its supported contract. The `0.x` line makes no compatibility promise.
 
 ## [Unreleased]
 
-## [2.0.0-rc.2] - not released
+## [2.0.0-rc.3] - not released
+
+### Fixed
+
+- Keep X11 ownership, key grabs and the live layout when Linux refuses a
+  restart. Discard the pending handoff, restore signal dispositions and
+  reconcile stopped helpers without replaying ordinary autostart commands.
+- Restart the running image through `/proc/self/exe` even if its original path
+  has disappeared. Start a fresh session to pick up an installed upgrade.
+- Keep collecting trace records after a cancelled restart. A checkpoint before
+  `exec` reports `end=restart_attempt x_teardown=on_exec`.
+
+### Added
+
+- Native Rust tests exercise a rejected exec, an unlinked executable and
+  repeated reloads and restarts with real X11 focus, fullscreen and managed
+  children. CI runs abrupt-exit tests with a separate fault-enabled binary.
+
+## [2.0.0-rc.2] - superseded draft
 
 This second candidate includes the changes in the first candidate below.
 Existing configurations keep their shortcut and autostart defaults.

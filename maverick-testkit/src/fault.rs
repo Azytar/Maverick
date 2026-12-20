@@ -10,7 +10,7 @@
 //! * [`FaultPoint::BeforeSnapshotPersist`] / [`FaultPoint::AfterSnapshotPersist`]
 //!   bracket the layout snapshot write.
 //! * [`FaultPoint::BeforeX11Release`] / [`FaultPoint::AfterX11Release`] bracket
-//!   the teardown of X11 ownership.
+//!   the close-on-exec boundary. The latter runs in the new image.
 //! * [`FaultPoint::BeforeExec`] is the last point before the image is replaced.
 //!
 //! A fault is only meaningful against a binary built with

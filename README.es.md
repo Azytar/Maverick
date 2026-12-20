@@ -6,7 +6,7 @@ columna aloja una o más ventanas en filas ponderadas. El área visible sigue
 al foco por la cinta, que puede extenderse más allá de la pantalla al
 añadir columnas.
 
-**[2.0.0-rc.2](CHANGELOG.md)** · [Alcance del candidato](#estado) ·
+**[2.0.0-rc.3](CHANGELOG.md)** · [Alcance del candidato](#estado) ·
 [Instalación](#instalación) · [English](README.md)
 
 ![Maverick Motion muestra la navegación espacial, las filas ponderadas y Overview en 41 segundos.](docs/screenshots/motion.webp)
@@ -138,6 +138,12 @@ la geometría flotante, el estado de pantalla completa y la cámara. Si el
 comando termina con éxito, X11 ha aceptado la solicitud. El gestor la aplica
 de forma asíncrona. La [guía de migración](docs/migration-2.0.md#switching-from-maverickctl)
 explica qué cambia para los scripts y las instalaciones anteriores.
+
+El reinicio usa el ejecutable en uso mediante `/proc/self/exe`. Para usar
+una versión recién instalada, inicia una sesión nueva. Si Linux rechaza
+`exec`, Maverick conserva las ventanas y los atajos, vuelve a lanzar los
+programas de `managed` que detuvo y deja intactos los de `commands`. Si el
+nuevo gestor se cae después de `exec`, hay que arrancarlo de nuevo.
 
 Conserva una forma de volver a otra sesión mientras Maverick está en vista
 previa.

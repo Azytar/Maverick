@@ -172,6 +172,10 @@ jobs:
         run: cargo run -p maverick-xtask --locked -- test floating
       - name: Native restart and reload suite
         run: cargo run -p maverick-xtask --locked -- test restart
+      - name: Test abrupt exits across restart with a separate binary
+        run: |
+          cargo build --locked --release -p maverick --features fault-injection --target-dir target/fault-injection
+          cargo test --locked -p maverick-testkit --test fault_injection -- --ignored --test-threads=1
       - name: Preserve native suite report
         if: always()
         uses: actions/upload-artifact@v4

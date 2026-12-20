@@ -10,8 +10,7 @@ use maverick_x11::XConn;
 /// [`super::trace::TraceEnd`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ShutdownReason {
-    /// The window manager was asked to stop: a signal,
-    /// a keybind, or a `restart` about to `exec`.
+    /// The window manager was asked to stop: a signal or a quit keybind.
     Clean,
     /// The X server went away first. Every X request from here on fails, so
     /// there is nothing to release and nothing to release it with.

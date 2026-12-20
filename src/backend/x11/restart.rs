@@ -78,7 +78,65 @@ pub(super) fn take(
 }
 
 impl WindowManager {
-    pub(super) fn save_restart(&mut self) -> Result<(), Box<dyn std::error::Error>> {
+    /// The kernel closes the X socket only when exec succeeds. Until then
+    /// this exact connection owns redirect, the check window and every grab.
+    pub(super) fn restart(&mut self) {
+        use std::os::unix::process::CommandExt;
+
+        if self.shutdown_deadline.is_some() {
+            log::warn!("restart ignored during shutdown");
+            return;
+        }
+        if let Err(error) = maverick_sys::close_on_exec(self.conn.as_ref()) {
+            log::error!("restart cancelled: cannot protect X descriptor: {error}");
+            return;
+        }
+        // Resolve the running image through procfs, even if its original
+        // pathname was replaced or unlinked after launch.
+        let mut command = std::process::Command::new("/proc/self/exe");
+        command
+            .arg0("maverick")
+            .args(&self.launch_args)
+            .env(HANDOFF_ENV, std::process::id().to_string());
+
+        if let Err(error) = self.save_restart() {
+            log::error!("restart cancelled: could not preserve layout: {error}");
+            return;
+        }
+        if !self.managed.stop_all() {
+            self.cancel_restart();
+            log::error!("restart cancelled: managed children are still exiting");
+            return;
+        }
+
+        self.dump_diagnostics(TraceEnd::RestartAttempt);
+        crate::fault::inject(crate::fault::FaultPoint::BeforeX11Release);
+        crate::fault::inject(crate::fault::FaultPoint::BeforeExec);
+        let error = command.exec();
+
+        // Command may have reset SIGPIPE before exec returned an error.
+        crate::install_signals();
+        self.cancel_restart();
+        log::error!("restart exec failed: {error}. Continuing the current session");
+    }
+
+    fn cancel_restart(&mut self) {
+        if let Err(error) = self.discard_handoff() {
+            log::warn!("restart: could not discard layout handoff: {error}");
+        }
+        // A child still stopping stays tracked until its pidfd is ready.
+        // Ordinary autostart commands are never replayed here.
+        self.managed.reconcile(&self.engine.cfg.managed);
+    }
+
+    fn discard_handoff(&self) -> Result<(), Box<dyn std::error::Error>> {
+        self.conn
+            .delete_property(self.root, self.atoms.maverick_restart)?
+            .check()?;
+        Ok(())
+    }
+
+    fn save_restart(&mut self) -> Result<(), Box<dyn std::error::Error>> {
         self.flush_pending()?;
         let mut words = vec![std::process::id()];
         words.extend(geometry_settings(&self.engine.cfg));

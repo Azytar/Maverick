@@ -6,8 +6,8 @@
 //!
 //! ```text
 //! before-snapshot-persist -> snapshot written -> after-snapshot-persist
-//! -> before-x11-release -> X11 released -> after-x11-release
-//! -> before-exec -> exec
+//! -> before-x11-release -> before-exec -> exec closes X socket
+//! -> after-x11-release (new image)
 //! ```
 //!
 //! The specification is read once from `MAVERICK_FAULT` as comma-separated

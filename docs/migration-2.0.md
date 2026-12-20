@@ -80,8 +80,10 @@ written in their canonical current form and legacy words are consumed and
 validated on decode. Round-trip, legacy-zoom, row-weight-extension and
 malformed-input tests pass (**demonstrated**).
 
-A real cross-binary downgrade restart was not executed, so preserving every
-preference when running an older binary is **expected**, not demonstrated.
+From RC3, `maverick restart` executes `/proc/self/exe`. Replacing or
+unlinking the installed file cannot switch an active session to a different
+build. After an upgrade or downgrade, start a fresh session to run the
+installed binary. A cold start discards any old restart property.
 
 ## Rust API
 

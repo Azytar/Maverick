@@ -515,3 +515,170 @@ fn a_managed_child_that_exits_is_retried_on_explicit_reload() -> TestResult<()> 
     assert_ne!(updated[1], original[1]);
     Ok(())
 }
+
+fn ignored_signals(scenario: &Scenario) -> TestResult<String> {
+    let status = fs::read_to_string(format!("/proc/{}/status", scenario.wm().id()))?;
+    Ok(status
+        .lines()
+        .find(|line| line.starts_with("SigIgn:"))
+        .ok_or("missing SigIgn in procfs")?
+        .to_owned())
+}
+
+/// Use a disposable executable so the kernel itself rejects exec, without
+/// fault injection or permission changes to the installed window manager.
+#[test]
+#[ignore = "requires Xvfb and a release Maverick binary"]
+fn restart_rollback_keeps_ownership_input_and_managed_programs() -> TestResult<()> {
+    use std::os::unix::fs::PermissionsExt;
+
+    let dir = tempfile::tempdir()?;
+    let exe = dir.path().join("maverick");
+    fs::copy(release_wm_binary()?, &exe)?;
+    let config = with_managed(3, r#"[["sleep", "121"]]"#);
+    let mut scenario = Scenario::start_with(exe.clone(), Default::default(), &config)?;
+    let window = scenario.create_managed(&ClientSpec::default())?;
+    scenario.wait_active(window)?;
+    let original = sleep_pids(&scenario, &[120, 121])?;
+    let before = scenario.session()?;
+    let check = scenario.supporting_check()?;
+    let signals = ignored_signals(&scenario)?;
+    let permissions = fs::metadata(&exe)?.permissions();
+    fs::set_permissions(&exe, fs::Permissions::from_mode(0o600))?;
+    accept(&scenario, "restart")?;
+    scenario.wait("kernel rejects exec", |_| {
+        Ok(scenario
+            .wm()
+            .diagnostics()
+            .contains("restart exec failed")
+            .then_some(()))
+    })?;
+    fs::set_permissions(&exe, permissions)?;
+
+    // A stale supporting-check property alone cannot prove ownership.
+    assert!(
+        scenario.wm_mut().try_wait()?.is_none(),
+        "exec error killed the WM"
+    );
+    assert!(oracle::wm_present(scenario.connection(), scenario.root())?);
+    assert_eq!(scenario.supporting_check()?, check);
+    assert_eq!(ignored_signals(&scenario)?, signals);
+    assert_eq!(scenario.instances(), 1);
+    assert!(before.differences(&scenario.session()?).is_empty());
+    let recovered = sleep_pids(&scenario, &[120, 121])?;
+    assert_eq!(original[0], recovered[0]);
+    assert!(oracle::property_cardinals(
+        scenario.connection(),
+        scenario.root(),
+        b"_MAVERICK_RESTART"
+    )?
+    .is_empty());
+
+    scenario.chord(&[0xffeb, u32::from(b'2')])?;
+    scenario.wait("passive grabs still select View 2", |_| {
+        Ok((scenario.desktop()? == Some(1)).then_some(()))
+    })?;
+    scenario.switch_view(1)?;
+    scenario.create_managed(&ClientSpec::default())?;
+    accept(&scenario, "reload")?;
+    scenario.restart_by(|s| accept(s, "restart"))?;
+    let restarted = sleep_pids(&scenario, &[120, 121])?;
+    assert_eq!(original[0], restarted[0]);
+    assert_ne!(recovered[1], restarted[1]);
+    Ok(())
+}
+
+#[test]
+#[ignore = "requires Xvfb and a release Maverick binary"]
+fn restart_rollback_survives_unlinked_executable() -> TestResult<()> {
+    let dir = tempfile::tempdir()?;
+    let exe = dir.path().join("maverick");
+    fs::copy(release_wm_binary()?, &exe)?;
+    let mut scenario = Scenario::start_with(exe.clone(), Default::default(), CONFIG)?;
+    let window = scenario.create_managed(&ClientSpec::default())?;
+    scenario.wait_active(window)?;
+    fs::remove_file(&exe)?;
+    scenario.restart_by(|s| accept(s, "restart"))?;
+    scenario.wait_active(window)?;
+    scenario.create_managed(&ClientSpec::default())?;
+    Ok(())
+}
+
+/// Run the same workload in CI and longer local campaigns. Use a managed
+/// child only so even a long campaign leaves no ordinary sleep behind.
+#[test]
+#[ignore = "requires Xvfb and a release Maverick binary"]
+fn restart_stress_preserves_focus_fullscreen_and_descriptor_count() -> TestResult<()> {
+    let cycles = match std::env::var("MAVERICK_STRESS_CYCLES") {
+        Ok(value) => value.parse::<usize>()?,
+        Err(std::env::VarError::NotPresent) => 5,
+        Err(error) => return Err(error.into()),
+    };
+    if !(1..=10_000).contains(&cycles) {
+        return Err("MAVERICK_STRESS_CYCLES must be in 1..=10000".into());
+    }
+    let config = format!("{CONFIG}managed = [[\"sleep\", \"3600\"]]\n");
+    let mut scenario = Scenario::start(&config)?;
+    let anchor = scenario.create_managed(&ClientSpec::default())?;
+    scenario.wait_focus(anchor)?;
+    let fullscreen = scenario.atom(b"_NET_WM_STATE_FULLSCREEN")?;
+    let fds = format!("/proc/{}/fd", scenario.wm().id());
+    let mut child = sleep_pids(&scenario, &[3600])?;
+    let baseline = fs::read_dir(&fds)?.count();
+
+    for cycle in 0..cycles {
+        let other = scenario.create_managed(&ClientSpec::default())?;
+        scenario.wait_focus(other)?;
+        client::send_active_window(scenario.connection(), scenario.root(), anchor)?;
+        scenario.wait_focus(anchor)?;
+        client::send_wm_state(
+            scenario.connection(),
+            scenario.root(),
+            anchor,
+            1,
+            fullscreen,
+            None,
+        )?;
+        scenario.wait("enter fullscreen", |c| {
+            Ok(oracle::state_atoms(c, anchor)?
+                .contains(&fullscreen)
+                .then_some(()))
+        })?;
+
+        let views = 4 - (cycle % 2) as u32;
+        scenario
+            .write_config(&config.replace("view_count = 3", &format!("view_count = {views}")))?;
+        accept(&scenario, "reload")?;
+        wait_views(&scenario, views)?;
+        assert_eq!(sleep_pids(&scenario, &[3600])?, child, "reload {cycle}");
+        let before = scenario.session()?;
+        scenario.restart_by(|s| accept(s, "restart"))?;
+        scenario.wait_active(anchor)?;
+        scenario.wait_focus(anchor)?;
+        let differences = before.differences(&scenario.session()?);
+        assert!(differences.is_empty(), "restart {cycle}: {differences:?}");
+        assert!(oracle::state_atoms(scenario.connection(), anchor)?.contains(&fullscreen));
+        let next = sleep_pids(&scenario, &[3600])?;
+        assert_ne!(child, next, "restart {cycle}");
+        child = next;
+        assert_eq!(fs::read_dir(&fds)?.count(), baseline, "restart {cycle}");
+
+        client::send_wm_state(
+            scenario.connection(),
+            scenario.root(),
+            anchor,
+            0,
+            fullscreen,
+            None,
+        )?;
+        scenario.wait("leave fullscreen", |c| {
+            Ok((!oracle::state_atoms(c, anchor)?.contains(&fullscreen)).then_some(()))
+        })?;
+        client::destroy(scenario.connection(), other)?;
+        scenario.wait_unmanaged(other)?;
+        scenario.wait_focus(anchor)?;
+    }
+    assert_eq!(scenario.instances(), cycles + 1);
+    eprintln!("{cycles} reload/restart cycles completed with {baseline} open descriptors");
+    Ok(())
+}

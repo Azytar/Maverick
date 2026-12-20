@@ -5,10 +5,9 @@
 //! `target/fault-injection/release/maverick`. They are `#[ignore]` because they
 //! start Xvfb and a release binary, like the other native X11 suites.
 //!
-//! Each case states what the direct re-exec can and cannot recover. A crash
-//! before X11 ownership is released leaves a session that a cold start can
-//! adopt; a crash after the teardown has no surviving supervisor, so the layout
-//! snapshot cannot be used and is discarded by the next instance.
+//! These faults deliberately kill the process. A cold start can adopt
+//! surviving clients but cannot reuse the dead process's PID-bound layout.
+//! Recoverable exec errors are covered separately in `lifecycle_request`.
 
 use std::path::PathBuf;
 use std::time::Duration;
@@ -200,15 +199,14 @@ fn a_fault_after_x11_release_leaves_no_window_manager() -> TestResult<()> {
 
 #[test]
 #[ignore = "requires Xvfb and a release Maverick binary built with fault-injection"]
-fn a_fault_just_before_exec_has_already_spent_the_session() -> TestResult<()> {
+fn an_abrupt_exit_before_exec_allows_cold_adoption() -> TestResult<()> {
     let plan = FaultPlan::new().with(FaultPoint::BeforeExec, FaultAction::Exit(76));
     let mut scenario = scenario_with(&plan)?;
     let window = managed(&scenario)?;
 
     scenario.chord(RESTART)?;
     assert_eq!(wait_for_exit(&mut scenario), 76);
-    // X11 ownership was released
-    // before this point; nothing in the direct design can put them back.
+    // Exiting the process itself closes the connection here.
     wait_without_wm(&scenario)?;
 
     let _recovery = cold_recovery(&mut scenario)?;

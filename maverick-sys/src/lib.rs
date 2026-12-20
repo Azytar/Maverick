@@ -27,6 +27,17 @@
 //! valid `pollfd`s and treats `EINTR`/errors as wakeups. `detach_from_terminal`
 //! is best-effort, never calls `setsid`, and only redirects terminal stdin/stdout to /dev/null.
 
+/// Ensure a descriptor is released on successful exec, preserving other flags.
+pub fn close_on_exec(fd: impl std::os::fd::AsFd) -> std::io::Result<()> {
+    use rustix::io::{fcntl_getfd, fcntl_setfd, FdFlags};
+
+    let flags = fcntl_getfd(&fd)?;
+    if !flags.contains(FdFlags::CLOEXEC) {
+        fcntl_setfd(fd, flags | FdFlags::CLOEXEC)?;
+    }
+    Ok(())
+}
+
 mod child;
 pub use child::ManagedChild;
 
@@ -414,6 +425,18 @@ fn wait_fds(
 #[cfg(test)]
 mod poll_timeout_tests {
     use super::*;
+
+    #[test]
+    fn close_on_exec_sets_the_flag_and_is_idempotent() {
+        use rustix::io::{fcntl_getfd, fcntl_setfd, FdFlags};
+
+        let file = std::fs::File::open("/dev/null").unwrap();
+        fcntl_setfd(&file, FdFlags::empty()).unwrap();
+        for _ in 0..2 {
+            close_on_exec(&file).unwrap();
+            assert!(fcntl_getfd(&file).unwrap().contains(FdFlags::CLOEXEC));
+        }
+    }
 
     #[test]
     fn a_negative_descriptor_is_ignored() {

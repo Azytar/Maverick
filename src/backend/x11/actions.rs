@@ -20,18 +20,9 @@
 //!
 //! # Restart
 //!
-//! `restart()` cleans up, sets `FD_CLOEXEC` on the new
-//! process, and `exec`s the current binary. The old
-//! process is replaced in place — no fork.
-//!
-//! # Safety
-//!
-//! X11 FFI calls are safe because the connection is alive
-//! and the WM thread owns the connection.
+//! `restart` owns the layout handoff and keeps X11 live until exec succeeds.
 
 use super::*;
-
-use std::os::unix::io::AsRawFd;
 
 /// Maximum time Maverick waits for clients to close cooperatively during a
 /// graceful shutdown. After this elapses, any remaining clients are force-killed
@@ -172,83 +163,6 @@ impl WindowManager {
             Effect::Reload => self.reload_config()?,
         }
         Ok(())
-    }
-
-    /// Re-exec the WM binary in place with the EXACT arguments it was launched
-    /// with, so the new instance reuses the same `--config` and
-    /// `--replace`. A one-shot handoff retains the logical window layout.
-    ///
-    /// Before exec we explicitly tear down X11 (key grabs, `SubstructureRedirect`,
-    /// EWMH root props, check window) via
-    /// `cleanup()`, and mark the X connection fd `FD_CLOEXEC` so it is closed on
-    /// exec — we do NOT rely on the connection layer having set CLOEXEC. `exec`
-    /// replaces the process image without forking, so there is no window where
-    /// two maverick instances contend over X11 grabs.
-    pub(super) fn restart(&mut self) {
-        use std::os::unix::process::CommandExt;
-
-        if let Err(error) = self.save_restart() {
-            log::error!("restart cancelled: could not preserve layout: {error}");
-            return;
-        }
-
-        // Resolve everything the exec needs while the session is still ours.
-        // `current_exe` and the argv are fallible only in theory, but doing
-        // this after `cleanup` would turn such a failure into a session that
-        // has already lost X11 ownership with nothing left to restart. A failure here cancels cleanly.
-        let exe = match std::env::current_exe() {
-            Ok(exe) => exe,
-            Err(error) => {
-                log::error!("restart cancelled: cannot resolve the executable: {error}");
-                let _ = self
-                    .conn
-                    .delete_property(self.root, self.atoms.maverick_restart);
-                return;
-            }
-        };
-        // `launch_args` excludes argv[0] (the program name), which
-        // `Command::new(exe)` already supplies, so the new argv matches the
-        // original launch exactly.
-        let args = self.launch_args.clone();
-
-        // Keep the old WM in control until replacements can start safely.
-        if !self.managed.stop_all() {
-            log::error!("restart cancelled: managed children are still exiting");
-            let _ = self
-                .conn
-                .delete_property(self.root, self.atoms.maverick_restart);
-            return;
-        }
-
-        crate::fault::inject(crate::fault::FaultPoint::BeforeX11Release);
-        let _ = self.cleanup();
-        crate::fault::inject(crate::fault::FaultPoint::AfterX11Release);
-
-        // Close the X connection fd on exec (explicit, not assumed): the new
-        // process must open its own connection, not inherit this one's identity.
-        let fd = self.conn.as_raw_fd();
-        // SAFETY: `fd` is the fd of the live `Rc<XConn>`'s `xcb_connection_t`
-        // (still owned by `self.conn` at this point); `fcntl(F_GETFD/F_SETFD)`
-        // is a pure fd-flag operation with no allocation and is async-signal-safe
-        // to issue from the WM thread before `exec`. The connection itself is
-        // closed on exec via `FD_CLOEXEC`, not here.
-        unsafe {
-            let flags = libc::fcntl(fd, libc::F_GETFD);
-            if flags >= 0 {
-                let _ = libc::fcntl(fd, libc::F_SETFD, flags | libc::FD_CLOEXEC);
-            }
-        }
-
-        crate::fault::inject(crate::fault::FaultPoint::BeforeExec);
-        let err = std::process::Command::new(exe)
-            .args(&args)
-            .env(super::restart::HANDOFF_ENV, std::process::id().to_string())
-            .exec();
-        log::error!("restart exec failed: {err}");
-        let _ = self
-            .conn
-            .delete_property(self.root, self.atoms.maverick_restart);
-        self.engine.state.running = false;
     }
 
     pub(super) fn kill(&self, win: Window) -> Result<(), Box<dyn std::error::Error>> {

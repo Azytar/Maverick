@@ -65,6 +65,23 @@ fn print_build_info() {
     );
 }
 
+fn install_signals() {
+    let mut dispositions = maverick_sys::Signal::new().ignore(libc::SIGPIPE);
+    for &sig in STOP_SIGNALS {
+        dispositions = dispositions.on_sigterm(sig);
+    }
+    let uninstalled = dispositions.on_sigcont(libc::SIGCONT).install();
+    // A disposition that did not install is a window manager that is missing
+    // one of the guarantees it is about to depend on, so say which one rather
+    // than that "a handler" is missing: they are not interchangeable, and the
+    // user who reads this line needs to know whether the window manager can be
+    // stopped or whether its clients will be left as zombies. See
+    // `uninstalled_report`.
+    if let Some(report) = uninstalled_report(&uninstalled) {
+        log::warn!("{report}");
+    }
+}
+
 fn main() {
     let launch_args: Vec<String> = std::env::args().skip(1).collect();
     if let Some(command @ ("reload" | "restart")) = launch_args.first().map(String::as_str) {
@@ -87,6 +104,9 @@ fn main() {
         return;
     }
     let startup = backend::x11::Startup::detect();
+    if startup == backend::x11::Startup::Restart {
+        fault::inject(fault::FaultPoint::AfterX11Release);
+    }
     log::init();
 
     // Parse args in any order. Unknown arguments abort before any state is
@@ -230,20 +250,7 @@ fn main() {
 
     log::info!("maverick v{} starting", env!("CARGO_PKG_VERSION"));
     maverick_sys::detach_from_terminal();
-    let mut dispositions = maverick_sys::Signal::new().ignore(libc::SIGPIPE);
-    for &sig in STOP_SIGNALS {
-        dispositions = dispositions.on_sigterm(sig);
-    }
-    let uninstalled = dispositions.on_sigcont(libc::SIGCONT).install();
-    // A disposition that did not install is a window manager that is missing
-    // one of the guarantees it is about to depend on, so say which one rather
-    // than that "a handler" is missing: they are not interchangeable, and the
-    // user who reads this line needs to know whether the window manager can be
-    // stopped or whether its clients will be left as zombies. See
-    // `uninstalled_report`.
-    if let Some(report) = uninstalled_report(&uninstalled) {
-        log::warn!("{report}");
-    }
+    install_signals();
 
     let cfg = config::load_config(config_path.as_deref().map(std::path::Path::new));
     log::info!(

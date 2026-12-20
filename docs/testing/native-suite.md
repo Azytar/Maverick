@@ -76,6 +76,33 @@ removal and normal exit. A stopped managed child exercises the grace deadline
 while two reloads change the desired list. Run these with
 `cargo xtask test restart` on Linux with Xvfb, procfs, pidfds and `sleep`.
 
+Two regression cases copy the release binary into a private executable
+temporary directory. Removing execute permission forces a real kernel
+refusal. The test checks the original ownership, session, signal ignores,
+key grabs, autostart PIDs, cleared handoff and a successful retry. Unlinking
+the copy instead must still allow the same image to restart via procfs.
+
+The stress case performs five cycles by default. Each cycle creates a client,
+changes focus, enters fullscreen, reloads a changed View count, restarts,
+checks the layout, focus, managed PID and descriptor count, leaves fullscreen
+and destroys the temporary client. For a longer run (1 to 10,000 cycles):
+
+```sh
+cargo xtask release
+MAVERICK_STRESS_CYCLES=100 cargo test --locked -p maverick-testkit --test lifecycle_request -- restart_stress --ignored --nocapture
+```
+
+The native CI job also runs abrupt exits with a separate test executable.
+`before-exec` runs while the old WM still owns X. `after-x11-release`
+runs in the new image before reconnecting. A process killed at either point
+needs a cold start to adopt surviving clients. This differs from a rejected
+`exec`, where the original WM can continue.
+
+```sh
+cargo build --locked --release -p maverick --features fault-injection --target-dir target/fault-injection
+cargo test --locked -p maverick-testkit --test fault_injection -- --ignored --test-threads=1
+```
+
 Benchmarks are never part of `test all`. Their waits retry every 200 µs, which
 is the resolution of every reported latency. Each workload warms up before
 recording (`MAVERICK_BENCH_WARMUP`, default 3) and records a fixed number of
@@ -343,7 +370,7 @@ which diverged from an older main (`7276eb1`):
   self-reference, as EWMH 1.4 §WM Attributes specifies. Before the correction
   the two post-release cases failed 8/20 and 7/20; afterwards all four cases
   passed 20/20. They stay `#[ignore]` (they need Xvfb and a fault-enabled
-  release binary) and are not a gate.
+  release binary). The native CI job explicitly selects them from RC3.
 - **INFERRED:** the Wine-focused contracts are simulated by plain Xlib clients;
   no real Wine or Proton process was executed.
 - Xvfb logs a harmless `_XSERVTransSocketUNIXCreateListener` warning in this

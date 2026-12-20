@@ -203,6 +203,8 @@ pub(super) fn begin_turn() {
 pub(super) enum TraceEnd {
     /// The window manager was asked to stop, and the X server was there.
     CleanExit,
+    /// Snapshot before exec. A failed attempt keeps recording.
+    RestartAttempt,
     /// The X server died first, so there was nothing left to talk to.
     XConnectionLost,
 }
@@ -212,6 +214,7 @@ impl TraceEnd {
     pub(super) fn as_str(self) -> &'static str {
         match self {
             Self::CleanExit => "clean_exit",
+            Self::RestartAttempt => "restart_attempt",
             Self::XConnectionLost => "x_connection_lost",
         }
     }
@@ -222,6 +225,7 @@ impl TraceEnd {
     pub(super) fn x_teardown(self) -> &'static str {
         match self {
             Self::CleanExit => "full",
+            Self::RestartAttempt => "on_exec",
             Self::XConnectionLost => "skipped",
         }
     }
@@ -301,13 +305,17 @@ pub(super) fn dump(end: TraceEnd) -> DumpReport {
             end.x_teardown(),
         )?;
         writeln!(out, "# ns\tturn\tevent\tfields")?;
-        for record in buffer.records {
+        for record in &buffer.records {
             write!(out, "{}\t{}\t{}\t", record.ns, record.turn, record.event)?;
             out.write_all(&record.bytes[..record.len])?;
             writeln!(out)?;
         }
         out.flush()
     })();
+    if end == TraceEnd::RestartAttempt {
+        BUFFER.with(|slot| *slot.borrow_mut() = Some(buffer));
+        ENABLED.store(true, Ordering::Relaxed);
+    }
     match result {
         Ok(()) => DumpReport {
             written: true,
@@ -572,6 +580,21 @@ mod tests {
             );
             let _ = std::fs::remove_file(&path);
         }
+    }
+
+    #[test]
+    fn a_failed_restart_keeps_the_trace_and_records_new_events() {
+        let _guard = test_lock();
+        let path = init_buffer_dumping_to("restart");
+        record("before", format_args!("i=0"));
+        assert!(dump(TraceEnd::RestartAttempt).written);
+        let checkpoint = std::fs::read_to_string(&path).expect("checkpoint");
+        assert!(checkpoint.contains("end=restart_attempt x_teardown=on_exec"));
+        record("after", format_args!("i=1"));
+        let report = dump(TraceEnd::CleanExit);
+        assert!(report.written);
+        assert_eq!(report.records, 2);
+        let _ = std::fs::remove_file(path);
     }
 
     /// A dump that could not write says so, and says where it tried, instead of

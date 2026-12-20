@@ -40,8 +40,7 @@
 //!
 //! # Safety
 //!
-//! The only `unsafe` in this area is the `FD_CLOEXEC` `fcntl` in
-//! `actions::restart`, documented there. The X11 FFI invariants — the
+//! The X11 FFI invariants — the
 //! `Display*`/`xcb_connection_t` pairing in particular — live in
 //! `maverick_x11`.
 //!
@@ -704,11 +703,16 @@ impl WindowManager {
         // asked for: a clean exit that found no connection is still a lost
         // connection, and `x_teardown=full` must never be written for a teardown
         // that released nothing.
-        let local = trace::dump(if ran_x {
+        self.dump_diagnostics(if ran_x {
             TraceEnd::CleanExit
         } else {
             TraceEnd::XConnectionLost
         });
+        Ok(())
+    }
+
+    fn dump_diagnostics(&self, end: TraceEnd) {
+        let local = trace::dump(end);
         if let Some(error) = &local.error {
             log::warn!("trace dump {}: {error}", local.path.display());
         } else if local.written {
@@ -718,8 +722,7 @@ impl WindowManager {
                 local.path.display()
             );
         }
-        crate::work::dump(&conn);
-        Ok(())
+        crate::work::dump(&self.conn);
     }
 
     /// Release the WM-owned X resources: the grabs, the root
@@ -742,7 +745,7 @@ impl WindowManager {
         let _ = conn.ungrab_key(0u8, self.root, ModMask::ANY);
 
         // A drag in flight holds an active pointer grab: release it so
-        // `restart`/`quit` never depends on the server disconnect to free it.
+        // `quit` never depends on the server disconnect to free it.
         if self.drag.is_some() {
             let _ = conn.ungrab_pointer(x11rb::CURRENT_TIME);
             self.drag = None;
@@ -772,14 +775,8 @@ impl WindowManager {
         Ok(())
     }
 
-    /// Tear down WM-owned X resources (grabs, root event mask, EWMH props,
-    /// check window). Safe to
-    /// call before `exec` in `restart`.
-    ///
-    /// The clean-exit spelling of [`Self::shutdown`], kept for `restart` and the
-    /// fatal-event-loop arm. It is safe on a dead connection too: the X half is
-    /// skipped rather than attempted, so calling it from an error path that
-    /// happens to be a connection loss costs the X half and nothing else.
+    /// Tear down WM-owned X resources on exit. Restart instead lets exec
+    /// release the X socket so a failed attempt retains ownership.
     pub fn cleanup(&mut self) -> Result<(), Box<dyn std::error::Error>> {
         self.shutdown(ShutdownReason::Clean)
     }

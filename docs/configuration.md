@@ -23,7 +23,11 @@ display.
 
 In an active X11 session, `maverick reload` rereads the file used at startup,
 including a path passed to `--config`. Use `maverick restart` to re-execute
-the manager with the same arguments and restore the live layout.
+the running binary with the same arguments and restore the live layout.
+This requires Linux procfs. A package upgrade takes effect on the next fresh
+start. If `exec` returns an error, the existing WM keeps its X connection
+and reconciles `managed` against the current config. The request command
+only confirms delivery to X11. Check the WM log for the final outcome.
 
 ## `[general]`
 

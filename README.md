@@ -5,7 +5,7 @@ Rust. A **View** is a horizontal ribbon of columns. Each column holds one
 or more windows in weighted rows. The viewport follows focus along the
 ribbon, so adding a column can extend the workspace beyond the screen.
 
-**[2.0.0-rc.2](CHANGELOG.md)** · [Release candidate scope](#status) ·
+**[2.0.0-rc.3](CHANGELOG.md)** · [Release candidate scope](#status) ·
 [Installation](#installation) · [Español](README.es.md)
 
 ![Maverick Motion shows spatial navigation, weighted rows and Overview in a 41-second showcase.](docs/screenshots/motion.webp)
@@ -134,6 +134,11 @@ Restart keeps the live layout, column widths, floating geometry, fullscreen
 restore state and camera. A successful command means X11 accepted the request.
 The WM applies it asynchronously. See the [migration guide](docs/migration-2.0.md#switching-from-maverickctl)
 for changes to scripts and existing installations.
+
+Restart uses the running executable through `/proc/self/exe`. Start a fresh
+session to load an upgrade. If Linux rejects `exec`, Maverick keeps the same
+windows and shortcuts, restores stopped `managed` helpers and leaves `commands`
+alone. Once `exec` succeeds, a crash in the new instance requires a fresh start.
 
 Keep a way back to another session while Maverick is in preview.
 
