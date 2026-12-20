@@ -27,6 +27,44 @@ mod work;
 
 use std::process;
 
+// Keep --version stable for scripts. The stamp is supplied by the build,
+// never inferred from the caller's current directory or environment.
+fn build_revision(stamp: Option<&str>) -> &str {
+    stamp
+        .filter(|value| {
+            let hash = value.strip_suffix("-dirty").unwrap_or(value);
+            matches!(hash.len(), 40 | 64) && hash.bytes().all(|b| b.is_ascii_hexdigit())
+        })
+        .unwrap_or("unknown")
+}
+
+fn print_build_info() {
+    println!("maverick {}", env!("CARGO_PKG_VERSION"));
+    println!(
+        "revision={}",
+        build_revision(option_env!("MAVERICK_BUILD_REVISION"))
+    );
+    println!("target={}-{}", std::env::consts::ARCH, std::env::consts::OS);
+    let features = [
+        ("work-accounting", cfg!(feature = "work-accounting")),
+        ("input-trace", cfg!(feature = "input-trace")),
+        ("window-trace", cfg!(feature = "window-trace")),
+        ("fault-injection", cfg!(feature = "fault-injection")),
+    ];
+    let enabled: Vec<_> = features
+        .into_iter()
+        .filter_map(|(name, on)| on.then_some(name))
+        .collect();
+    println!(
+        "features={}",
+        if enabled.is_empty() {
+            "none".into()
+        } else {
+            enabled.join(",")
+        }
+    );
+}
+
 fn main() {
     let launch_args: Vec<String> = std::env::args().skip(1).collect();
     if let Some(command @ ("reload" | "restart")) = launch_args.first().map(String::as_str) {
@@ -38,6 +76,14 @@ fn main() {
             eprintln!("maverick {command}: {err}");
             process::exit(1);
         }
+        return;
+    }
+    if launch_args.first().is_some_and(|arg| arg == "--build-info") {
+        if launch_args.len() != 1 {
+            eprintln!("usage: maverick --build-info");
+            process::exit(2);
+        }
+        print_build_info();
         return;
     }
     let startup = backend::x11::Startup::detect();
@@ -172,6 +218,7 @@ fn main() {
         println!("                        $XDG_CONFIG_HOME/maverick/config.toml");
         println!("  --check-config [path] Validate the config TOML and exit (0 = clean,");
         println!("                        1 = warnings/errors). Starts no WM.");
+        println!("      --build-info     Print version, source revision, target and features");
         println!("  -v, --version        Print version and exit");
         println!("  -h, --help           Show this help");
         println!();
@@ -375,6 +422,26 @@ fn signal_name(sig: libc::c_int) -> Option<&'static str> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn build_revision_admits_only_full_git_ids_and_tracked_edits() {
+        for len in [40, 64] {
+            let id = "a".repeat(len);
+            let dirty = format!("{id}-dirty");
+            for valid in [&id, &dirty] {
+                assert_eq!(super::build_revision(Some(valid)), valid);
+            }
+        }
+        for invalid in [
+            None,
+            Some(""),
+            Some("main"),
+            Some("abc1234"),
+            Some(&"x".repeat(40)),
+        ] {
+            assert_eq!(super::build_revision(invalid), "unknown");
+        }
+    }
+
     use super::{signal_name, uninstalled_report, STOP_SIGNALS};
 
     /// The only state in which the process may claim a signal-controlled

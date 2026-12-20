@@ -31,8 +31,8 @@ or a build failure.
 
 ## What a useful report contains
 
-- Which Maverick version and commit: `maverick --version`, plus
-  `git rev-parse --short HEAD` for a build from source.
+- Include `maverick --build-info`, or `maverick --version` and the source
+  commit if known for older builds.
 - Which local user and display, and whether the display was started by `startx`,
   or a display manager.
 - The steps to reproduce, as commands where possible.

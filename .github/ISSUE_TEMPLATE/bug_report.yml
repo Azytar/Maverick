@@ -19,14 +19,14 @@ body:
     validations:
       required: true
 
-  - type: input
+  - type: textarea
     id: version
     attributes:
       label: Maverick version
       description: >-
-        Output of `maverick --version`. Built from source, add the commit from
-        `git rev-parse --short HEAD`.
-      placeholder: "paste the output of `maverick --version`"
+        Paste `maverick --build-info`. For older builds use `maverick --version`
+        and the source commit if known.
+      placeholder: "Version, revision, target and features"
     validations:
       required: true
 

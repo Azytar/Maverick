@@ -5,7 +5,7 @@ Rust. A **View** is a horizontal ribbon of columns. Each column holds one
 or more windows in weighted rows. The viewport follows focus along the
 ribbon, so adding a column can extend the workspace beyond the screen.
 
-**Status:** 2.0.0-rc.1. [Release candidate scope](#status) ·
+**[2.0.0-rc.2](CHANGELOG.md)** · [Release candidate scope](#status) ·
 [Installation](#installation) · [Español](README.es.md)
 
 ![Maverick Motion shows spatial navigation, weighted rows and Overview in a 41-second showcase.](docs/screenshots/motion.webp)
@@ -267,9 +267,17 @@ and [AGENTS.md](AGENTS.md).
 
 ## Status
 
-Maverick 2.0 is a release candidate (`2.0.0-rc.1`), not a declared stable
-release. Scope is Linux and X11 only. There is one layout (Scroll), at most nine
-Views per monitor, and no tenth digit binding. ICCCM/EWMH coverage is what the
+The 2.0 candidate is for testing on Linux and X11. Use the latest stable
+[tag](https://github.com/Azytar/Maverick/tags) for a published snapshot.
+For an upgrade from 1.x, read the [migration guide](docs/migration-2.0.md).
+
+`maverick --version` prints the package version. For a bug report, use
+`maverick --build-info`. The installer and `cargo xtask release` record the
+Git revision when available. `-dirty` marks tracked changes at build time.
+A plain Cargo build or a source archive can report `revision=unknown`.
+
+There is one layout (Scroll), at most nine Views per monitor, and no tenth
+digit binding. ICCCM/EWMH coverage is what the
 window manager needs, not a claim of complete protocol or application coverage.
 Monitor cycling follows enumeration order, not physical direction. The in-tree
 TOML parser supports a subset of TOML. Configuration, internal APIs and

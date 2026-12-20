@@ -5,6 +5,8 @@ on:
     branches:
       - main
       - develop
+    tags:
+      - 'v*'
   pull_request:
   workflow_dispatch:
 
@@ -113,6 +115,18 @@ jobs:
         # installs. A debug build is not the artifact that ships, and the gate
         # must not pass against it instead.
         run: cargo run -p maverick-xtask --locked -- release
+      - name: Verify release binary identity
+        shell: bash
+        run: |
+          binary=target/release/maverick
+          version="$("$binary" --version)"
+          info="$("$binary" --build-info)"
+          printf '%s\n' "$info"
+          test "$version" = "$(head -n 1 <<< "$info")"
+          grep -Fxq "revision=$GITHUB_SHA" <<< "$info"
+          if [[ "$GITHUB_REF_TYPE" == tag ]]; then
+            test "$GITHUB_REF_NAME" = "v${version#maverick }"
+          fi
       - name: X11 regression campaign
         run: cargo run -p maverick-xtask --locked -- x11
       - name: Preserve C probe evidence

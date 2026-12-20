@@ -327,6 +327,11 @@ step_build() {
         total_crates=$estimated_crates
 
         (
+            # Match cargo xtask release, including worktrees (.git is a file).
+            if [[ -e ../.git && ! -v MAVERICK_BUILD_REVISION ]]; then
+                MAVERICK_BUILD_REVISION="$(git describe --always --abbrev=64 --dirty --exclude='*' 2>/dev/null || true)"
+                export MAVERICK_BUILD_REVISION
+            fi
             if RUSTFLAGS="-C target-cpu=native" cargo build --release \
                    -p maverick --locked >"$BUILD_LOG" 2>&1; then
                 exit 0

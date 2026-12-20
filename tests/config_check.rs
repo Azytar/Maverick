@@ -108,3 +108,48 @@ fn checker_does_not_run_autostart_or_spawn_bindings() {
     assert!(!spawn_marker.exists());
     assert!(String::from_utf8_lossy(&output.stdout).contains("config OK"));
 }
+
+#[test]
+fn installed_version_and_build_info_work_without_a_display() {
+    let run = |arg| {
+        Command::new(env!("CARGO_BIN_EXE_maverick"))
+            .arg(arg)
+            .env_remove("DISPLAY")
+            .env("MAVERICK_BUILD_REVISION", "f".repeat(40))
+            .output()
+            .expect("run version query")
+    };
+    let expected = format!("maverick {}\n", env!("CARGO_PKG_VERSION"));
+    for flag in ["--version", "-v"] {
+        let output = run(flag);
+        assert!(output.status.success());
+        assert_eq!(output.stdout, expected.as_bytes());
+    }
+    let output = run("--build-info");
+    assert!(output.status.success());
+    let info = String::from_utf8(output.stdout).expect("UTF-8 build info");
+    assert!(info.starts_with(&expected));
+    assert!(info.contains(&format!(
+        "target={}-{}\n",
+        std::env::consts::ARCH,
+        std::env::consts::OS
+    )));
+    let revision = info
+        .lines()
+        .find_map(|line| line.strip_prefix("revision="))
+        .expect("revision");
+    if option_env!("MAVERICK_BUILD_REVISION").is_none() {
+        assert_eq!(
+            revision, "unknown",
+            "runtime environment must not supply a revision"
+        );
+    }
+    let features = info
+        .lines()
+        .find_map(|line| line.strip_prefix("features="))
+        .expect("features");
+    assert_eq!(
+        features.split(',').any(|f| f == "fault-injection"),
+        cfg!(feature = "fault-injection")
+    );
+}

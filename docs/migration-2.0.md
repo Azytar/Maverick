@@ -8,6 +8,21 @@ Compatibility is stated per item: **demonstrated** means it was exercised by a
 test or a documented run, **expected** means the code or format is designed for
 it but no end-to-end run was performed.
 
+## From the first 2.0 candidate
+
+Keep your existing TOML to retain the same defaults. To adopt the new
+features, move only foreground programs that should follow Maverick into
+`[autostart].managed`. Keep session programs that must survive a restart
+in `commands`. Avoid listing a command in both lists.
+
+To add media shortcuts alongside the built-in bindings, set
+`inherit_keybindings = true` in `[general]`. Leave it unset for a complete
+custom keymap. See the [configuration guide](configuration.md#laptop-and-media-keys).
+
+Check the new binary with `maverick --build-info` and your configuration with
+`maverick --check-config`. Start the new executable in a test session before
+using its new options. Reloading configuration alone keeps the running binary.
+
 ## Keymap and actions
 
 | 1.x | 2.0 | Notes |

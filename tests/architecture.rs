@@ -210,6 +210,57 @@ fn workspace_members() -> BTreeMap<String, PathBuf> {
 }
 
 #[test]
+fn release_versions_agree_across_the_workspace() {
+    let version = env!("CARGO_PKG_VERSION");
+    let mut members = workspace_members();
+    members.insert("maverick".into(), root().join("Cargo.toml"));
+    for (name, path) in &members {
+        let manifest = std::fs::read_to_string(path).expect("workspace member");
+        assert!(
+            section(&manifest, "[package]").contains(&"version.workspace = true"),
+            "{name} must inherit the workspace version"
+        );
+    }
+    let manifest = read("Cargo.toml");
+    for line in section(&manifest, "[workspace.dependencies]") {
+        if let Some((name, requirement)) = line.split_once('=') {
+            if members.contains_key(name.trim()) {
+                assert!(
+                    requirement.contains(&format!("version = \"{version}\"")),
+                    "local requirement differs from {version}: {line}"
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn release_notes_and_readmes_identify_the_current_build() {
+    let version = env!("CARGO_PKG_VERSION");
+    let log = read("CHANGELOG.md");
+    let mut sections = log
+        .lines()
+        .filter_map(|line| line.strip_prefix("## ["))
+        .filter_map(|line| line.split_once(']').map(|(name, _)| name));
+    assert_eq!(sections.next(), Some("Unreleased"));
+    assert_eq!(
+        sections.next(),
+        Some(version),
+        "add the current version below Unreleased"
+    );
+    assert!(
+        !sections.any(|v| v == version),
+        "duplicate release notes for {version}"
+    );
+    for doc in ["README.md", "README.es.md"] {
+        assert!(
+            read(doc).contains(&format!("[{version}](CHANGELOG.md)")),
+            "update the version link in {doc}"
+        );
+    }
+}
+
+#[test]
 fn the_workspace_dependency_graph_is_acyclic() {
     let members = workspace_members();
     let mut edges: BTreeMap<String, Vec<String>> = BTreeMap::new();

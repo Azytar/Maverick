@@ -10,13 +10,20 @@ sets its supported contract. The `0.x` line makes no compatibility promise.
 
 ## [Unreleased]
 
+## [2.0.0-rc.2] - not released
+
+This second candidate includes the changes in the first candidate below.
+Existing configurations keep their shortcut and autostart defaults.
+
 ### Added
 
+- `maverick --build-info` reports the package version, source revision when
+  supplied, target and active feature flags without opening a display.
+  `maverick --version` retains its single-line format.
 - Optional `inherit_keybindings` and per-shortcut `repeat` and
   `repeat_interval_ms` settings. More XF86 symbols cover microphones, radios,
   touchpads and keyboard backlights. See [media-keys.toml](config/media-keys.toml)
   for opt-in examples. Default shortcuts are unchanged.
-
 - Optional `[autostart].managed` entries follow the window manager's lifetime.
   Reload keeps matching children, removes old entries and starts missing ones.
   Restart replaces managed children while `commands` continues to run once per
@@ -36,11 +43,10 @@ sets its supported contract. The `0.x` line makes no compatibility promise.
   is running if the supporting window disappears. They also reject a root
   window that claims to be its own supporting window.
 
-## [2.0.0-rc.1] - not released
+## [2.0.0-rc.1] - superseded draft
 
-Maverick 2.0 is a major release: the public Rust API, action vocabulary and
-layout behaviour changed incompatibly. This is a release candidate; the final
-version and date belong to the actually published revision. See
+Maverick 2.0 changes the public Rust API, action vocabulary and layout
+behaviour incompatibly with 1.x. See
 [docs/migration-2.0.md](docs/migration-2.0.md) for migration.
 
 ### Added

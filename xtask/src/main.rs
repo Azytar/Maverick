@@ -167,11 +167,26 @@ const CORE_TEST: Step = Step {
     ],
 };
 
-const RELEASE_DEFAULT: Step = Step {
-    label: "release build (default features)",
-    program: "cargo",
-    args: &["build", "--release", "-p", "maverick", "--locked"],
-};
+/// Stamp only a real checkout. Source archives may be extracted inside
+/// another repository whose HEAD has nothing to do with Maverick.
+fn build_release(report: &mut Report) -> bool {
+    let mut cargo = Command::new("cargo");
+    cargo.args(["build", "--release", "-p", "maverick", "--locked"]);
+    if Path::new(".git").exists() && env::var_os("MAVERICK_BUILD_REVISION").is_none() {
+        let revision = command_output(
+            "git",
+            &[
+                "describe",
+                "--always",
+                "--abbrev=64",
+                "--dirty",
+                "--exclude=*",
+            ],
+        );
+        cargo.env("MAVERICK_BUILD_REVISION", revision);
+    }
+    report.run_command("release build (default features)", &mut cargo)
+}
 
 const TESTKIT_LABORATORY: Step = Step {
     label: "X11 laboratory contracts",
@@ -881,7 +896,7 @@ fn run_x11(report: &mut Report) {
         report.not_run("native X11 suite", "Xvfb unavailable");
         return;
     }
-    if !report.run_step(&RELEASE_DEFAULT) {
+    if !build_release(report) {
         report.not_run("native X11 suite", "release build failed");
         return;
     }
@@ -918,7 +933,7 @@ fn run_regression(report: &mut Report) {
         report.not_run("native stacking regression", "Xvfb unavailable");
         return;
     }
-    if !report.run_step(&RELEASE_DEFAULT) {
+    if !build_release(report) {
         report.not_run("native stacking regression", "release build failed");
         return;
     }
@@ -930,7 +945,7 @@ fn run_lifecycle(report: &mut Report) {
         report.not_run("native lifecycle regressions", "Xvfb unavailable");
         return;
     }
-    if !report.run_step(&RELEASE_DEFAULT) {
+    if !build_release(report) {
         report.not_run("native lifecycle regressions", "release build failed");
         return;
     }
@@ -942,7 +957,7 @@ fn run_input(report: &mut Report) {
         report.not_run("native input regressions", "Xvfb unavailable");
         return;
     }
-    if !report.run_step(&RELEASE_DEFAULT) {
+    if !build_release(report) {
         report.not_run("native input regressions", "release build failed");
         return;
     }
@@ -954,7 +969,7 @@ fn run_floating(report: &mut Report) {
         report.not_run("native floating regressions", "Xvfb unavailable");
         return;
     }
-    if !report.run_step(&RELEASE_DEFAULT) {
+    if !build_release(report) {
         report.not_run("native floating regressions", "release build failed");
         return;
     }
@@ -966,7 +981,7 @@ fn run_restart(report: &mut Report) {
         report.not_run("native restart regressions", "Xvfb unavailable");
         return;
     }
-    if !report.run_step(&RELEASE_DEFAULT) {
+    if !build_release(report) {
         report.not_run("native restart regressions", "release build failed");
         return;
     }
@@ -978,7 +993,7 @@ fn run_bench(workload: Option<bench::Workload>) -> ExitCode {
     if !require_xvfb(&mut report) {
         return report.finish();
     }
-    if !report.run_step(&RELEASE_DEFAULT) {
+    if !build_release(&mut report) {
         return report.finish();
     }
     let options = bench::Options {
@@ -1129,7 +1144,7 @@ fn run() -> Result<ExitCode, String> {
             report.run_step(&NO_DEFAULT_CLIPPY);
         }
         Task::Release => {
-            report.run_step(&RELEASE_DEFAULT);
+            build_release(&mut report);
         }
         Task::Test(_) | Task::Bench(_) | Task::X11 | Task::Help => unreachable!("handled above"),
     }

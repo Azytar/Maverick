@@ -188,6 +188,26 @@ first and then the proposed behaviour, with the alternatives already considered.
 For a change in public behaviour, add an entry under `[Unreleased]` in
 [CHANGELOG.md](CHANGELOG.md), which follows Keep a Changelog.
 
+## Preparing a version
+
+- Treat `[workspace.package].version` as the source of truth. Keep all
+  workspace members on it and align the four local dependency requirements.
+  Update only the workspace packages in `Cargo.lock` with `cargo check --workspace --offline`
+  after fetching dependencies. Review the diff and rerun with `--locked`.
+- Keep day-to-day changes under `[Unreleased]`. When preparing a distinct
+  candidate for testing, increment `rc.N` and move its changes to a new draft
+  section below `[Unreleased]`. Update the version links in both READMEs.
+  A draft has no publication date. Date a release only when published.
+- Run `cargo xtask check`, `cargo xtask test all` and `cargo xtask release`.
+  Verify `target/release/maverick --build-info` against a clean checkout.
+  CI checks tags of the form `v<version>` against the binary after a tag push.
+  It does not create tags or publish releases.
+- Before 2.0 stable, validate a real session using the [README checklist](README.md#status)
+  and the [1.x migration guide](docs/migration-2.0.md). Summarize the full
+  upgrade in the stable release notes, including changes from earlier candidates.
+  Keep published tags immutable. Use a new patch version for compatible fixes,
+  a minor version for compatible features and a major version for breaking changes.
+
 ## Security
 
 Do not report a vulnerability through a public issue, a pull request, or

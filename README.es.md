@@ -6,7 +6,7 @@ columna aloja una o más ventanas en filas ponderadas. El área visible sigue
 al foco por la cinta, que puede extenderse más allá de la pantalla al
 añadir columnas.
 
-**Estado:** 2.0.0-rc.1. [Alcance del candidato](#estado) ·
+**[2.0.0-rc.2](CHANGELOG.md)** · [Alcance del candidato](#estado) ·
 [Instalación](#instalación) · [English](README.md)
 
 ![Maverick Motion muestra la navegación espacial, las filas ponderadas y Overview en 41 segundos.](docs/screenshots/motion.webp)
@@ -276,9 +276,18 @@ features, el instalador y las campañas X11 aisladas. Consulta
 
 ## Estado
 
-Maverick 2.0 es un release candidate (`2.0.0-rc.1`), no una versión estable
-declarada. El alcance es solo Linux y X11. Hay un único layout (Scroll), como
-mucho nueve Views por monitor y no hay décimo atajo de dígito. La cobertura
+La versión candidata de Maverick 2.0 está en pruebas para Linux y X11.
+Si buscas una versión estable, consulta las [etiquetas](https://github.com/Azytar/Maverick/tags).
+Para actualizar desde 1.x, lee la [guía de migración](docs/migration-2.0.md).
+
+`maverick --version` muestra la versión del paquete. Para informar de un
+fallo, usa `maverick --build-info`. El instalador y `cargo xtask release`
+guardan la revisión de Git cuando está disponible. `-dirty` indica que
+había cambios en archivos bajo seguimiento al compilar. Una compilación
+directa con Cargo o desde un archivo de fuentes puede indicar `revision=unknown`.
+
+Hay un único layout (Scroll), como mucho nueve Views por monitor
+y no hay décimo atajo de dígito. La cobertura
 ICCCM/EWMH es la que el gestor necesita, no una promesa de cobertura completa
 del protocolo o de las aplicaciones. El ciclo de monitores sigue el orden de
 enumeración, no la dirección física. El parser TOML propio soporta un
