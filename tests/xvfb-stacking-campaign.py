@@ -6,6 +6,7 @@ import hashlib
 import json
 import os
 from pathlib import Path
+import x11_driver as x11
 import platform
 import select
 import statistics
@@ -46,8 +47,8 @@ def cpu_ticks(pid):
 
 
 class Session:
-    def __init__(self, directory, helper, shim, wm, ctl, mode, count, instrumented):
-        self.directory, self.ctl_path, self.mode = directory, ctl, mode
+    def __init__(self, directory, helper, shim, wm, mode, count, instrumented):
+        self.directory, self.mode = directory, mode
         directory.mkdir(mode=0o700)
         self.processes = []
         self.log = (directory / "session.log").open("w+")
@@ -64,25 +65,38 @@ class Session:
                           f'float = {str(mode != "tiled").lower()}\ntrue_fullscreen = true\n'
                           + ('sticky = true\n' if mode == 'sticky' else ''))
         try:
-            server = self.spawn(["Xvfb", "-displayfd", "1", "-screen", "0", "1280x800x24", "-nolisten", "tcp"],
+            server = self.spawn(["Xvfb", "-displayfd", "1", "-screen", "0", "1280x800x24", "-nolisten", "tcp", "-noreset"],
                                 stdout=subprocess.PIPE, stderr=self.log, text=True)
             self.env["DISPLAY"] = ":" + line(server.stdout)
             wm_env = dict(self.env)
             if instrumented:
                 wm_env.update(LD_PRELOAD=str(shim), MAVERICK_XCB_PROFILE_PATH=str(directory / "requests.jsonl"))
-            self.wm = self.spawn([wm, "--config", str(config), "--session-id", "stage11"],
+            self.wm = self.spawn([wm, "--config", str(config)],
                                  env=wm_env, stdout=self.log, stderr=self.log)
-            wait_for(lambda: self.ctl("query", "inspect", check=False).returncode == 0, "WM did not become ready")
+            wait_for(lambda: "window id #" in x11.prop(self.env, "_NET_SUPPORTING_WM_CHECK"), "WM did not become ready")
             self.probe = self.spawn([str(helper)], env=self.env, stdin=subprocess.PIPE,
                                     stdout=subprocess.PIPE, stderr=self.log, text=True)
             self.first = int(line(self.probe.stdout))
             self.windows = self.command(f"many {count} {int(mode == 'transient')}")
             assert len(self.windows) == count
             self.settle(count)
+            self.shortcuts = {}
             if mode in ("fullscreen", "maximize"):
+                # Explicit user actions can focus peers above an overlay, whereas
+                # EWMH activation of unrelated clients is deliberately refused.
+                modifiers = ("Super", "Ctrl", "Alt", "Super+Ctrl", "Super+Alt",
+                             "Ctrl+Alt", "Super+Ctrl+Alt", "Super+Shift")
+                self.shortcuts = {win: f"{modifiers[i // 26]}+{chr(97 + i % 26)}"
+                                  for i, win in enumerate(self.windows)}
+                bindings = {f"focus_window:{win}": key for win, key in self.shortcuts.items()}
+                bindings["toggle_fullscreen" if mode == "fullscreen" else "toggle_maximize"] = "Super+F1"
+                with config.open("a") as output:
+                    output.write(x11.bindings(bindings))
+                subprocess.run([wm, "reload"], env=self.env, timeout=5, check=True)
+                wait_for(lambda: "reload:" in (directory / "session.log").read_text(),
+                         "focus shortcuts did not load")
                 self.focus(self.first)
-                self.ctl("msg", f"fullscreen_window {self.first}" if mode == "fullscreen" else "toggle_maximize")
-                self.ctl("query", "tree")  # FIFO command barrier; not an X11 completion claim.
+                x11.key(self.env, "super+F1")
                 self.settle(count)
         except Exception:
             self.close()
@@ -92,10 +106,6 @@ class Session:
         process = subprocess.Popen(*args, **kwargs)
         self.processes.append(process)
         return process
-
-    def ctl(self, *words, check=True):
-        return subprocess.run([self.ctl_path, *words, "--session", "stage11"], env=self.env,
-                              text=True, capture_output=True, timeout=5, check=check)
 
     def command(self, text):
         self.probe.stdin.write(text + "\n")
@@ -116,7 +126,10 @@ class Session:
 
     def focus(self, target):
         self.command("arm")
-        self.ctl("msg", f"focus_window {target}")
+        if self.shortcuts:
+            x11.key(self.env, self.shortcuts[target].lower())
+        else:
+            x11.activate(self.env, target)
         result = self.command(f"complete {target}")
         assert result["complete"], "WM action did not acquire real and active focus"
         return result["focus_ack_ns"]
@@ -199,8 +212,7 @@ def external_cases(session):
     print("PASS: external restack updates published stacking without another WM action", flush=True)
     # Burst commands are deliberately not settled individually.
     for index in range(40):
-        session.ctl("msg", f"focus_window {session.windows[index % count]}")
-    session.ctl("query", "tree")
+        x11.activate(session.env, session.windows[index % count])
     session.focus(target)
     state = session.settle(count)
     assert state["focus"] == target and state["active"] == target
@@ -222,7 +234,6 @@ def external_cases(session):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--wm", default=str(ROOT / "target/release/maverick"))
-    parser.add_argument("--ctl", default=str(ROOT / "target/release/maverickctl"))
     parser.add_argument("--clients", type=int, nargs="+", default=[2, 10, 50])
     parser.add_argument("--actions", type=int, default=12)
     parser.add_argument("--modes", nargs="+", choices=["float", "tiled", "transient", "fullscreen", "maximize"],
@@ -245,7 +256,7 @@ def main():
         for count in args.clients:
             for mode in args.modes:
                 for instrumented in (False, True):
-                    session = Session(directory / f"s{len(rows)}", helper, shim, args.wm, args.ctl, mode, count, instrumented)
+                    session = Session(directory / f"s{len(rows)}", helper, shim, args.wm, mode, count, instrumented)
                     try:
                         for pattern in ("cycle", "repeat"):
                             row = measure(session, count, mode, pattern, args.actions, instrumented)
@@ -263,20 +274,19 @@ def main():
                         wm_sha256=hashlib.sha256(Path(args.wm).read_bytes()).hexdigest(), kernel=platform.release(),
                         cpu_model=cpu_model, power_source=args.power_source,
                         external_checks_passed=False if args.external else None,
-                        rows=rows, scope="RAW x11rb submissions; ABI reply/check waits are diagnostic, not server execution time. Uninstrumented focus acknowledgement includes IPC CLI and observer queries; CPU ticks are quantized.")
+                        rows=rows, scope="RAW x11rb submissions; ABI reply/check waits are diagnostic, not server execution time. Uninstrumented focus acknowledgement includes xdotool and observer queries; CPU ticks are quantized.")
         if args.out:
             args.out.write_text(json.dumps(evidence, indent=2) + "\n")
         if args.external:
-            session = Session(directory / "external", helper, shim, args.wm, args.ctl, "float", 2, False)
+            session = Session(directory / "external", helper, shim, args.wm, "float", 2, False)
             try:
                 external_cases(session)
             finally:
                 session.close()
-            session = Session(directory / "sticky", helper, shim, args.wm, args.ctl, "sticky", 2, False)
+            session = Session(directory / "sticky", helper, shim, args.wm, "sticky", 2, False)
             try:
                 for view in (2, 1, 2, 1):
-                    session.ctl("msg", f"view {view}")
-                    session.ctl("query", "tree")
+                    x11.key(session.env, f"super+{view}")
                     state = session.settle(2)
                     assert set(state["real"]) == set(session.windows)
                 print("PASS: sticky clients preserve stacking across View changes", flush=True)

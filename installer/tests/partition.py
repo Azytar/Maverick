@@ -249,17 +249,7 @@ def suite_syntax():
 
 
 def suite_build_command_names_the_release_set():
-    """The build must ask cargo for exactly the binaries the installer installs.
-
-    `-p maverick` alone compiles the window manager and not maverickctl, so the
-    install then fails at its own artifact check over a binary it just declined
-    to build. The harness's cargo produces both files whatever -p says, so the
-    only place the command line is visible is the log it records.
-
-    The same assertion covers the feature plumbing: the maverick package has no
-    default feature and no compositor, so a --features or --no-default-features
-    on the command line is by definition a feature Maverick does not have.
-    """
+    """The build must ask cargo for exactly the binaries the installer installs."""
     with tempfile.TemporaryDirectory(prefix="maverick-buildcmd-") as d:
         box = smoke.Sandbox(Path(d))
         result = box.install("--prefix", str(box.prefix))
@@ -267,16 +257,9 @@ def suite_build_command_names_the_release_set():
         builds = [line for line in box.calls.splitlines() if line.startswith("cargo build")]
         assert builds, f"no cargo build was recorded:\n{box.calls}"
         wm = [line for line in builds if "--manifest-path" not in line]
-        client = [line for line in builds if "--manifest-path" in line]
-        assert wm and client, builds
+        assert wm == builds, builds
         for line in wm:
-            assert "-p maverick " in line and "--release" in line, line
-            assert "--features control-ipc" in line, line
-            assert "-p maverickctl" not in line, line
-        for line in client:
-            assert "-p maverickctl" in line and "--release" in line and "--locked" in line, line
-            assert "--target-dir" in line and "maverickctl/Cargo.toml" in line, line
-    print("PASS: the build command names maverick and maverickctl, and explicit control-ipc")
+            assert "-p maverick " in line and "--release" in line and "--locked" in line, line
 
 
 def suite_golden_output():

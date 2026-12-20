@@ -1,10 +1,10 @@
 #!/usr/bin/env bash
 #
-# F2 — config-reuse across `maverickctl restart` (CRITICAL).
+# F2 — config-reuse across `maverick restart` (CRITICAL).
 #
 # Validates that `restart` re-execs with EXACTLY the same `--config <path>`:
 #   1. launch maverick --config <distinctive file>
-#   2. assert the distinctive setting (n_tags=5) is live via `maverickctl state`
+#   2. assert the distinctive setting (n_tags=5) is live via `Maverick`
 #   3. assert the process cmdline carries --config <path>
 #   4. restart once; assert the new instance is alive, same config (state + cmdline)
 #   5. loop restart 3x; assert config stays identical every time
@@ -45,7 +45,7 @@ tr '\0' ' ' </proc/$MAV/cmdline 2>/dev/null | grep -q -- "--config $CFG" \
     || bad "cmdline missing --config ($(tr '\0' ' ' </proc/$MAV/cmdline 2>/dev/null))"
 
 # ── single restart ───────────────────────────────────────────────────────────
-DISPLAY="$DISP" "$MAVERICK_CTL" restart >/dev/null 2>&1
+DISPLAY="$DISP" "$MAVERICK_BIN" restart >/dev/null 2>&1
 sleep 3
 if alive "$MAV"; then ok "alive after restart (re-exec kept pid $MAV)"; else bad "maverick DIED on restart"; fi
 NWS2="$(ws_count "$DISP")"
@@ -57,7 +57,7 @@ tr '\0' ' ' </proc/$MAV/cmdline 2>/dev/null | grep -q -- "--config $CFG" \
 
 # ── repeated restart (3x) keeps the same config ───────────────────────────────
 for i in 1 2 3; do
-    DISPLAY="$DISP" "$MAVERICK_CTL" restart >/dev/null 2>&1
+    DISPLAY="$DISP" "$MAVERICK_BIN" restart >/dev/null 2>&1
     sleep 2.5
     alive "$MAV" || { bad "maverick died on restart iteration $i"; break; }
     N="$(ws_count "$DISP")"

@@ -4,9 +4,7 @@ Maverick is a Unix-style X11 tiling window manager: it arranges windows on an
 X11 display, publishes the EWMH properties a desktop expects, and stops there.
 It is not a desktop environment, and contributions are judged against that
 scope. [README.md](README.md) describes the current tree,
-[docs/architecture.md](docs/architecture.md) describes the module boundaries,
-and [docs/sessions.md](docs/sessions.md) describes the session model and its
-security boundary.
+[docs/architecture.md](docs/architecture.md) describes the module boundaries.
 
 ## What fits
 
@@ -14,7 +12,7 @@ security boundary.
   particular client, or a particular configuration.
 - EWMH or ICCCM behaviour Maverick should be getting right and is not.
 - Layout, View and Carousel behaviour consistent with the documented model.
-- `maverickctl` commands, exit codes and diagnostics.
+- `maverick` commands, exit codes and diagnostics.
 - The installer in `installer/`, and the test harnesses in `tests/`.
 - Documentation that is wrong about the current tree.
 
@@ -92,9 +90,7 @@ python3 installer/tests/partition.py    # installer behaviour suite
 
 The harnesses in `tests/` need a real X server. `tests/xvfb-stacking.py` is the
 automated regression and is what CI runs. `tests/xephyr-*.sh` are manual
-integration scenarios; `tests/session-suite.sh` and `tests/session-security.sh`
-cover sessions and their security boundary, and the session suite exits 77 with
-a reason when it cannot run, so "could not run" is never reported as "passed".
+integration scenarios.
 Shell X11 harnesses use private runtime/configuration directories and clear
 inherited instance selection. A requested fixed display must be unused; startup
 verifies that the child server owns its lock before using it. Tests never remove
@@ -102,30 +98,15 @@ another server's lock or kill processes by name. The compatibility/browser
 scenarios also use private Firefox profiles.
 
 `tests/common.sh` registers child PIDs and kernel start times in files so
-command substitutions cannot lose them. Its cleanup first uses
-`maverickctl quit --session <test-id> --yes`, then falls back to signals for
+command substitutions cannot lose them. Its cleanup sends SIGTERM to
 registered processes only. Signal/crash tests deliberately signal their own
 captured PIDs. Register new helpers with `mav_track "$!"`; propagate startup
 failure before launching clients.
 
-`python3 tests/harness-isolation.py` exercises successful and failed IPC cleanup
+`python3 tests/harness-isolation.py` exercises normal cleanup and a stopped WM
 with a separate live WM that must survive and keep answering. It also checks
 occupied displays, stale PID records and preservation of the caller's runtime
 directory. CI runs it with Xvfb, so it needs no active desktop.
-
-`python3 tests/session-teardown.py` creates a private Xvfb session and adopts
-its orphaned children as a Linux subreaper. Shutdown must succeed even before
-those exited children are reaped, while an unrelated process remains alive.
-`--exec-client` also checks that a registered application and its child stop;
-`--stale-group` verifies that a mismatched group identity grants no authority
-over an unrelated process and makes incomplete shutdown explicit.
-
-For an interactive sandbox, the existing session interface owns the whole
-nested server: create a uniquely named session with
-`maverickctl session create <test-name> --backend xephyr --binary <wm-path>`,
-launch clients with `maverickctl exec <test-name> <program>`, and close it with
-`maverickctl session stop <test-name>`. Instance `quit` and session `stop` have
-different scopes; always name the test target explicitly.
 
 CI (`.github/workflows/ci.yml`) checks Rust 1.85, the workspace with strict
 Clippy and both feature sets, the installer and the isolated X11 campaign.
@@ -250,12 +231,12 @@ Keyboard delivery and XInput2 capture are still tested by `xvfb-input.py`; a foc
 query alone does not prove that the destination receives keys. No test here
 establishes Wine's internal focus or the behavior of a real game.
 
-The input-eligibility regression keeps its process ownership and WM IPC checks in
+The input-eligibility regression keeps its process ownership and EWMH checks in
 Python, with one persistent native Xlib client for hints and focus queries:
 
 ```bash
 python3 tests/input-hint-contracts.py
-python3 tests/xvfb-input-hint.py --wm target/release/maverick --ctl target/release/maverickctl --sanitize
+python3 tests/xvfb-input-hint.py --wm target/release/maverick --sanitize
 ```
 
 The first command owns an Xvfb without a WM and checks property round trips,

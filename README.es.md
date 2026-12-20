@@ -14,18 +14,13 @@ convierte esa decisión en peticiones a X11. Una View es un contenedor lógico, 
 una ventana X11: crearla, seleccionarla y eliminarla es una transición de
 estado, y nada de eso requiere un viaje de ida y vuelta al servidor.
 
-Maverick compila Minimal por defecto: el binario `maverick` conserva la gestión
-X11 y no incluye servidor de control remoto. `control-ipc` habilita el control
-opcional. `maverickctl` es un proyecto Cargo independiente, sin enlazar el gestor
-ni abrir una pantalla X11. Se mantiene en [Azytar/maverickctl](https://github.com/Azytar/maverickctl),
-fijado por el instalador y CI a `60ca498354643bac7b8a7b47b0e20e44692a5e39`.
+Maverick instala un único binario con los comandos `maverick reload` y `maverick restart`.
 
 [Panorámica](#panorámica) · [Lo que Maverick no es](#lo-que-maverick-no-es) ·
 [Arquitectura](#arquitectura) · [Estructura del proyecto](#estructura-del-proyecto) ·
 [Requisitos](#requisitos) · [Instalación](#instalación) ·
 [Ejecutar Maverick](#ejecutar-maverick) · [Atajos](#atajos) ·
-[Configuración](#configuración) · [maverickctl](#maverickctl) ·
-[Sesiones](#sesiones) · [Diagnóstico de problemas](#diagnóstico-de-problemas) ·
+[Configuración](#configuración) · [Recarga y reinicio](#recarga-y-reinicio) · [Diagnóstico de problemas](#diagnóstico-de-problemas) ·
 [Compilar desde el código](#compilar-desde-el-código) ·
 [Pruebas](#pruebas) · [Estado](#estado) · [Licencia](#licencia)
 
@@ -64,7 +59,7 @@ mantenerlas separadas:
 
 ### Views e identidad de View
 
-- Cada monitor posee una lista de Views. Un monitor arranca con `n_tags` de ellas
+- Cada monitor posee una lista de Views. Un monitor arranca con `view_count` de ellas
   (9 por defecto, 9 como máximo; el valor se recorta a 9).
 - Cada View lleva un `ViewId`: un `u32` acuñado por el Carousel de ese monitor,
   estrictamente creciente y nunca reutilizado. Una View eliminada libera su id
@@ -76,8 +71,7 @@ mantenerlas separadas:
 - `view_create` añade una View, hasta 9 por monitor. `view_remove` se rechaza
   mientras la View que nombra siga teniendo clientes: adónde irían es una
   decisión de política, así que la eliminación se rechaza en lugar de adivinarse.
-- `view_create` y `view_remove` están expuestos como acciones y por
-  `maverickctl view`; no vienen enlazados por defecto.
+- `view_create` y `view_remove` son acciones sin atajos predeterminados.
 
 ### Navegación del Carousel
 
@@ -130,8 +124,7 @@ que mantiene a la vista la columna enfocada.
   se aplican en ese momento.
   Si una aplicación flotante solicita cambiar su tamaño, su imagen se actualiza
   a la misma escala.
-- `grow_col` redimensiona la columna enfocada en píxeles; `maverickctl resize`
-  expresa la misma operación como porcentaje. `new_column` y `collapse_column`
+- `grow_col` redimensiona la columna enfocada en píxeles. `new_column` y `collapse_column`
   añaden y quitan columnas.
 - Fullscreen y maximize son **presentación**, aplicada después del layout
   (`present::present_into`), no layouts aparte. Una ventana que toma un
@@ -173,7 +166,7 @@ que mantiene a la vista la columna enfocada.
   `_NET_SUPPORTING_WM_CHECK`, `_NET_WM_DESKTOP`, `_NET_WM_STATE` (incluidos
   `MODAL`, `MAXIMIZED_VERT`, `MAXIMIZED_HORZ`, `FULLSCREEN`,
   `DEMANDS_ATTENTION`), `_NET_CLOSE_WINDOW`, `_NET_FRAME_EXTENTS`,
-  `_NET_WM_PID`, `_NET_WM_BYPASS_COMPOSITOR` y `_NET_WM_WINDOW_OPACITY`.
+  `_NET_WM_BYPASS_COMPOSITOR` y `_NET_WM_WINDOW_OPACITY`.
 - Las reservas de un dock mediante `_NET_WM_STRUT` y `_NET_WM_STRUT_PARTIAL`
   reducen el workarea, así que las ventanas en mosaico nunca cubren un panel que
   el gestor de ventanas no posee.
@@ -183,7 +176,7 @@ que mantiene a la vista la columna enfocada.
   publica `_NET_DESKTOP_VIEWPORT`: el scroll es una transformación interna del
   layout sobre el escritorio físico.
 - Una sesión inactiva no consume CPU. El bucle de eventos bloquea sobre X11 más
-  el self-pipe de control, sin plazo de frame, sin latido y sin temporizador.
+  el descriptor de señales, sin plazo de frame, sin latido y sin temporizador.
 - `--replace` pide el relevo a un gestor de ventanas en marcha y adopta sus
   ventanas. El reinicio se reejecuta en el sitio con los mismos argumentos.
 
@@ -261,15 +254,14 @@ Las fronteras que importan:
 
 | crate o ruta | responsabilidad |
 | --- | --- |
-| `maverick` (paquete raíz) | El binario del gestor de ventanas: CLI, selección de configuración, señales, identidad de instancia, arranque del backend |
+| `maverick` (paquete raíz) | El binario del gestor de ventanas: CLI, selección de configuración, señales, arranque del backend |
 | `maverick-core/` | Tipos de dominio sin dependencias: `State`, `Monitor`, `Workspace` (una View), `ViewId`, `Carousel`, `Column`, `Client`, `Rect`, `Action` |
 | `src/core/` | Motor, acciones/comandos/efectos/eventos, layout, presentación, `DesiredState` |
 | `src/backend/x11/` | Eventos, gestión de clientes, entrada, EWMH, struts, reconciliación |
 | `src/config.rs`, `src/userconfig.rs` | Defaults compilados, fusión de configuración, validación |
 | `maverick-x11/` | Arranque compartido de la conexión Xlib/XCB; enlaza `X11` y `X11-xcb` |
-| `maverick-sys/` | Frontera del SO/FFI, identidad de instancia, servidor del protocolo de control, JSON mínimo |
+| `maverick-sys/` | Frontera del SO/FFI, señales y espera de eventos |
 | `maverick-toml/` | Parser de un subconjunto de TOML sin dependencias |
-| [Azytar/maverickctl](https://github.com/Azytar/maverickctl) | Cliente independiente: CLI, sockets, descubrimiento y sesiones; workspace y lockfile propios |
 | `installer/` | El instalador, su biblioteca shell y su suite de tests |
 | `tests/` | Sondas sobre X11 real, scripts de integración, test de humo del instalador |
 
@@ -290,8 +282,7 @@ Maverick/
 ├── config/
 │   └── config.toml       configuración de ejemplo comentada
 ├── docs/
-│   ├── architecture.md   fronteras entre módulos con anclajes file:line
-│   └── sessions.md       el modelo de sesión y su frontera de seguridad
+│   └── architecture.md   fronteras entre módulos con anclajes file:line
 ├── installer/
 │   ├── install.sh        el instalador
 │   ├── lint.sh           bash -n, más shellcheck cuando está disponible
@@ -299,7 +290,7 @@ Maverick/
 │   ├── tests/            suite de comportamiento del instalador
 │   └── golden/           salida esperada del instalador, inglés y español
 ├── maverick-core/        tipos de dominio puros; sin X11, reloj ni sistema de ficheros
-├── maverick-sys/         FFI de libc, identidad de instancia, servidor de control
+├── maverick-sys/         FFI de libc, señales
 ├── maverick-toml/        parser de un subconjunto de TOML sin dependencias
 ├── maverick-x11/         arranque de la conexión Xlib/XCB
 ├── src/
@@ -308,7 +299,7 @@ Maverick/
 │   ├── userconfig.rs     parseo, fusión y validación de la configuración
 │   ├── types.rs          reexportaciones de tipos del gestor de ventanas
 │   ├── log.rs            manejo del nivel de log
-│   ├── core/             motor, acciones, layout, presentación, IPC
+│   ├── core/             motor, acciones, layout, presentación
 │   └── backend/x11/      eventos, clientes, entrada, EWMH, struts, reconciliación
 ├── tests/                sondas sobre X11 real y scripts de integración
 ├── CHANGELOG.md
@@ -340,38 +331,17 @@ esa línea no nombra ninguno de los dos.
 Para una sesión X11 arrancada con `startx` también hacen falta `xorg-server` y
 `xorg-xinit` (Arch: `xorg-server xorg-xinit`).
 
-Los atajos compilados por defecto lanzan `alacritty` y `rofi`, y el autostart
-compilado lanza `/usr/lib/xdg-desktop-portal` y `/usr/lib/xdg-desktop-portal-gtk`
-mediante ruta absoluta. Son conveniencias, no requisitos: los atajos pueden
-sobrescribirse y la lista `[autostart] commands` reemplazarse. El motor de layout
-no necesita ninguna de ellas.
+Los atajos usan `alacritty` y `rofi`. Por defecto no se inicia ningún programa automáticamente.
 
 Variables de entorno relevantes:
 
 | variable | efecto |
 | --- | --- |
 | `DISPLAY` | la pantalla X a la que Maverick se conecta |
-| `XDG_RUNTIME_DIR` | padre del directorio del socket de control; si falta, recurre a `/run/user/$UID`, nunca a `/tmp` |
 | `XDG_CONFIG_HOME` | padre de `maverick/config.toml` |
-| `MAVERICK_INSTANCE` | selector de instancia por defecto para `maverickctl` |
-| `MAVERICK_SESSION` | selector de sesión usado por las herramientas de sesión |
 | `MAVERICK_LOG` | nivel de log; `--debug` equivale a `MAVERICK_LOG=debug` |
 
 ## Instalación
-
-Las instalaciones nuevas recomiendan `--minimal`: solo gestor, configuración y
-sesión X11. `--with-control` añade el servidor y el cliente independiente;
-`--controller-source DIR` selecciona su checkout preparado. Las instalaciones
-con control conservan su modalidad salvo cambio explícito. `--no-build` verifica
-el perfil del artefacto. El instalador no elimina clientes ajenos o modificados,
-y exige cerrar el Maverick anterior antes de cambiar su instalación a Minimal.
-El instalador descarga el cliente desde `Azytar/maverickctl`, fijado al commit
-`60ca498354643bac7b8a7b47b0e20e44692a5e39`; solo esa descarga requiere Git.
-Minimal y `--no-build` no descargan el cliente.
-
-La instalación es desde código fuente. El instalador compila el gestor según la
-modalidad elegida y, cuando se solicita control, compila el cliente desde su
-workspace independiente con su propio lockfile.
 
 ```bash
 git clone https://github.com/Azytar/Maverick.git
@@ -384,9 +354,6 @@ instalador se niega a ejecutarse como root, nunca invoca `sudo` y nunca habilita
 ningún servicio.
 
 ```text
---minimal              solo gestor (por defecto en instalaciones nuevas)
---with-control         gestor con control remoto y cliente
---controller-source DIR  checkout independiente del cliente
 --system               instalar en /usr/local en lugar del prefijo por defecto
 --prefix DIR           instalar en DIR
 --xsessions-dir DIR    instalar además el fichero de sesión en DIR (la única
@@ -411,8 +378,6 @@ Lo que instala, y dónde:
 | ruta | qué |
 | --- | --- |
 | `<prefix>/bin/maverick` | el gestor de ventanas |
-| `<prefix>/bin/maverickctl` | cliente opcional (`--with-control`) |
-| `<prefix>/share/maverick/install.manifest` | modalidad y propiedad de los binarios |
 | `<prefix>/share/xsessions/maverick.desktop` | la entrada de sesión X11 |
 
 Fuera del prefijo el instalador sólo escribe ficheros del usuario que lo invoca,
@@ -431,10 +396,7 @@ salvo esos dos ficheros. Un prefijo en el que no se puede escribir se informa co
 error de permisos en lugar de escalarse con `sudo`, así que una instalación en
 todo el sistema necesita acceso de escritura a `/usr/local` previsto de antemano.
 
-Cada paso falla de forma ruidosa. El instalador ejecuta los binarios que acaba de
-instalar — `maverick --version` y, con control,
-`maverickctl --help` y `maverickctl session --help` — y un conjunto parcial, obsoleto o roto se informa
-como fallo y no como instalación correcta. Es seguro ejecutarlo repetidamente:
+El instalador comprueba `maverick --version` y `maverick --help`. Al repetir la instalación,
 una segunda pasada converge, corrige permisos hostiles al umask y no duplica el
 bloque de `PATH`.
 
@@ -449,10 +411,9 @@ Verificar una instalación con:
 
 ```bash
 maverick --version
-maverickctl --version
 ```
 
-Para desinstalar, borrar los dos binarios y el fichero de sesión del prefijo, y
+Para desinstalar, borrar el binario y el fichero de sesión del prefijo, y
 eliminar el bloque delimitado por las marcas `# >>> maverick (install.sh) >>>` de
 cualquier fichero de inicio que el instalador haya tocado.
 
@@ -472,28 +433,25 @@ pantalla.
 
 ```bash
 maverick --check-config ~/.config/maverick/config.toml   # validar, no arrancar nada
-maverick --config ~/.config/maverick/config.toml --name desktop
+maverick --config ~/.config/maverick/config.toml
 maverick --help
 ```
 
 | flag | efecto |
 | --- | --- |
-| `--name <id>` | solo con control: etiquetar la instancia para control e identificación |
-| `--session-id <id>` | solo con control: publicar la instancia con un id de sesión fijo (`[A-Za-z0-9_-]`), que es lo que usa `maverickctl session`; por defecto es aleatorio |
 | `--replace` | tomar el relevo de un gestor de ventanas en marcha, adoptando sus ventanas |
 | `--debug` | log en nivel debug, equivalente a `MAVERICK_LOG=debug` |
 | `--log-level <nivel>` | `off`, `error`, `warn`, `info`, `debug` o `trace`; tiene precedencia sobre `--debug` |
 | `--config <ruta>` | leer la configuración de `<ruta>` en lugar de `$XDG_CONFIG_HOME/maverick/config.toml`; reutilizado por reload y restart |
 | `--check-config [ruta]` | validar una configuración y salir: `0` limpio, `1` con avisos o errores. No arranca ningún gestor de ventanas ni abre display |
-| `--build-profile` | imprimir `minimal` o `control` sin iniciar el gestor |
 | `-v`, `--version` | imprimir la versión y salir |
 | `-h`, `--help` | mostrar la ayuda incorporada |
 
 ## Atajos
 
 `Super` es Mod4, normalmente la tecla Windows. La tabla siguiente es el conjunto
-**compilado por defecto**: 33 atajos explícitos más un `Super+<dígito>` y un
-`Super+Shift+<dígito>` por View, 51 en total.
+**compilado por defecto**: 35 atajos explícitos más un `Super+<dígito>` y un
+`Super+Shift+<dígito>` por View, 53 en total.
 
 | acción | atajo | comportamiento |
 | --- | --- | --- |
@@ -504,30 +462,32 @@ maverick --help
 | Conmutar flotante | `Super+Shift+Space` | mueve la ventana dentro o fuera del layout |
 | Conmutar fullscreen | `Super+Shift+F` | overlay de fullscreen exclusivo real |
 | Conmutar maximize | `Super+Shift+M` | maximize sólo de presentación |
+| Restaurar el layout | `Super+Shift+Escape` | sale de fullscreen y del modo maximizado |
 | Enfocar izquierda / abajo / arriba / derecha | `Super+H` / `J` / `K` / `L` | mueve el foco dentro de la View |
 | Mover ventana izquierda / abajo / arriba / derecha | `Super+Shift+H` / `J` / `K` / `L` | mueve el cliente a una columna vecina |
 | Nueva columna | `Super+Shift+Return` | añade una columna al ribbon |
 | Encoger columna | `Super+Ctrl+H` | `grow_col:-50` |
 | Agrandar columna | `Super+Ctrl+L` | `grow_col:50` |
 | Plegar columna | `Super+Ctrl+J` | elimina la columna enfocada |
-| Fijar el layout | `Super+T` | `layout:column`; el único valor aceptado |
+| Fijar el layout | `Super+T` | `set_layout:column`; el único valor aceptado |
 | Salir | `Super+Shift+Q` | apagado ordenado: pide cerrar a los clientes, espera, fuerza el cierre del resto y limpia |
+| Recargar la configuración | `Super+Ctrl+R` | vuelve a leer la configuración original |
 | Reiniciar | `Super+Shift+R`, `Super+F5` | se reejecuta en el sitio con los mismos argumentos |
 | Enfocar el monitor siguiente | `Super+Tab` | cicla por el orden de enumeración de monitores |
 | Mover la ventana al monitor siguiente | `Super+Shift+Tab` | cicla por el orden de enumeración de monitores |
 | Overview: alternar / entrar / siguiente / anterior | `Super+O` / `Super+E` / `Super+N` / `Super+Shift+O` | viewport de escala fija para elegir columna |
 | Zoom del viewport dentro / fuera | `Super+=` / `Super+-` | agranda o restaura el ribbon |
 | Page-snap derecha / izquierda | `Super+]` / `Super+[` | mueve la cámara una pantalla |
-| Seleccionar View | `Super+1` … `Super+9` | generados por View, hasta `n_tags` |
+| Seleccionar View | `Super+1` … `Super+9` | generados por View, hasta `view_count` |
 | Enviar ventana a una View | `Super+Shift+1` … `Super+Shift+9` | generados por View |
 
-Los atajos de dígitos generados siguen a `n_tags`. Fijar
-`auto_workspace_binds = false` en `[general]` los suprime, dejando la fila de
+Los atajos de dígitos generados siguen a `view_count`. Fijar
+`auto_view_binds = false` en `[general]` los suprime, dejando la fila de
 dígitos completamente sin gestionar.
 
 Los pasos del carousel (`view_next`, `view_prev`, `view_return`) y el ciclo de
 vida de las Views (`view_create`, `view_remove`) **no** vienen enlazados por
-defecto. Son accesibles por `maverickctl view`, o mediante una tabla
+defecto. Puedes configurarlos mediante una tabla
 `[[keybindings]]`.
 
 Los atajos se resuelven a través del layout XKB activo, así que una combinación
@@ -536,10 +496,10 @@ combinación escrita en un fichero de configuración usa nombres de keysym de X 
 modificadores tipo `Mod4`/`Mod1`, por ejemplo `Mod4+Shift+Return` o
 `Mod4+Control+h`.
 
-La configuración de ejemplo de [`config/config.toml`](config/config.toml) es un
-preset y no una copia de los defaults compilados: enlaza el zoom del viewport y
-el page-snap a otras teclas y añade reglas, un tema y una lista de autostart, así
-que usarla como punto de partida reemplaza los atajos compilados.
+
+El [ejemplo](config/config.toml) conserva los valores y atajos predeterminados.
+Para personalizar un atajo sin perder los demás, descomenta todos los bloques
+de atajos antes de editarlo.
 
 ## Configuración
 
@@ -562,18 +522,17 @@ Defaults compilados de las claves `[general]` más relevantes:
 
 | clave | default | significado |
 | --- | --- | --- |
-| `n_tags` | `9` | Views por monitor al arrancar; recortado a un máximo de 9 |
+| `view_count` | `9` | Views por monitor al arrancar; recortado a un máximo de 9 |
 | `column_width` | `0.6` | ancho de columna como fracción del workarea del monitor; debe estar entre `0.1` y `1.0` |
 | `gaps_inner` | `4` | hueco entre tiles adyacentes |
 | `gaps_outer` | `8` | hueco entre los tiles y el borde de la pantalla |
-| `border_width` | `1` | grosor del borde del tile en píxeles |
+| `border_width` | `0` | grosor del borde del tile en píxeles |
 | `focus_mouse` | `false` | si mover el puntero cambia el foco |
 | `honor_initial_state` | `false` | respetar el estado maximizado/fullscreen pedido al mapearse, en lugar de normalizarlo |
-| `auto_workspace_binds` | `true` | generar los atajos de View `Super+<dígito>` |
+| `auto_view_binds` | `true` | generar los atajos de View `Super+<dígito>` |
 | `smart_gaps` | `false` | suprimir los huecos exteriores cuando sólo hay un tile visible |
 | `corner_radius` | `0` | radio de esquina del tile en píxeles |
-| `theme` | `catppuccin-mocha` | nombre del tema integrado |
-| `tag_names` | `["1"]` … `["9"]` | etiquetas de View publicadas como `_NET_DESKTOP_NAMES` |
+| `view_names` | `["1"]` … `["9"]` | etiquetas de View publicadas como `_NET_DESKTOP_NAMES` |
 
 Otras claves `[general]` aceptadas: `gaps`, `accordion_boost`,
 `overview_scale`, `overview_zoom_min` y `warp_cursor`. `border_w` es un alias de
@@ -582,14 +541,6 @@ Otras claves `[general]` aceptadas: `gaps`, `accordion_boost`,
 del cual esa escala no baja cuando el tile enfocado no cabría ni siquiera
 reducido.
 
-Dos claves son alias obsoletos conservados por compatibilidad. Ambas se siguen
-cargando, y ambas emiten un aviso:
-
-| clave obsoleta | alias | tipo | sustituida por |
-| --- | --- | --- | --- |
-| `default_col_width` | `default_col_w` | píxeles | `column_width`, convirtiendo contra un workarea fijo de 1920px |
-| `split_bias` | — | fracción, `0.0`–`1.0` | `column_width` |
-
 `[colors]` acepta `normal`, `focused` y `urgent`, legibles también como
 `col_normal`, `col_focused` y `col_urgent`.
 
@@ -597,8 +548,7 @@ cargando, y ambas emiten un aviso:
 
 - Los ajustes ordinarios se fusionan campo a campo.
 - `[[keybindings]]` y `[[rules]]` **reemplazan** la lista compilada por completo
-  cuando se declaran. Declarar un solo `[[rules]]` descarta la política compilada
-  de float por aplicación, así que hay que repetir las entradas necesarias.
+  cuando se declaran. La lista de reglas está vacía por defecto.
 
 ### Comportamiento ante un fichero mal formado o incompleto
 
@@ -616,8 +566,8 @@ Conviene validar antes de depender de cualquiera de estos casos:
 maverick --check-config ~/.config/maverick/config.toml
 ```
 
-[`config/config.toml`](config/config.toml) es una muestra comentada que cubre el
-vocabulario más amplio. Es un preset, no una copia de los defaults compilados.
+[`config/config.toml`](config/config.toml) conserva los valores por defecto e incluye
+ejemplos comentados de reglas para aplicaciones concretas.
 
 ### Reglas de aplicación
 
@@ -640,7 +590,7 @@ position = [120, 100]
 | `window_type` | `type` | un nombre `_NET_WM_WINDOW_TYPE` normalizado y completo |
 | `float` | — | gestionar la ventana como cliente flotante |
 | `sticky` | — | mostrar la ventana en todas las Views de su monitor |
-| `workspace` | `ws` | colocar la ventana en esta View, numerada desde 1 |
+| `view` | `workspace`, `ws` | colocar la ventana en esta View, numerada desde 1 |
 | `size` | — | `[ancho, alto]` para una ventana flotante |
 | `position` | — | `[x, y]` respecto al origen del workarea |
 | `opacity` | — | opacidad de la ventana |
@@ -659,112 +609,27 @@ position = [120, 100]
 commands = [["polybar", "main"], ["picom", "--vsync"]]
 ```
 
-Una lista no vacía reemplaza la compilada. Aquí es donde pertenece un compositor,
+La lista predeterminada está vacía. Aquí es donde pertenece un compositor,
 un panel o un programa de wallpaper: Maverick arranca el comando y no vuelve a
 hablar con él. Los docks que publican struts reservan workarea automáticamente.
 El arranque de sesión y el reinicio no son un supervisor general de servicios.
 
-## maverickctl
+## Recarga y reinicio
 
-Este cliente requiere Maverick compilado con `control-ipc`; Minimal no publica socket.
+Desde una terminal de la pantalla X indicada por `DISPLAY`, ejecuta:
 
-`maverickctl` es un cliente de control separado. Nunca enlaza el gestor de
-ventanas ni abre un display X; habla con una instancia en marcha a través del
-socket de control Unix de esa instancia, verificado contra pares con `SO_PEERCRED`
-dentro de un directorio de runtime privado `0700`.
+- `maverick reload` (`Super+Ctrl+R`) vuelve a leer la configuración original.
+  Si el archivo falta o no se puede interpretar, conserva la configuración activa.
+- `maverick restart` (`Super+Shift+R`) vuelve a ejecutar el gestor con los mismos
+  argumentos y recupera la disposición sin repetir el inicio automático.
 
-```bash
-maverickctl --version
-maverickctl list
-maverickctl state --name desktop
-maverickctl query tree --name desktop
-maverickctl msg view 3 --name desktop
-maverickctl subscribe --name desktop
-maverickctl reload --name desktop
-maverickctl restart --name desktop
-maverickctl quit --name desktop --confirm
-```
-
-Las opciones globales pueden aparecer en cualquier punto de la línea y nunca se
-reenvían a la instancia como parte de una acción:
-
-| opción | efecto |
-| --- | --- |
-| `-v`, `--version` | imprimir la versión y salir |
-| `-j`, `--json` | salida legible por máquina donde el comando produce un documento |
-| `-y`, `--yes` | omitir una pregunta de confirmación |
-| `-s`, `--session <sid>` | id de sesión explícito, obtainable con `list` |
-| `-n`, `--name <id>` | etiqueta de instancia, o id de sesión |
-
-La selección de instancia prefiere `--session`, luego `--name`, luego
-`$MAVERICK_INSTANCE`, luego la única instancia del `DISPLAY`/TTY actual. Cuando
-coinciden varios candidatos, el descubrimiento se niega a adivinar.
-
-Las Views y las ventanas se direccionan semánticamente, y toda operación es la
-misma acción que ejecuta un atajo de teclado:
-
-```bash
-maverickctl view debug next
-maverickctl view debug goto 3
-maverickctl window list debug --json
-maverickctl window focus debug firefox
-maverickctl window float debug 0x42003
-maverickctl resize debug +10%
-maverickctl process list debug --json
-maverickctl inspect debug
-```
-
-Una ventana se direcciona por su id X11 (`0x42003`) o por un nombre que coincide
-con la clase, el nombre de instancia y el título — primero se intenta una
-coincidencia exacta y después una coincidencia por subcadena, y un nombre ambiguo
-se rechaza indicando los ids candidatos en lugar de adivinar. Omitir la ventana
-actúa sobre la enfocada.
-
-Cualquier palabra que `maverickctl` no reconozca como comando se reenvía tal cual
-al gestor de ventanas, que es lo único que puede distinguir una acción de un tema
-de consulta de una errata.
-
-`maverickctl <grupo> --help` documenta un grupo completo: `session`, `window`,
-`process`. `maverickctl --help` ofrece la lista completa de comandos.
-
-## Sesiones
-
-Estas herramientas opcionales requieren la modalidad con control y el cliente independiente.
-
-`maverickctl session` gestiona sesiones gráficas completas: un servidor X
-anidado, un Maverick, los programas lanzados en ella, una cookie, logs y un
-ciclo de vida.
-
-```bash
-maverickctl session create work --resolution 1920x1080
-maverickctl session status work --json
-maverickctl session logs work -f
-maverickctl session stop work
-maverickctl session remove work
-```
-
-Cada sesión ejecuta un servidor X anidado —`xephyr` por defecto, que es visible, o
-`xvfb` con `--backend xvfb`. La identidad, el socket y los logs de la sesión
-viven bajo el directorio de runtime privado, y una sesión se niega a arrancar en
-una display que no haya reclamado de forma exclusiva.
-
-Detener una sesión pide a sus clientes que cierren mediante `WM_DELETE_WINDOW` y
-fuerza el cierre de los supervivientes tras una espera acotada, así que conviene
-guardar el trabajo pendiente antes.
-
-Ver [`docs/sessions.md`](docs/sessions.md) para el modelo de sesión completo, sus
-limitaciones y su frontera de seguridad.
+Cualquier cliente con acceso a esa pantalla puede enviar estas solicitudes X11.
+El comando falla si la pantalla no está disponible o no hay un Maverick compatible.
+El éxito indica que X11 aceptó el envío. Valida el archivo con
+`maverick --check-config [ruta]` y consulta el registro del gestor para ver el resultado.
 
 ## Diagnóstico de problemas
 
-**`maverickctl` no encuentra la instancia.** El descubrimiento se niega a adivinar
-cuando más de un candidato coincide con el display. Listar los candidatos con
-`maverickctl list` y seleccionar de forma explícita con `--name` o `--session`.
-
-**Un cambio de configuración no surtió efecto.** `reload` es un no-op cuando el
-binario en marcha se compiló únicamente con configuración compilada; en ese caso
-conviene reiniciar la instancia. `--check-config <ruta>` informa de si un fichero
-parsea y si tiene claves desconocidas.
 
 **Un atajo no se dispara.** Los atajos se resuelven a través del layout XKB
 activo. Una tabla `[[keybindings]]` reemplaza la lista compilada por completo, así
@@ -778,7 +643,7 @@ propio del cliente.
 **Se informa de un `ViewId` obsoleto.** Los ids de View nunca se reutilizan, así
 que una referencia a una View eliminada es detectable en lugar de redirigirse en
 silencio. Volver a seleccionar la View por posición con
-`maverickctl view <sesión> goto <n>`.
+`Super+<n>`.
 
 **El instalador sale con estado 2.** `--with-compositor`,
 `--without-compositor`, `--no-compositor` y `--no-default-features` se rechazan:
@@ -810,19 +675,9 @@ Maverick dibuja a través de X11 y no tiene subsistema de animación.
 
 ```bash
 cargo build --release -p maverick --locked
-# Modalidad con control y cliente independiente:
-cargo build --release -p maverick --features control-ipc --locked
-git clone https://github.com/Azytar/maverickctl.git maverickctl
-git -C maverickctl checkout --detach 60ca498354643bac7b8a7b47b0e20e44692a5e39
-cargo build --release --manifest-path maverickctl/Cargo.toml --locked
 cargo check --workspace --all-targets
 cargo fmt --all -- --check      # forma de solo lectura; `cargo fmt --all` aplica
 ```
-
-El directorio opcional `maverickctl/` es un checkout independiente ignorado por
-Git. Los gates completos de xtask lo utilizan; compilar Minimal no requiere
-descargar ni compilar el cliente. El instalador acepta `--controller-source DIR`
-para usar otro checkout de desarrollo.
 
 ## Pruebas
 
@@ -867,7 +722,7 @@ de aplicaciones.
   animación, shell de escritorio, desenfoque ni sombras.
 - **Layouts:** Scroll es el único layout. `LayoutKind` tiene una variante; un
   segundo layout no está implementado y no se documenta como si lo estuviera.
-- **Views:** como máximo 9 por monitor. `n_tags` fija cuántas existen al arrancar, y
+- **Views:** como máximo 9 por monitor. `view_count` fija cuántas existen al arrancar, y
   la fila de dígitos no tiene décima tecla.
 - **Compatibilidad:** ICCCM y EWMH están implementados para lo que el gestor de
   ventanas necesita, lo que no equivale a una cobertura completa del protocolo o
@@ -882,9 +737,6 @@ de aplicaciones.
 - **Interfaces:** la configuración, las APIs internas y la política de
   presentación pueden cambiar. El parser TOML del repo soporta un subconjunto de
   TOML, no la especificación completa.
-- **Nomenclatura:** el vocabulario de acciones dice `view`; la configuración sigue
-  diciendo `n_tags` y `workspace` para los mismos objetos. Ambas grafías están
-  vivas.
 
 Antes de usar Maverick como único gestor de ventanas para trabajo importante,
 validar una sesión X11 desechable en la máquina destino: inicio y salida limpia,

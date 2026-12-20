@@ -25,9 +25,9 @@ REPO = Path(__file__).resolve().parent.parent
 # sandbox rather than the entry point alone.
 INSTALLER_DIR = REPO / "installer"
 ENTRY = INSTALLER_DIR / "install.sh"
-BINS = ("maverick", "maverickctl")
+BINS = ("maverick",)
 # Obsolete artifacts that must never reappear in an install.
-OBSOLETE = ("maverick-setup", "maverick-msg")
+OBSOLETE = ("maverickctl", "maverick-setup", "maverick-msg")
 
 # The marker the installer brackets its PATH block with. A startup file that
 # gains one of these carries a line the user did not write, so the count is
@@ -41,30 +41,19 @@ def startup_files(box):
             (".profile", ".bash_profile", ".bash_login", ".bashrc",
              ".zshenv", ".zprofile", ".zshrc", ".config/fish/config.fish")]
 
-# A stand-in for a real Maverick binary: it answers the three commands the
+# A stand-in for a real Maverick binary: it answers the two commands the
 # installer verifies with, so a passing install means the installer really
 # executed them.
 STUB_OK = """#!/bin/sh
 case "$1" in
   --version) echo "maverick 0.0.0-test"; exit 0 ;;
-  --build-profile) echo "${MAVERICK_STUB_PROFILE:-control}"; exit 0 ;;
-  session)   [ "${2:-}" = "--help" ] && echo "maverickctl sessions - test stub"; exit 0 ;;
   --help)    echo "usage: test stub"; exit 0 ;;
 esac
 exit 0
 """
 
-# A stand-in for a binary that predates Sessions: it answers everything except
-# the session command group, which it rejects the way the real pre-Sessions
-# maverickctl did.
-STUB_NO_SESSIONS = """#!/bin/sh
-case "$1" in
-  --version) echo "maverick 0.0.0-test"; exit 0 ;;
-  --build-profile) echo "${MAVERICK_STUB_PROFILE:-control}"; exit 0 ;;
-  session)   echo "maverickctl: unknown command 'session'" >&2; exit 1 ;;
-  --help)    echo "usage: test stub"; exit 0 ;;
-esac
-exit 0
+STUB_BROKEN = """#!/bin/sh
+exit 1
 """
 
 
@@ -98,7 +87,7 @@ case "$1" in
       printf 'Compiling stub v0.0.0\\nCompiling stub v0.0.0\\n'
       sleep "$MAVERICK_TEST_BUILD_DELAY"
     fi
-    for b in maverick maverickctl; do
+    for b in maverick; do
       cp "{stub_dir}/$b" "$CARGO_TARGET_DIR/release/$b"
       chmod 755 "$CARGO_TARGET_DIR/release/$b"
     done
@@ -133,8 +122,6 @@ class Sandbox:
                      self.repo / "target/release", self.target / "release"):
             path.mkdir(parents=True)
         shutil.copytree(INSTALLER_DIR, self.repo / "installer")
-        (self.repo / "maverickctl").mkdir()
-        (self.repo / "maverickctl/Cargo.toml").write_text('[package]\nname="maverickctl"\nversion="1.1.1"\n')
         (self.repo / "config/config.toml").write_text("[general]\nview_count = 4\n")
         self.stubs = base / "stubs"
         self.stubs.mkdir()
@@ -160,13 +147,9 @@ class Sandbox:
         env.update({k: str(v) for k, v in extra.items()})
         return env
 
-    def install(self, *args, env=None, timeout=60, profile="control", local_controller=True):
+    def install(self, *args, env=None, timeout=60):
         command = ["bash", str(self.repo / "installer/install.sh"), "--yes", "--no-anim", "--lang", "en"]
         command += list(args)
-        if local_controller:
-            command += ["--controller-source", str(self.repo / "maverickctl")]
-        if profile is not None and not any(a in ("--minimal", "--with-control") for a in args):
-            command += ["--with-control" if profile == "control" else "--minimal"]
         result = subprocess.run(command, env=env or self.env(), capture_output=True,
                                 text=True, timeout=timeout)
         self.calls = self.log.read_text() if self.log.exists() else ""
@@ -189,9 +172,6 @@ def interactive_install(box, keys, args=()):
     env = box.env(SHELL="/bin/bash", TERM="xterm-256color")
     command = ["bash", str(box.repo / "installer/install.sh"), "--no-build", "--lang", "en"]
     command += list(args)
-    command += ["--controller-source", str(box.repo / "maverickctl")]
-    if not any(a in ("--minimal", "--with-control") for a in args):
-        command += ["--with-control"]
     proc = subprocess.Popen(command, stdin=slave, stdout=slave, stderr=slave,
                             env=env, close_fds=True)
     os.close(slave)
@@ -248,7 +228,7 @@ def check_success(box, result, expect_prefix=None):
         assert installed.is_file(), f"{binary} not installed"
         assert installed.read_bytes() == (box.target / "release" / binary).read_bytes()
         assert installed.stat().st_mode & 0o777 == 0o755, oct(installed.stat().st_mode)
-    # The supported set is exactly these two: an obsolete artifact reappearing
+    # The supported set is exactly the WM: an obsolete artifact reappearing
     # is a packaging regression, not a harmless extra.
     for stale in OBSOLETE:
         assert not (name / "bin" / stale).exists(), f"{stale} must not be installed"
@@ -291,7 +271,6 @@ def suite_default_prefix_is_user_local():
         assert result.returncode == 0, (result.stdout[-2000:], result.stderr[-2000:])
         expected = box.home / ".local/bin"
         assert (expected / "maverick").is_file(), "default prefix is not $HOME/.local/bin"
-        assert (expected / "maverickctl").is_file()
         for stale in OBSOLETE:
             assert not (expected / stale).exists()
         assert (box.home / ".local/share/xsessions/maverick.desktop").is_file()
@@ -480,7 +459,7 @@ def suite_prefix_is_a_boundary():
 
 def suite_rejects_unwritable_prefix():
     """A prefix we cannot write is an error, never a silent escalation."""
-    watched = [Path("/usr/local/bin/maverick"), Path("/usr/local/bin/maverickctl"),
+    watched = [Path("/usr/local/bin/maverick"),
                Path("/usr/share/xsessions")]
     with tempfile.TemporaryDirectory(prefix="maverick-install-test-") as d:
         box = Sandbox(Path(d))
@@ -498,16 +477,16 @@ def suite_rejects_unwritable_prefix():
 
 
 def suite_broken_binary_is_caught():
-    """A stub that cannot answer the session probe must fail the install."""
+    """A stub that cannot answer the help probe must fail the install."""
     with tempfile.TemporaryDirectory(prefix="maverick-install-test-") as d:
         box = Sandbox(Path(d))
-        box.seed_build(STUB_NO_SESSIONS)
+        box.seed_build(STUB_BROKEN)
         result = box.install("--prefix", str(box.prefix), "--no-build")
         assert result.returncode != 0, (
-            "installer reported success for a binary that lacks Sessions",
+            "installer reported success for a binary with broken help",
             result.stdout[-2000:], result.stderr[-2000:])
         assert "sudo " not in box.calls
-        print("PASS: a binary without Sessions is rejected, not reported installed")
+        print("PASS: a binary without help is rejected, not reported installed")
 
 
 def suite_no_partial_install():
@@ -519,16 +498,11 @@ def suite_no_partial_install():
         first = {b: (box.prefix / "bin" / b).read_bytes() for b in BINS}
         # A new build, distinguishable from what is installed.
         box.seed_build(STUB_OK.replace("0.0.0-test", "9.9.9-new"))
-        # Make the second binary's destination impossible to replace.
-        blocker = box.prefix / "bin/maverickctl"
-        blocker.unlink()
-        blocker.mkdir()
+        (box.target / "release/maverick").unlink()
         result = box.install("--prefix", str(box.prefix), "--no-build")
         assert result.returncode != 0, (result.stdout[-2000:], result.stderr[-2000:])
-        # The critical property: maverick was NOT replaced, so the prefix is
-        # not left holding a new binary beside an old one.
         assert (box.prefix / "bin/maverick").read_bytes() == first["maverick"], \
-            "partial install: maverick was replaced before maverickctl failed"
+            "partial install: maverick was replaced despite a missing artifact"
         assert not any(p.name.startswith(".maverick-stage") for p in (box.prefix / "bin").iterdir()), \
             "staging directory left behind"
         print("PASS: a failed install leaves the previous set untouched")
@@ -590,10 +564,9 @@ def suite_interactive_build_progress():
         # would pass without covering anything.
         env = box.env(SHELL="/bin/bash", TERM="xterm-256color", NO_COLOR="",
                       MAVERICK_TEST_BUILD_DELAY="3")
-        command = ["bash", str(box.repo / "installer/install.sh"), "--yes", "--with-control",
+        command = ["bash", str(box.repo / "installer/install.sh"), "--yes",
                    "--no-anim", "--no-path", "--lang", "en",
-                   "--prefix", str(box.prefix),
-                   "--controller-source", str(box.repo / "maverickctl")]
+                   "--prefix", str(box.prefix)]
         proc = subprocess.Popen(command, stdin=slave, stdout=slave, stderr=slave,
                                 env=env, close_fds=True)
         os.close(slave)

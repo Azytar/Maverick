@@ -6,6 +6,7 @@ import json
 import math
 import os
 from pathlib import Path
+import x11_driver as x11
 import re
 import select
 import statistics
@@ -51,7 +52,6 @@ def process_sample(pid):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--wm", default=str(ROOT / "target/release/maverick"))
-    parser.add_argument("--ctl", default=str(ROOT / "target/release/maverickctl"))
     parser.add_argument("--case", choices=("layers", "focus", "vertical", "transients", "metadata", "profile", "urgency"), default="focus")
     parser.add_argument("--clients", type=int, default=10, help="profile: total clients, including two floats")
     parser.add_argument("--actions", type=int, default=100, help="profile: successive focus requests")
@@ -95,29 +95,20 @@ def main():
         with (directory / "wm.log").open("w+") as log:
             try:
                 server = subprocess.Popen(["Xvfb", "-displayfd", "1", "-screen", "0", "800x600x24",
-                                           "-nolisten", "tcp"], stdout=subprocess.PIPE,
+                                           "-nolisten", "tcp", "-noreset"], stdout=subprocess.PIPE,
                                           stderr=log, text=True, env=env)
                 processes.append(server)
                 env["DISPLAY"] = ":" + line(server.stdout)
                 wm_env["DISPLAY"] = env["DISPLAY"]
-                wm = subprocess.Popen([args.wm, "--config", str(config), "--session-id", "floats"],
+                wm = subprocess.Popen([args.wm, "--config", str(config)],
                                       env=wm_env, stdout=log, stderr=log)
                 processes.append(wm)
-
-                def ctl(*words, check=True):
-                    return subprocess.run([args.ctl, *words, "--session", "floats"], env=env,
-                                          capture_output=True, text=True, timeout=5, check=check).stdout
-
-                def tree():
-                    return json.loads(ctl("query", "tree"))
 
                 def ready():
                     if wm.poll() is not None:
                         raise RuntimeError("Maverick exited during startup")
-                    # An ephemeral X11 readiness probe can become the last
-                    # client and reset Xvfb while the WM is opening its display.
-                    response = ctl("query", "tree", check=False)
-                    return bool(response) and bool(json.loads(response).get("monitors"))
+
+                    return "window id #" in x11.prop(env, "_NET_SUPPORTING_WM_CHECK")
 
                 wait_for(ready, "WM did not claim the private display")
                 probes = {}
@@ -131,7 +122,7 @@ def main():
                     processes.append(probe)
                     win = int(line(probe.stdout))
                     probes[win] = probe
-                    wait_for(lambda: json.loads(ctl("query", "inspect"))["windows"]["total"] == len(probes),
+                    wait_for(lambda: len(x11.windows(env)) == len(probes),
                              "client was not managed")
                     return win
 
@@ -154,7 +145,7 @@ def main():
                     return True
 
                 def focus(win):
-                    ctl("msg", f"focus_window {win}")
+                    x11.activate(env, win)
                     wait_for(lambda: f"0x{win:x}" in subprocess.check_output(
                         ["xprop", "-root", "_NET_ACTIVE_WINDOW"], env=env, text=True, timeout=3),
                         "focus did not reach the requested window")
@@ -163,11 +154,11 @@ def main():
                 if args.case == "vertical":
                     b = launch()
                     focus(b)
-                    ctl("msg", "collapse_column")
+                    x11.key(env, "super+ctrl+j")
 
                     def rows():
-                        return [window["id"] for window in tree()["monitors"][0]
-                                ["workspaces"][0]["columns"][0]["windows"]]
+                        y = {w: int(command(w, "check").split()[3]) for w in (a, b)}
+                        return sorted(y, key=y.get) if y[a] != y[b] else []
 
                     def key(chord):
                         subprocess.run(["xdotool", "key", "--clearmodifiers", chord],
@@ -187,10 +178,11 @@ def main():
                     key("super+shift+j")
                     wait_for(lambda: rows() == [a, b] and focused(b), "Super+Shift+J did not move the focused row down")
                     print("PASS: default vertical focus and movement shortcuts work after merging columns", flush=True)
-                    ctl("quit", "--yes", check=False)
+                    wm.terminate()
                     assert wm.wait(timeout=5) == 0
                     return
-                ctl("msg", f"float_window {a}")
+                focus(a)
+                x11.key(env, "super+shift+space")
                 b = launch()
                 wait_for(lambda: above(a, b), "new tile covered an existing float")
                 focus(b)
@@ -209,7 +201,8 @@ def main():
                              "focused urgent client did not acquire the focused border color")
                     print("PASS: urgent focus clears attention and paints the focused border", flush=True)
                 if args.case != "layers":
-                    ctl("msg", f"float_window {b}")
+                    focus(b)
+                    x11.key(env, "super+shift+space")
                     if args.case == "profile":
                         targets = [a, b] + [launch() for _ in range(args.clients - 2)]
                         time.sleep(0.2)
@@ -225,7 +218,7 @@ def main():
                         for index in range(args.actions):
                             started = time.monotonic()
                             target = targets[index % len(targets)] if args.focus_pattern == "cycle" else targets[-1]
-                            ctl("msg", f"focus_window {target}")
+                            x11.activate(env, target)
                             latencies.append((time.monotonic() - started) * 1000)
                             if args.request_output:
                                 wait_for(lambda: list(map(int, command(target, "focus-state").split()))[:2] == [target, target],
@@ -247,7 +240,7 @@ def main():
                                    "workload_wall_seconds": round(busy_wall, 3),
                                    "workload_wm_cpu_ms": round((after_busy_cpu - busy_cpu) * 1000, 3),
                                    "wm_rss_kib": round(rss),
-                                   "ipc_cli_round_trip_ms": distribution(latencies)}
+                                   "activation_round_trip_ms": distribution(latencies)}
                     elif args.case in ("focus", "metadata"):
                         for win, other in ((a, b), (b, a), (a, b)):
                             focus(win)
@@ -256,11 +249,20 @@ def main():
                         c = launch()
                         wait_for(lambda: above(a, c) and above(b, c), "new tile covered a float")
                         focus(c)
-                        ctl("msg", "toggle_fullscreen")
+                        # Activation requests from unrelated clients may not steal
+                        # fullscreen focus. Explicit user shortcuts may.
+                        with config.open("a") as bindings:
+                            bindings.write(x11.bindings({f"focus_window:{a}": "Super+a",
+                                                        f"focus_window:{c}": "Super+c",
+                                                        "toggle_fullscreen": "Super+Shift+f"}))
+                        subprocess.run([args.wm, "reload"], env=env, check=True, timeout=5)
+                        wait_for(lambda: "reload:" in (directory / "wm.log").read_text(),
+                                 "focus shortcuts did not load")
+                        x11.key(env, "super+shift+f")
                         wait_for(lambda: above(c, a) and above(c, b), "fullscreen did not cover floats")
-                        focus(a)
+                        x11.key(env, "super+a")
                         wait_for(lambda: above(a, c), "focused float did not peek above fullscreen")
-                        focus(c)
+                        x11.key(env, "super+c")
                         wait_for(lambda: above(c, a), "fullscreen did not regain its layer")
                         if args.case == "metadata":
                             command(a, "dock")
@@ -277,7 +279,7 @@ def main():
                         focus(b)
                         wait_for(lambda: above(b, grandchild), "unrelated focused float stayed buried")
                         print("PASS: transient descendants stay above their raised parent", flush=True)
-                ctl("quit", "--yes", check=False)
+                wm.terminate()
                 assert wm.wait(timeout=5) == 0
                 if args.case == "profile":
                     if args.request_output:
@@ -295,7 +297,7 @@ def main():
                         # The interceptor and native checks perturb timing. Keep
                         # those runs out of the uninstrumented latency series.
                         for key in list(profile):
-                            if key.startswith(("ipc_cli_", "workload_", "idle_")):
+                            if key.startswith(("activation_", "workload_", "idle_")):
                                 del profile[key]
                     if args.trace_output:
                         trace = Path(env["MAVERICK_TRACE_PATH"]).read_text()
@@ -314,7 +316,7 @@ def main():
                     print(json.dumps(profile, indent=2))
             except Exception:
                 if "wm" in locals() and wm.poll() is None:
-                    print("STATE", tree())
+                    print("STATE", x11.windows(env))
                     print(subprocess.check_output(["xprop", "-root", "_NET_CLIENT_LIST_STACKING"],
                                                   env=env, text=True, timeout=3))
                 log.flush()

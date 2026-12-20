@@ -4,7 +4,6 @@
 set -u
 HERE="$(cd "$(dirname "$0")" && pwd)"
 MAVERICK_BIN="${MAVERICK_BIN:-./target/release/maverick}"
-MAVERICK_CTL="${MAVERICK_CTL:-./target/release/maverickctl}"
 RT="$(mktemp -d /tmp/mvov.XXXXXX)"
 HOST_DISPLAY="${DISPLAY:-}"
 cleanup() {
@@ -36,4 +35,4 @@ if [ "$up" != 1 ]; then
     tail -2 "$RT/xephyr.log"
     exit 1
 fi
-python3 "$HERE/xvfb-overview.py" --display "$DISP" --wm "$MAVERICK_BIN" --ctl "$MAVERICK_CTL"
+python3 "$HERE/xvfb-overview.py" --display "$DISP" --wm "$MAVERICK_BIN"

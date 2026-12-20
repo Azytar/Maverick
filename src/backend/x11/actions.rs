@@ -17,7 +17,6 @@
 //!   `_NET_WM_STATE` rewrite
 //! - `KillWindow` → `WM_DELETE_WINDOW` or `KillClient`
 //! - `Spawn` → `Command::spawn`
-//! - `PublishIpcState` → `hub.publish_state`
 //!
 //! # Restart
 //!
@@ -164,21 +163,16 @@ impl WindowManager {
             Effect::Quit => self.begin_shutdown(),
             Effect::Restart => self.restart(),
             Effect::Reload => self.reload_config()?,
-            #[cfg(any(feature = "control-ipc", test))]
-            Effect::PublishIpcState => {
-                #[cfg(feature = "control-ipc")]
-                self.publish_state();
-            }
         }
         Ok(())
     }
 
     /// Re-exec the WM binary in place with the EXACT arguments it was launched
-    /// with, so the new instance reuses the same `--config`, `--name` and
+    /// with, so the new instance reuses the same `--config` and
     /// `--replace`. A one-shot handoff retains the logical window layout.
     ///
     /// Before exec we explicitly tear down X11 (key grabs, `SubstructureRedirect`,
-    /// EWMH root props, check window) and the IPC socket + identity ficha via
+    /// EWMH root props, check window) via
     /// `cleanup()`, and mark the X connection fd `FD_CLOEXEC` so it is closed on
     /// exec — we do NOT rely on the connection layer having set CLOEXEC. `exec`
     /// replaces the process image without forking, so there is no window where
@@ -191,19 +185,6 @@ impl WindowManager {
             return;
         }
 
-        // Stop answering as the instance *before* the socket is unbound. The
-        // window in which the socket simply does not exist lasts only as long as
-        // the replacement takes to start, which can be shorter than a client
-        // polling for it — so a client could otherwise see this process still
-        // serving before the exec and after it never return at all, and have no
-        // way to tell a completed restart from an instance that never left.
-        #[cfg(feature = "control-ipc")]
-        if let Some(hub) = &self.hub {
-            hub.begin_restart();
-        }
-
-        // Release X11 resources + IPC + ficha so the new instance starts clean
-        // and can reclaim the screen.
         let _ = self.cleanup();
 
         // Close the X connection fd on exec (explicit, not assumed): the new
@@ -225,12 +206,8 @@ impl WindowManager {
             // `launch_args` excludes argv[0] (the program name), which
             // `Command::new(exe)` already supplies, so the new argv matches the
             // original launch exactly.
-            #[cfg(feature = "control-ipc")]
-            let args = restart_args(&self.launch_args, &self.session_id);
-            #[cfg(not(feature = "control-ipc"))]
-            let args = self.launch_args.clone();
             let err = std::process::Command::new(exe)
-                .args(&args)
+                .args(&self.launch_args)
                 .env(super::restart::HANDOFF_ENV, std::process::id().to_string())
                 .exec();
             log::error!("restart exec failed: {err}");
@@ -305,64 +282,6 @@ impl WindowManager {
         {
             let _ = self.conn.kill_client(win);
         }
-    }
-
-    /// Hand over the control socket server (kept so `cleanup` can tear it down).
-    #[cfg(feature = "control-ipc")]
-    pub fn set_control(&mut self, server: maverick_sys::ControlServer) {
-        self.control = Some(server);
-    }
-
-    /// Record the session id (used for the identity ficha teardown).
-    #[cfg(feature = "control-ipc")]
-    pub fn set_session_id(&mut self, sid: String) {
-        self.session_id = sid;
-    }
-
-    /// Attach the control hub bridging the socket thread and the WM loop, and
-    /// subscribe the `HubEventSink` to the typed `EventBus` so domain events
-    /// render onto the `subscribe` wire protocol.
-    #[cfg(feature = "control-ipc")]
-    pub fn set_hub(&mut self, hub: maverick_sys::ControlHub) {
-        self.engine
-            .subscribe(Box::new(super::hubevents::HubEventSink::new(hub.clone())));
-        self.hub = Some(hub);
-    }
-
-    /// Drain any control commands the socket thread queued and act on them:
-    /// dispatch actions through the Engine, or quit/restart/reload the WM.
-    #[cfg(feature = "control-ipc")]
-    pub(super) fn drain_control(&mut self) -> Result<(), Box<dyn std::error::Error>> {
-        let cmds = match &self.hub {
-            Some(h) => h.drain_commands(),
-            None => return Ok(()),
-        };
-        for cmd in cmds {
-            match cmd {
-                maverick_sys::ControlCommand::Quit => self.begin_shutdown(),
-                maverick_sys::ControlCommand::Restart => self.restart(),
-                maverick_sys::ControlCommand::Reload => self.reload_config()?,
-                maverick_sys::ControlCommand::Dispatch(line) => {
-                    if let Some(action) = parse_action(&line) {
-                        self.do_action(action)?;
-                    } else {
-                        log::warn!("control: unknown dispatch action '{line}'");
-                    }
-                }
-                maverick_sys::ControlCommand::Query { topic, reply } => {
-                    // Answer structured queries from live state; the client is
-                    // blocked on the channel until the reply lands. State is
-                    // only touched here (the WM thread), which is exactly why
-                    // querying has to happen through this queue. `query_json`
-                    // already routes `inspect` to `inspect_json`, so there is no
-                    // topic to special-case here.
-                    let json =
-                        crate::core::ipc::query_json(&self.engine.state, &self.engine.cfg, &topic);
-                    let _ = reply.send(json);
-                }
-            }
-        }
-        Ok(())
     }
 
     /// Re-read the user TOML (the same fail-safe loader used at startup) and
@@ -450,13 +369,13 @@ impl WindowManager {
         self.keymap = build_keymap(&self.engine.cfg);
         self.grab_keys()?;
 
-        // Republish EWMH desktop state for external bars/taskbars. Only the
-        // count/names need a refresh here — `_NET_CURRENT_DESKTOP` must NOT be
-        // reset (it would yank the active tag back to 0 on every reload).
+        // Publish desktop names and one workarea per live View without
+        // resetting the active desktop to 0 on every reload.
         // Any client whose workspace was clamped also needs its `_NET_WM_DESKTOP`
         // re-emitted so the new desktop index is reflected.
         if tags_changed {
             self.update_ewmh_desktop_count()?;
+            self.update_workarea()?;
             for (win, mi) in clamped_wins {
                 // `_NET_WM_DESKTOP` is a *position*, so it is resolved from the
                 // client's new `ViewId` rather than carried over.
@@ -497,85 +416,5 @@ impl WindowManager {
             self.engine.cfg.autostart.len(),
         );
         Ok(())
-    }
-
-    /// Publish a fresh JSON state snapshot to the hub, but only when it changed.
-    ///
-    /// Granular `focus`/`workspace` lines for `subscribe` clients do not come
-    /// from here: they are produced by the typed `EventBus` via `HubEventSink`,
-    /// so a single source of truth describes every transition.
-    #[cfg(feature = "control-ipc")]
-    pub(super) fn publish_state(&mut self) {
-        let hub = match &self.hub {
-            Some(h) => h.clone(),
-            None => return,
-        };
-        let json = state_json(&self.engine.state, &self.engine.cfg);
-        if json != self.last_state_json {
-            hub.publish_state(json.clone());
-            self.last_state_json = json;
-        }
-    }
-}
-
-/// Build the argv for a restart re-exec, preserving the session id.
-///
-/// The session id is the filesystem key for the runtime directory, the control
-/// socket and the identity ficha, and a hand-started WM's argv carries no
-/// `--session-id` — so a re-exec from `launch_args` alone mints a fresh random
-/// id and relocates all three. Anything that resolved the instance before the
-/// restart (`MAVERICK_INSTANCE`, exported to every child at startup) then names
-/// paths that no longer exist. Re-passing the current id keeps the socket path
-/// stable across restarts.
-#[cfg(feature = "control-ipc")]
-fn restart_args(launch_args: &[String], session_id: &str) -> Vec<String> {
-    let mut args = launch_args.to_vec();
-    if !args.iter().any(|a| a == "--session-id") {
-        args.push("--session-id".to_string());
-        args.push(session_id.to_string());
-    }
-    args
-}
-
-#[cfg(all(test, feature = "control-ipc"))]
-mod tests {
-    use super::restart_args;
-
-    #[test]
-    fn restart_preserves_a_random_session_id() {
-        let launch = vec!["--debug".to_string()];
-        let args = restart_args(&launch, "abc123-def456");
-        assert_eq!(
-            args,
-            vec![
-                "--debug".to_string(),
-                "--session-id".to_string(),
-                "abc123-def456".to_string()
-            ]
-        );
-    }
-
-    #[test]
-    fn restart_leaves_an_explicit_session_id_untouched() {
-        let launch = vec![
-            "--session-id".to_string(),
-            "debug".to_string(),
-            "--debug".to_string(),
-        ];
-        let args = restart_args(&launch, "should-not-be-used");
-        assert_eq!(
-            args,
-            vec![
-                "--session-id".to_string(),
-                "debug".to_string(),
-                "--debug".to_string()
-            ]
-        );
-    }
-
-    #[test]
-    fn restart_appends_to_empty_launch_args() {
-        let args = restart_args(&[], "sid");
-        assert_eq!(args, vec!["--session-id".to_string(), "sid".to_string()]);
     }
 }

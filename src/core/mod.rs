@@ -27,24 +27,19 @@
 //! # Modules
 //!
 //! - `action` — single source of truth for the action vocabulary
-//!   (keymap + IPC), preventing drift between TOML and wire format.
+//!   used by the keymap and TOML parser.
 //! - `capability` — read-only public API for bars/hooks.
 //! - `commands` — typed `Command` implementations for every action.
 //! - `desired` — `DesiredState` / `DesiredWindow` for the reconcile pipeline.
 //! - `effect` — the `Effect` enum vocabulary.
 //! - `engine` — `Engine` struct: central mutation entry point.
 //! - `event` — `EventBus` publish/subscribe + domain event types.
-//! - `ipc` — JSON serialization for the control socket.
 //! - `layout` — columnar layout engine (coordinates only, never stored).
 //! - `present` — presentation overlay: fullscreen/maximize geometry rewrites.
 //! - `invariants` — test-only end-state contract between the focus pipeline
 //!   and the pointer.
 //! - `framebench` — test-only heap-allocation counter (allocation-free proof).
 //!
-//! Graphical sessions — the X server, the window manager and the applications
-//! launched into them — are not modelled here. They live in
-//! `maverickctl::session` and are driven by `maverickctl session`; this module
-//! owns window-management state only.
 
 pub mod action;
 pub mod capability;
@@ -53,8 +48,6 @@ pub mod desired;
 pub mod effect;
 pub mod engine;
 pub mod event;
-#[cfg(any(feature = "control-ipc", test))]
-pub mod ipc;
 pub mod layout;
 pub mod present;
 
@@ -85,5 +78,3 @@ pub use commands::Command;
 pub use effect::Effect;
 pub use engine::Engine;
 pub use event::{CommandReport, Event, EventHandler};
-#[cfg(any(feature = "control-ipc", test))]
-pub use ipc::state_json;

@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
 """Check normal fullscreen exit and explicit presentation restoration on X11."""
 import argparse
-import json
 import os
 from pathlib import Path
+import x11_driver as x11
 import select
 import subprocess
 import tempfile
@@ -37,7 +37,6 @@ def wait_for(predicate, message):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--wm", default=str(ROOT / "target/release/maverick"))
-    parser.add_argument("--ctl", default=str(ROOT / "target/release/maverickctl"))
     args = parser.parse_args()
     processes = []
     with tempfile.TemporaryDirectory(prefix="mrestore-", dir="/tmp") as directory:
@@ -56,17 +55,14 @@ def main():
         with (directory / "wm.log").open("w+") as log:
             try:
                 server = subprocess.Popen(["Xvfb", "-displayfd", "1", "-screen", "0", "800x600x24",
-                                           "-nolisten", "tcp"], stdout=subprocess.PIPE,
+                                           "-nolisten", "tcp", "-noreset"], stdout=subprocess.PIPE,
                                           stderr=log, text=True, env=env)
                 processes.append(server)
                 env["DISPLAY"] = ":" + line(server.stdout)
-                wm = subprocess.Popen([args.wm, "--config", str(config), "--session-id", "restore"],
+                wm = subprocess.Popen([args.wm, "--config", str(config)],
                                       env=env, stdout=log, stderr=log)
                 processes.append(wm)
 
-                def ctl(*words, check=True):
-                    return subprocess.run([args.ctl, *words, "--session", "restore"], env=env,
-                                          capture_output=True, text=True, timeout=5, check=check).stdout
 
                 def ready():
                     if wm.poll() is not None:
@@ -100,7 +96,7 @@ def main():
                 def restored():
                     return not any(atom in properties() for atom in (FULLSCREEN, VERT, HORZ))
 
-                wait_for(lambda: json.loads(ctl("query", "inspect"))["windows"]["total"] == 1,
+                wait_for(lambda: len(x11.windows(env)) == 1,
                          "probe was not managed")
                 for action in (3, 0xFFFFFFFF):
                     for atom in (FULLSCREEN, HORZ, ATTENTION):
@@ -108,7 +104,7 @@ def main():
                         command(f"state 1 {VERT}")
                         wait_for(lambda: has(VERT), "valid state sentinel was not processed")
                         assert not has(atom), f"invalid action {action} changed {atom}"
-                        ctl("msg", "restore_layout")
+                        x11.key(env, "super+shift+Escape")
                         wait_for(restored, "sentinel maximize was not restored")
                 command("fs")
                 wait_for(lambda: has(FULLSCREEN), "fullscreen was not applied")
@@ -116,7 +112,7 @@ def main():
                 command(f"state 1 {VERT}")
                 wait_for(lambda: has(VERT), "fullscreen sentinel was not processed")
                 assert has(FULLSCREEN), "invalid action exited fullscreen"
-                ctl("msg", "restore_layout")
+                x11.key(env, "super+shift+Escape")
                 wait_for(restored, "fullscreen sentinel was not restored")
                 print("PASS: invalid EWMH actions change no fullscreen, maximize or attention state")
                 for action, expected in ((1, True), (0, False), (2, True), (2, False)):
@@ -128,7 +124,7 @@ def main():
                 command(f"state 1 {VERT}")
                 wait_for(lambda: has(VERT), "attention repeat sentinel was not processed")
                 assert not has(ATTENTION), "removing attention raised it again"
-                ctl("msg", "restore_layout")
+                x11.key(env, "super+shift+Escape")
                 wait_for(restored, "attention sentinel was not restored")
                 print("PASS: attention ADD, REMOVE and TOGGLE publish the matching state")
                 for atoms in (VERT, HORZ, f"{VERT} {HORZ}"):
@@ -142,7 +138,7 @@ def main():
                     assert command("events") == "0 1", "repeated maximize rewrote client geometry or state"
                     command(f"state 0 {ATTENTION}")
                     wait_for(lambda: not has(ATTENTION), "attention sentinel was not removed")
-                    ctl("msg", "restore_layout")
+                    x11.key(env, "super+shift+Escape")
                     wait_for(restored, "maximize repeat case was not restored")
                 print("PASS: repeated maximization does no client configure/property work")
                 def root_cardinals(atom):
@@ -150,8 +146,10 @@ def main():
                                                     env=env, text=True, timeout=3)
                     return [int(item.strip()) for item in value.split("=", 1)[1].split(",")]
 
-                for count, action in ((4, "view_create"), (3, "view_remove:4")):
-                    ctl("msg", action)
+                original_config = config.read_text()
+                for count in (4, 3):
+                    config.write_text(original_config.replace("view_count = 3", f"view_count = {count}"))
+                    subprocess.run([args.wm, "reload"], env=env, check=True, timeout=5)
                     wait_for(lambda: root_cardinals("_NET_NUMBER_OF_DESKTOPS") == [count]
                              and root_cardinals("_NET_WORKAREA") == [0, 0, 800, 600] * count,
                              "live desktop count and workarea cardinality diverged")
@@ -163,7 +161,7 @@ def main():
                 original = geometry()
                 for floating in (False, True):
                     if floating:
-                        ctl("msg", "toggle_float")
+                        x11.key(env, "super+shift+space")
                     baseline = geometry()
                     command(f"state 1 {VERT} {HORZ}")
                     wait_for(lambda: has(VERT, HORZ) and geometry() == [0, 24, 800, 576, 0],
@@ -179,16 +177,16 @@ def main():
                     print(f"PASS: normal fullscreen exit restores maximized state (floating={floating})")
                     command("fs")
                     wait_for(lambda: has(FULLSCREEN), "second fullscreen request was rejected")
-                    ctl("msg", "restore_layout")
+                    x11.key(env, "super+shift+Escape")
                     wait_for(lambda: restored() and geometry() == baseline,
                              "explicit restore did not recover original placement")
                     assert "= 2" not in properties(), "fullscreen compositor bypass survived restore"
                     print(f"PASS: explicit restore clears both states and restores geometry (floating={floating})")
                     command("events")
-                    tree = json.loads(ctl("query", "tree"))
+                    tree = (properties(), geometry())
                     for _ in range(5):
-                        ctl("msg", "restore_layout")
-                    assert json.loads(ctl("query", "tree")) == tree
+                        x11.key(env, "super+shift+Escape")
+                    assert (properties(), geometry()) == tree
                     assert command("events") == "0 0", "repeated restore changed client properties or geometry"
                     print("PASS: repeating restore produces no client configure/property events")
                     command("fs")
@@ -210,19 +208,19 @@ def main():
                         wait_for(lambda: not has(FULLSCREEN) and has(axis)
                                  and geometry() == axis_geometry,
                                  "normal fullscreen exit did not restore the maximized axis")
-                        ctl("msg", "restore_layout")
+                        x11.key(env, "super+shift+Escape")
                         wait_for(lambda: restored() and geometry() == baseline,
                                  "per-axis maximize did not restore placement")
                     print(f"PASS: independent maximized axes restore placement (floating={floating})")
-                ctl("msg", "toggle_float")
+                x11.key(env, "super+shift+space")
                 wait_for(lambda: geometry() == original, "returning to tiling changed the layout")
                 print("PASS: video fullscreen cycles preserve the original tiled layout")
-                ctl("quit", "--yes", check=False)
+                wm.terminate()
                 assert wm.wait(timeout=5) == 0
             except Exception:
                 if "probe" in locals() and probe.poll() is None:
                     print("CLIENT", geometry(), properties())
-                    print("STATE", ctl("query", "tree"))
+                    print("STATE", properties())
                 log.flush()
                 log.seek(0)
                 print(log.read())
