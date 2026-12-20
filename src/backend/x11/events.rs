@@ -39,7 +39,7 @@
 //!   via `decide_active_window`; `_NET_CLOSE_WINDOW` → kill.
 //! - **`KeyPress`** — updates `last_event_time`, derives core/group state,
 //!   resolves the effective XKB key through `ActiveLayout::resolve_key`, matches
-//!   `resolve_binding`, rate-limits via `last_key_times`, then `do_action` and
+//!   `resolve_binding`, rate-limits via `RepeatState`, then `do_action` and
 //!   arms `pointer_guard_until`.
 //! - **`EnterNotify`** — focus-follows-mouse guard (50 ms after key to avoid
 //!   fighting keyboard focus).
@@ -877,32 +877,13 @@ impl WindowManager {
         };
         crate::work::bump(crate::work::Work::KeysResolved);
 
-        // Spawns are expensive and repeat on autorepeat would fork a process
-        // per event. Discrete actions keep a short window so a held key does
-        // not toggle the same state many times. Continuous adjustments are
-        // exempt: consecutive steps are the intended way to resize.
-        let min_interval = if matches!(&action, Action::Spawn(_)) {
-            std::time::Duration::from_millis(200)
-        } else if action.is_repeatable() {
-            std::time::Duration::ZERO
-        } else {
-            std::time::Duration::from_millis(60)
-        };
-        if let Some(t) = self.last_key_times.get(&key) {
-            if t.elapsed() < min_interval {
-                return Ok(());
-            }
-        }
-        // Prune per-binding timestamps older than 1 s to bound the map. If the
-        // clock were somehow too young for `checked_sub`, pruning is skipped
-        // instead of panicking the event loop: the map then holds one entry per
-        // binding, so its growth is bounded either way.
-        if let Some(cutoff) =
-            std::time::Instant::now().checked_sub(std::time::Duration::from_secs(1))
+        let policy = self.engine.cfg.key_repeats.get(&key).copied();
+        if !self
+            .key_repeat
+            .accept(e.detail, e.time, key, &action, policy)
         {
-            self.last_key_times.retain(|_, v| *v >= cutoff);
+            return Ok(());
         }
-        self.last_key_times.insert(key, std::time::Instant::now());
         self.do_action(action)?;
         // Keyboard navigation must not be instantly undone by an EnterNotify
         // while the pointer is parked over another tile's edge. Ignore

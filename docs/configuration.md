@@ -36,6 +36,7 @@ the manager with the same arguments and restore the live layout.
 | `border_width` | `0` | tile border width in pixels; zero disables borders |
 | `focus_mouse` | `false` | whether moving the pointer changes focus |
 | `honor_initial_state` | `false` | honour a client's map-time maximized/fullscreen state instead of normalising it |
+| `inherit_keybindings` | `false` | keep compiled shortcuts on chords the user did not bind |
 | `auto_view_binds` | `true` | generate the `Super+<digit>` View bindings |
 | `smart_gaps` | `false` | suppress outer gaps where only one tile is visible |
 | `corner_radius` | `0` | tile corner radius in pixels |
@@ -68,11 +69,70 @@ With `border_width = 0` none of them is visible.
 ## Merge semantics
 
 - Ordinary settings are merged field by field.
-- `[[keybindings]]` and `[[rules]]` **replace** the compiled list outright when
-  declared. The compiled rule list is empty. To customize bindings while
-  keeping the other defaults, uncomment the complete keybinding section of the
-  sample before editing it. Automatic numeric View bindings still fill
-  unclaimed slots.
+- With no `[[keybindings]]`, the compiled shortcuts stay active. The first
+  user row replaces that list unless `[general]` sets `inherit_keybindings = true`.
+  In that case each valid row overrides only its own combination. Duplicate
+  user combinations keep the first valid row and produce a diagnostic.
+- `auto_view_binds` independently fills free numeric View shortcuts last.
+- `[[rules]]` replaces the rule list, which is empty by default.
+
+## Laptop and media keys
+
+Maverick leaves these keys free by default. Open `xev -event keyboard`,
+focus its window and press the key **before** setting up the shortcut.
+Use the name next to `keysym` or its hexadecimal value. A key labelled F5
+might emit `F5`, a brightness symbol, or no X key event. If nothing appears,
+check existing grabs and firmware behaviour first. Do not add a second
+handler if the device or another service already acts on the press.
+
+Add the setting to the existing `[general]` table and append each chosen
+row at the end of your file. If you already maintain a complete custom
+keymap, leave inheritance off.
+
+```toml
+[general]
+inherit_keybindings = true
+
+[[keybindings]]
+key = "XF86AudioRaiseVolume"
+action = "spawn:wpctl set-volume -l 1.0 @DEFAULT_AUDIO_SINK@ 5%+"
+repeat_interval_ms = 100
+
+[[keybindings]]
+key = "XF86AudioMute"
+action = "spawn:wpctl set-mute @DEFAULT_AUDIO_SINK@ toggle"
+repeat = false
+```
+
+| Per-binding option | Behaviour |
+| --- | --- |
+| Both omitted | Existing limits apply. Spawns wait 200 ms, discrete actions 60 ms and continuous actions have no added delay. |
+| `repeat = false` | Fire once until release, even on a long hold. |
+| `repeat = true` | Accept server repeats at most once every 100 ms while held. |
+| `repeat_interval_ms = 150` | Enable repeats with a 150 ms minimum. Values from 20 to 60000 are valid. An explicit `repeat = true` is optional. |
+
+An invalid policy, including `repeat = false` with an interval, discards
+that row with a diagnostic. For explicit policies the first press fires
+immediately and a real release re-arms it. The interval filters X11 events.
+It cannot make a non-repeating keyboard send more events. Each accepted
+`spawn:` runs a command, so choose a sensible step size and interval.
+
+[media-keys.toml](../config/media-keys.toml) is an optional example. Its
+commands require the corresponding tools and device permissions. To raise
+volume with PulseAudio use `spawn:pactl set-sink-volume @DEFAULT_SINK@ +5%`,
+or for ALSA use `spawn:amixer -q sset Master 5%+` if your mixer has a Master
+control. Use only one backend for a given shortcut.
+
+Names are case insensitive. `AudioMicMute` and `XF86AudioMicMute` mean
+the same symbol. Other examples include `XF86KbdBrightnessUp`,
+`XF86KbdBrightnessDown`, `XF86KbdLightOnOff`, `XF86TouchpadToggle`,
+`XF86WLAN`, `XF86Bluetooth` and `XF86RFKill`. For an airplane switch,
+bind a command that implements your own radio policy. Toggling Wi-Fi
+alone leaves other radios unchanged. No radio command is enabled in the example.
+
+Check with `maverick --check-config`, then use `maverick reload`. The check
+validates the file offline. It cannot verify installed tools, hardware or
+whether someone else has already grabbed the key.
 
 ## Malformed or partial files
 

@@ -6,10 +6,9 @@
 # Validate edits with: maverick --check-config ~/.config/maverick/config.toml
 #
 # Apply edits with maverick reload. Use maverick restart to re-exec the WM.
-# Ordinary values override only the fields you set. A [[keybindings]] entry
-# replaces the default keymap: uncomment the whole keybinding section before
-# editing it if you want to retain the other shortcuts. [[rules]] replaces the
-# rule list, which is empty by default. Each [autostart] list is independent.
+# Ordinary values override only the fields you set. User keybindings replace
+# the compiled shortcuts unless inherit_keybindings is enabled. [[rules]]
+# replaces the empty rule list. Each [autostart] list is independent.
 
 [general]
 border_width = 0
@@ -38,6 +37,8 @@ corner_radius = 0
 # view_count = 9
 # view_names = ["1", "2", "3", "4", "5", "6", "7", "8", "9"]
 # auto_view_binds = true
+# Set to true to add a few shortcuts or replace only matching combinations.
+# inherit_keybindings = false
 
 # Pointer focus and automatic cursor warping are opt-in.
 # focus_mouse = false
@@ -65,6 +66,10 @@ corner_radius = 0
 # Modifiers: Super/Mod4, Shift, Control/Ctrl, Alt/Mod1.
 # Keys: letters, digits, F1..F12, Return, Space, Tab, equal, minus,
 # bracketleft/right and XF86 names. Raw keysyms use 0x<hex>.
+# For optional media keys see config/media-keys.toml. Identify your symbol
+# first with xev -event keyboard. No hardware shortcuts are enabled here.
+# repeat = false fires once per press. repeat = true accepts repeats every
+# 100 ms at most. repeat_interval_ms = 150 sets a custom minimum on its own.
 # The terminal and launcher commands run only when their shortcuts are used;
 # replace alacritty/rofi with the programs installed on your machine.
 

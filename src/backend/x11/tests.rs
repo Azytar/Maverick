@@ -693,6 +693,27 @@ fn core_fallback_preserves_level_zero_and_shift() {
 }
 
 #[test]
+fn microphone_binding_tracks_the_symbol_across_keymaps() {
+    let mic = crate::userconfig::keysym_from_name("XF86AudioMicMute").expect("mic");
+    let keymap = bindings(&[(0, mic, Action::ToggleFloat)]);
+    for index in [0, 3, 17] {
+        let mut keysyms = [0; 72];
+        keysyms[4 * index] = mic;
+        let layout = core_layout(&keysyms);
+        let plan = plan_key_grabs(&[(0, mic)], layout);
+        assert!(!plan.grabs.is_empty());
+        assert!(plan
+            .grabs
+            .iter()
+            .all(|&(_, _, code)| usize::from(code - MIN) == index));
+        assert_every_planned_grab_dispatches(&plan, layout, &keymap);
+    }
+    assert!(plan_key_grabs(&[(0, mic)], core_layout(&[XK_F1, 0, 0, 0]))
+        .grabs
+        .is_empty());
+}
+
+#[test]
 fn core_fallback_plans_every_keymap_row() {
     let mut keysyms = vec![XK_A; 20];
     keysyms[16..20].copy_from_slice(&[XK_Z, XK_Z_UPPER, XK_A, XK_A_UPPER]);

@@ -70,7 +70,7 @@ use x11rb::COPY_DEPTH_FROM_PARENT;
 use maverick_x11::XConn;
 
 use crate::backend::atoms::Atoms;
-use crate::config::Cfg;
+use crate::config::{normalize_ksym, Cfg};
 use crate::core::layout::{
     arrange, fixed_size_hints, ideal_scroll, parse_wm_normal_hints, snap_float_to_hints,
     Placements, RibbonScratch,
@@ -78,7 +78,7 @@ use crate::core::layout::{
 use crate::core::{Effect, Engine};
 use crate::log;
 use crate::types::*;
-use keymap::{clean_mask, fetch_keyboard_state, normalize_ksym, XkbKeyboardMap};
+use keymap::{clean_mask, fetch_keyboard_state, XkbKeyboardMap};
 
 mod actions;
 mod autostart;
@@ -93,6 +93,7 @@ mod overview;
 mod pointer;
 pub(crate) mod reconciler;
 mod render;
+mod repeat;
 mod restart;
 pub(crate) use restart::Startup;
 mod stacking;
@@ -251,8 +252,7 @@ pub struct WindowManager {
     /// Without it every `arrange` would allocate the per-column table. Owned by
     /// the WM and threaded through `arrange` → `Layout::arrange`.
     ribbon_scratch: RibbonScratch,
-    /// Rate-limit tracker for key repeat suppression (mods, keysym → last dispatch).
-    last_key_times: std::collections::BTreeMap<(u16, u32), std::time::Instant>,
+    key_repeat: repeat::RepeatState,
     /// Config file path that was loaded at boot (the --config override when
     /// given, otherwise the resolved XDG path, or `None` when the compiled
     /// defaults were used). `reload_config` re-reads this exact file: the
@@ -487,6 +487,7 @@ impl WindowManager {
             Event::EnterNotify(e) => self.on_enter(e)?,
             Event::FocusIn(e) => self.on_focus_in(e)?,
             Event::FocusOut(e) => self.on_focus_out(e)?,
+            Event::KeyRelease(e) => self.key_repeat.release(e.detail, e.time),
             Event::KeyPress(e) => {
                 if crate::log::config_trace_enabled() {
                     static FIRST_KEYPRESS: std::sync::atomic::AtomicBool =
@@ -628,7 +629,7 @@ impl WindowManager {
                 self.scroll = ks.scroll;
                 self.xkb = ks.xkb;
                 self.xkb_group = ks.xkb_group;
-                self.last_key_times.clear();
+                self.key_repeat.clear();
             }
             Err(e) => {
                 log::warn!(
@@ -1122,7 +1123,7 @@ impl WindowManager {
             hide_mon_vec: Vec::with_capacity(64),
             desired: Placements::with_capacity(32),
             ribbon_scratch: RibbonScratch::default(),
-            last_key_times: std::collections::BTreeMap::new(),
+            key_repeat: repeat::RepeatState::default(),
             config_path,
             launch_args,
             shutdown_deadline: None,
@@ -1336,7 +1337,7 @@ fn build_keymap(cfg: &Cfg) -> BTreeMap<(u16, u32), Action> {
         // column 1 of the `a` keycode — so both halves agree.
         //
         // First wins: a later duplicate `(mods, keysym)` does not overwrite the
-        // earlier one. Mirrors the conflict policy in `parse_keybindings`.
+        // earlier one. Mirrors the conflict policy in `apply_keybindings`.
         map.entry((*m, normalize_ksym(*k)))
             .or_insert_with(|| a.clone());
     }

@@ -23,10 +23,9 @@
 //! only the keys it actually sets, and everything else keeps the compiled
 //! value. The order-sensitive cases are:
 //!
-//! * `[[keybindings]]`, `[[rules]]` and the two `[autostart]` lists replace the
-//!   compiled lists wholesale. A file with no `[[keybindings]]`/`[[rules]]`
-//!   keeps the compiled keymap/rules; a file that declares one of them drops
-//!   the compiled list entirely (there is no "append" or "clear" form).
+//! * User keybindings replace the compiled shortcuts unless `inherit_keybindings`
+//!   asks to keep unclaimed shortcuts. Rules and autostart lists still replace
+//!   their respective defaults when present.
 //! * Generated View binds are appended last within the keybind list, and
 //!   only into unclaimed slots (see `append_numeric_keybindings`).
 //!
@@ -49,12 +48,13 @@
 //! heard of stays silent for forward compatibility; a name close to a known
 //! table is reported as a likely typo instead of disappearing.
 
+use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
 use maverick_toml::{parse, Event, ParseError, Value};
 use x11rb::protocol::xproto::ModMask;
 
-use crate::config::{compiled_config, Cfg, Rule};
+use crate::config::{compiled_config, normalize_ksym, Cfg, KeyRepeat, Rule};
 use crate::log;
 use crate::types::{Action, RibbonAlignment};
 
@@ -139,6 +139,7 @@ struct GeneralCfg {
     /// Auto-generate `Super+1..n` / `Super+Shift+1..n` View binds.
     /// Defaults to `true`; when `false` no View binds are added.
     auto_view_binds: Option<bool>,
+    inherit_keybindings: Option<bool>,
     focus_mouse: Option<bool>,
     warp_cursor: Option<bool>,
     view_names: Option<Vec<String>>,
@@ -160,6 +161,25 @@ struct KeybindEntry {
     line: usize,
     key: String,
     action: String,
+    repeat: Option<bool>,
+    repeat_interval_ms: Option<u32>,
+    repeat_error: Option<&'static str>,
+}
+
+impl KeybindEntry {
+    fn repeat_policy(&self) -> Result<Option<KeyRepeat>, &'static str> {
+        if let Some(reason) = self.repeat_error {
+            return Err(reason);
+        }
+        match (self.repeat, self.repeat_interval_ms) {
+            (Some(false), Some(_)) => Err("repeat_interval_ms conflicts with repeat = false"),
+            (_, Some(ms @ 20..=60_000)) => Ok(Some(KeyRepeat::Interval(ms))),
+            (_, Some(_)) => Err("repeat_interval_ms must be in 20..=60000"),
+            (Some(true), None) => Ok(Some(KeyRepeat::Interval(100))),
+            (Some(false), None) => Ok(Some(KeyRepeat::Once)),
+            (None, None) => Ok(None),
+        }
+    }
 }
 
 #[derive(Debug, Default)]
@@ -553,6 +573,7 @@ fn apply_general_key(g: &mut GeneralCfg, key: &str, value: &Value<'_>, diag: &mu
         "auto_view_binds" | "auto_workspace_binds" => {
             set_bool(&mut g.auto_view_binds, key, value, diag)
         }
+        "inherit_keybindings" => set_bool(&mut g.inherit_keybindings, key, value, diag),
         "focus_mouse" => set_bool(&mut g.focus_mouse, key, value, diag),
         "warp_cursor" => set_bool(&mut g.warp_cursor, key, value, diag),
         "honor_initial_state" => set_bool(&mut g.honor_initial_state, key, value, diag),
@@ -597,6 +618,18 @@ fn apply_keybind_key(row: &mut KeybindEntry, key: &str, value: &Value<'_>, diag:
                 *slot = text.to_string();
             } else {
                 warn_bad(diag, key, "a string");
+            }
+        }
+        "repeat" => {
+            row.repeat = value.as_bool();
+            if row.repeat.is_none() {
+                row.repeat_error = Some("repeat must be a boolean");
+            }
+        }
+        "repeat_interval_ms" => {
+            row.repeat_interval_ms = value.as_u32();
+            if row.repeat_interval_ms.is_none() {
+                row.repeat_error = Some("repeat_interval_ms must be an integer in 20..=60000");
             }
         }
         _ => warn_unknown_key(diag, "[[keybindings]]", key),
@@ -879,6 +912,7 @@ const GENERAL_KEYS: &[&str] = &[
     "stillpoint",
     "ribbon_alignment",
     "auto_view_binds",
+    "inherit_keybindings",
     "focus_mouse",
     "warp_cursor",
     "honor_initial_state",
@@ -888,7 +922,7 @@ const GENERAL_KEYS: &[&str] = &[
 const COLOR_KEYS: &[&str] = &["normal", "focused", "urgent"];
 
 const AUTOSTART_KEYS: &[&str] = &["commands", "managed"];
-const KEYBIND_KEYS: &[&str] = &["key", "action"];
+const KEYBIND_KEYS: &[&str] = &["key", "action", "repeat", "repeat_interval_ms"];
 const RULE_KEYS: &[&str] = &[
     "class",
     "instance",
@@ -1049,6 +1083,11 @@ fn merge_config(mut cfg: Cfg, user: UserConfig, diag: &mut Diagnostics) -> Cfg {
         .as_ref()
         .is_none_or(|g| g.auto_view_binds.unwrap_or(true));
 
+    let inherit = user
+        .general
+        .as_ref()
+        .and_then(|g| g.inherit_keybindings)
+        .unwrap_or(false);
     if let Some(general) = user.general {
         apply_general(&mut cfg, general, diag);
     }
@@ -1057,13 +1096,9 @@ fn merge_config(mut cfg: Cfg, user: UserConfig, diag: &mut Diagnostics) -> Cfg {
     }
 
     if !user.keybindings.is_empty() {
-        // Any user keybinding discards the compiled keymap entirely; the
-        // generated View binds are re-added into the free slots.
-        cfg.keybinds = parse_keybindings(&user.keybindings, cfg.n_tags, auto_ws, diag);
-    } else if auto_ws {
-        // No user keybindings: keep the compiled binds and still synthesize the
-        // workspace 1..n binds, so a config that only sets `[general]` options
-        // does not lose the compiled keymap.
+        apply_keybindings(&mut cfg, &user.keybindings, inherit, diag);
+    }
+    if auto_ws {
         append_numeric_keybindings(&mut cfg.keybinds, cfg.n_tags);
     }
     if !user.rules.is_empty() {
@@ -1272,24 +1307,28 @@ fn parse_rules(entries: Vec<RuleEntry>, view_count: usize, diag: &mut Diagnostic
         .collect()
 }
 
-/// Parse `[[keybindings]]` rows into the `(mods, keysym, action)` list.
-///
-/// View binds (Super+1..n view, Super+Shift+1..n move) are auto-generated
-/// whenever `[general].auto_view_binds` is true (the default) — in the
-/// *free* slots only, so they never clobber a combination the user already
-/// claimed. Duplicate `(mods, keysym)` pairs within the user's own list resolve
-/// first-wins, and the loser is reported via `diag`. A bind whose action targets
-/// a View beyond `view_count` is dropped: `view_count` is known here, so there is
-/// no reason to keep a shortcut that can only ever be a no-op.
-fn parse_keybindings(
+/// Only valid user rows claim a chord. The first wins among user rows, and
+/// an inherited shortcut is replaced only if its normalized chord was claimed.
+fn apply_keybindings(
+    cfg: &mut Cfg,
     entries: &[KeybindEntry],
-    view_count: usize,
-    auto_view_binds: bool,
+    inherit: bool,
     diag: &mut Diagnostics,
-) -> Vec<(u16, u32, Action)> {
-    let mut parsed: Vec<(u16, u32, Action)> = Vec::new();
-
+) {
+    let view_count = cfg.n_tags;
+    let mut claimed = BTreeMap::new();
+    let mut parsed = Vec::with_capacity(entries.len());
     for entry in entries {
+        let policy = match entry.repeat_policy() {
+            Ok(policy) => policy,
+            Err(reason) => {
+                diag.errors.push(format!(
+                    "line {}: discarded keybinding '{}': {reason}",
+                    entry.line, entry.key
+                ));
+                continue;
+            }
+        };
         let Some((mods, keysym)) = keybind_from_str(&entry.key) else {
             diag.errors.push(format!(
                 "line {}: discarded keybinding '{}': invalid key combination",
@@ -1312,23 +1351,30 @@ fn parse_keybindings(
             continue;
         }
         // First-wins on duplicate combinations; later entries are dropped.
-        if let Some((_, _, action)) = parsed.iter().find(|(m, k, _)| *m == mods && *k == keysym) {
+        let chord = (mods, normalize_ksym(keysym));
+        if let Some(first) = claimed.get(&chord) {
             diag.errors.push(format!(
                 "line {}: keybinding '{}' (mods={mods:#x}, keysym={keysym:#x}) duplicates an earlier \
                  bind and was ignored; keeping {}",
                 entry.line,
                 entry.key,
-                crate::core::action::name(action)
+                first
             ));
             continue;
         }
+        claimed.insert(chord, crate::core::action::name(&action));
+        if let Some(policy) = policy {
+            cfg.key_repeats.insert(chord, policy);
+        }
         parsed.push((mods, keysym, action));
     }
-
-    if auto_view_binds {
-        append_numeric_keybindings(&mut parsed, view_count);
+    if inherit {
+        cfg.keybinds
+            .retain(|(mods, key, _)| !claimed.contains_key(&(*mods, normalize_ksym(*key))));
+        cfg.keybinds.extend(parsed);
+    } else {
+        cfg.keybinds = parsed;
     }
-    parsed
 }
 
 fn action_view_is_valid(action: &Action, view_count: usize) -> bool {
@@ -1453,25 +1499,37 @@ pub static KEYSYMS: &[(&str, u32)] = &[
     ("kp_multiply", 0xffaa),
     ("kp_divide", 0xffaf),
     ("kp_decimal", 0xffae),
-    // XF86 multimedia / brightness (with the unprefixed spellings users expect)
-    ("xf86audioraisevolume", 0x1008ff13),
-    ("audioraisevolume", 0x1008ff13),
-    ("xf86audiolowervolume", 0x1008ff11),
-    ("audiolowervolume", 0x1008ff11),
-    ("xf86audiomute", 0x1008ff12),
-    ("audiomute", 0x1008ff12),
-    ("xf86audioplay", 0x1008ff14),
-    ("audioplay", 0x1008ff14),
-    ("xf86audiostop", 0x1008ff15),
-    ("audiostop", 0x1008ff15),
-    ("xf86audionext", 0x1008ff17),
-    ("audionext", 0x1008ff17),
-    ("xf86audioprev", 0x1008ff16),
-    ("audioprev", 0x1008ff16),
+    // X11 XF86 symbols, never hardware keycodes. The prefix is optional on input.
     ("xf86monbrightnessup", 0x1008ff02),
-    ("monbrightnessup", 0x1008ff02),
     ("xf86monbrightnessdown", 0x1008ff03),
-    ("monbrightnessdown", 0x1008ff03),
+    ("xf86kbdlightonoff", 0x1008ff04),
+    ("xf86kbdbrightnessup", 0x1008ff05),
+    ("xf86kbdbrightnessdown", 0x1008ff06),
+    ("xf86monbrightnesscycle", 0x1008ff07),
+    ("xf86audiolowervolume", 0x1008ff11),
+    ("xf86audiomute", 0x1008ff12),
+    ("xf86audioraisevolume", 0x1008ff13),
+    ("xf86audioplay", 0x1008ff14),
+    ("xf86audiostop", 0x1008ff15),
+    ("xf86audioprev", 0x1008ff16),
+    ("xf86audionext", 0x1008ff17),
+    ("xf86audiorecord", 0x1008ff1c),
+    ("xf86calculator", 0x1008ff1d),
+    ("xf86poweroff", 0x1008ff2a),
+    ("xf86screensaver", 0x1008ff2d),
+    ("xf86sleep", 0x1008ff2f),
+    ("xf86audiopause", 0x1008ff31),
+    ("xf86audiomedia", 0x1008ff32),
+    ("xf86audiorewind", 0x1008ff3e),
+    ("xf86display", 0x1008ff59),
+    ("xf86bluetooth", 0x1008ff94),
+    ("xf86wlan", 0x1008ff95),
+    ("xf86audioforward", 0x1008ff97),
+    ("xf86touchpadtoggle", 0x1008ffa9),
+    ("xf86touchpadon", 0x1008ffb0),
+    ("xf86touchpadoff", 0x1008ffb1),
+    ("xf86audiomicmute", 0x1008ffb2),
+    ("xf86rfkill", 0x1008ffb5),
 ];
 
 /// Convert a supported key name to an X11 keysym. Accepts:
@@ -1492,7 +1550,10 @@ pub fn keysym_from_name(name: &str) -> Option<u32> {
             return Some(u32::from(byte));
         }
     }
-    KEYSYMS.iter().find(|(n, _)| *n == lower).map(|(_, k)| *k)
+    KEYSYMS
+        .iter()
+        .find(|(n, _)| *n == lower || n.strip_prefix("xf86") == Some(lower.as_str()))
+        .map(|(_, k)| *k)
 }
 
 /// True when `ksym` is reachable by name (a letter/digit or a `KEYSYMS` entry).
@@ -1946,6 +2007,99 @@ action = "kill"
             .any(|(_, key, action)| { *key == u32::from(b'q') && matches!(action, Action::Kill) }));
         assert_eq!(cfg.keybinds.len(), 19); // valid q plus 18 generated View binds
         let _ = std::fs::remove_file(path);
+    }
+
+    #[test]
+    fn media_symbols_have_one_round_trippable_name_and_optional_prefix() {
+        for &(name, sym) in KEYSYMS {
+            if let Some(short) = name.strip_prefix("xf86") {
+                assert_eq!(keysym_from_name(short), Some(sym));
+                assert_eq!(keysym_from_name(&keysym_name(sym)), Some(sym));
+                assert_eq!(keysym_from_name(&name.to_ascii_uppercase()), Some(sym));
+            }
+        }
+        assert_eq!(keybind_from_str("XF86RFKill"), Some((0, 0x1008ffb5)));
+        assert_eq!(keybind_from_str("AudioMicMute"), Some((0, 0x1008ffb2)));
+        assert_eq!(
+            keybind_from_str("XF86KbdBrightnessDown"),
+            Some((0, 0x1008ff06))
+        );
+        assert_eq!(
+            keybind_from_str("XF86TouchpadToggle"),
+            Some((0, 0x1008ffa9))
+        );
+        assert_eq!(keybind_from_str("XF86Return"), None);
+    }
+
+    #[test]
+    fn inherited_chords_obey_user_precedence_and_normalization() {
+        let path = write_temp(
+            r#"
+[general]
+inherit_keybindings = true
+[[keybindings]]
+key = "Super+0x50"
+action = "view:3"
+repeat = false
+[[keybindings]]
+key = "Mod4+p"
+action = "view:4"
+repeat = true
+[[keybindings]]
+key = "Super+2"
+action = "view:1"
+repeat_interval_ms = 125
+[[keybindings]]
+key = "XF86AudioRaiseVolume"
+action = "spawn:volume up"
+repeat = true
+"#,
+        );
+        let (cfg, diag) = load_from_path(&path);
+        assert_eq!(diag.errors.len(), 1, "{diag:?}");
+        assert!(diag.errors[0].contains("duplicates"));
+        assert_eq!(cfg.keybinds.len(), default_config().keybinds.len() + 1);
+        let sup = u16::from(ModMask::M4);
+        assert!(cfg.keybinds.contains(&(sup, 0x50, Action::View(2))));
+        assert!(!cfg.keybinds.iter().any(|&(m, k, _)| (m, k) == (sup, 0x70)));
+        assert!(cfg.keybinds.contains(&(sup, 0x32, Action::View(0))));
+        assert_eq!(cfg.key_repeats[&(sup, 0x70)], KeyRepeat::Once);
+        assert_eq!(cfg.key_repeats[&(sup, 0x32)], KeyRepeat::Interval(125));
+        assert_eq!(cfg.key_repeats[&(0, 0x1008ff13)], KeyRepeat::Interval(100));
+    }
+
+    #[test]
+    fn invalid_policies_do_not_claim_an_inherited_shortcut() {
+        for setting in [
+            "repeat = false\nrepeat_interval_ms = 100",
+            "repeat_interval_ms = 19",
+            "repeat_interval_ms = 60001",
+            "repeat_interval_ms = -1",
+            "repeat_interval_ms = \"100\"",
+            "repeat = 1",
+        ] {
+            let path = write_temp(&format!(
+                "[general]\ninherit_keybindings = true\nauto_view_binds = false\n\
+                 [[keybindings]]\nkey = \"Super+Return\"\naction = \"quit\"\n{setting}\n"
+            ));
+            let (cfg, diag) = load_from_path(&path);
+            assert!(!diag.is_clean(), "{setting}");
+            assert_eq!(cfg.keybinds, compiled_config().keybinds, "{setting}");
+            assert!(cfg.key_repeats.is_empty());
+        }
+    }
+
+    #[test]
+    fn optional_media_example_extends_the_neutral_sample() {
+        let (cfg, diag) = load_from_path(Path::new("config/media-keys.toml"));
+        assert!(diag.is_clean(), "{diag:?}");
+        let base = default_config();
+        assert!(base.key_repeats.is_empty());
+        assert!(base.keybinds.iter().all(|(_, key, _)| *key < 0x10080000));
+        assert!(base.keybinds.iter().all(|item| cfg.keybinds.contains(item)));
+        assert_eq!(cfg.key_repeats[&(0, 0x1008ff12)], KeyRepeat::Once);
+        assert_eq!(cfg.key_repeats[&(0, 0x1008ff02)], KeyRepeat::Interval(100));
+        assert!(!cfg.key_repeats.contains_key(&(0, 0x1008ffb5)));
     }
 
     #[test]

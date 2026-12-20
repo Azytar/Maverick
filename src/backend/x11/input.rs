@@ -227,8 +227,10 @@ impl WindowManager {
     /// `Setup.min_keycode..=max_keycode` range. A server cannot change the
     /// keycode range of an established connection, so `XkbNewKeyboardNotify`'s
     /// range must never be used for the request.
-    pub(super) fn setup_xkb(&self) {
-        use x11rb::protocol::xkb::{ConnectionExt as _, EventType, SelectEventsAux, ID};
+    pub(super) fn setup_xkb(&mut self) {
+        use x11rb::protocol::xkb::{
+            ConnectionExt as _, EventType, PerClientFlag, SelectEventsAux, ID,
+        };
 
         crate::log::config_trace("xkb_init_start", format_args!("phase=subscription"));
         let supported = match self.conn.xkb_use_extension(1, 0) {
@@ -262,6 +264,23 @@ impl WindowManager {
             );
             return;
         }
+
+        // Per connection only. A real release then unambiguously re-arms a
+        // one-shot shortcut, even if the user taps twice in one millisecond.
+        let flag = PerClientFlag::DETECTABLE_AUTO_REPEAT;
+        self.key_repeat.detectable = self
+            .conn
+            .xkb_per_client_flags(
+                ID::USE_CORE_KBD.into(),
+                flag,
+                flag,
+                0u32.into(),
+                0u32.into(),
+                0u32.into(),
+            )
+            .ok()
+            .and_then(|cookie| cookie.reply().ok())
+            .is_some_and(|reply| reply.value.contains(flag));
 
         let events =
             EventType::NEW_KEYBOARD_NOTIFY | EventType::MAP_NOTIFY | EventType::STATE_NOTIFY;

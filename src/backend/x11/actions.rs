@@ -392,6 +392,9 @@ impl WindowManager {
 
         let keymap = build_keymap(&cfg);
         let rebind = keymap != self.keymap;
+        if rebind || cfg.key_repeats != self.engine.cfg.key_repeats {
+            self.key_repeat.clear();
+        }
         self.engine.cfg = cfg;
         // A reload that leaves the keybindings untouched must not rebuild or
         // regrab the keymap: `grab_keys` ungrabs everything first, and a chord

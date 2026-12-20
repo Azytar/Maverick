@@ -12,6 +12,11 @@ sets its supported contract. The `0.x` line makes no compatibility promise.
 
 ### Added
 
+- Optional `inherit_keybindings` and per-shortcut `repeat` and
+  `repeat_interval_ms` settings. More XF86 symbols cover microphones, radios,
+  touchpads and keyboard backlights. See [media-keys.toml](config/media-keys.toml)
+  for opt-in examples. Default shortcuts are unchanged.
+
 - Optional `[autostart].managed` entries follow the window manager's lifetime.
   Reload keeps matching children, removes old entries and starts missing ones.
   Restart replaces managed children while `commands` continues to run once per

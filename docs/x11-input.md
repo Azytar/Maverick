@@ -38,6 +38,20 @@ keyboard focus into the clipping window. Applications release and reacquire
 their own capture when their input mode or foreground status changes. Maverick
 does not issue an ungrab on behalf of another client.
 
+## Shortcut repeat
+
+The active keyboard map decides which keycodes correspond to a configured
+symbol. A symbol missing from the map never falls back to a numbered function
+key. See [Laptop and media keys](configuration.md#laptop-and-media-keys).
+
+Maverick requests detectable autorepeat on its own XKB connection. A held key
+then produces repeated presses and one real release. On a core-only server a
+release followed by a press with identical keycode and timestamp counts as
+autorepeat. The fallback cannot distinguish two physical events in that same
+millisecond. Holds use keycodes so releasing a modifier first still works.
+The interval uses wrapping X timestamps. No polling or synthetic repeat timer
+is involved. Changing only repeat settings on reload requires no new grabs.
+
 ## Protocol regressions
 
 Build the release binary first. Test development packages on Debian/Ubuntu are

@@ -80,6 +80,53 @@ fn wait_views(scenario: &Scenario, expected: u32) -> TestResult<()> {
 
 #[test]
 #[ignore = "requires Xvfb and a release Maverick binary"]
+fn a_media_symbol_can_be_bound_on_reload_at_an_arbitrary_keycode() -> TestResult<()> {
+    use x11rb::protocol::xproto::{KEY_PRESS_EVENT, KEY_RELEASE_EVENT};
+    use x11rb::protocol::xtest::ConnectionExt as _;
+
+    let scenario = Scenario::start(&four_views())?;
+    let conn = scenario.connection();
+    let code = client::keycode_for_keysym(conn, u32::from(b'x'))?;
+    // Change only the test server. No assumption about the presence or
+    // position of an actual microphone key in the host's keyboard map.
+    conn.change_keyboard_mapping(1, code, 1, &[0x1008ffb2])?
+        .check()?;
+    assert!(client::can_grab_key(conn, scenario.root(), code, 0)?);
+    scenario.write_config(
+        r#"
+[general]
+inherit_keybindings = true
+view_count = 3
+[[keybindings]]
+key = "XF86AudioMicMute"
+action = "view:3"
+repeat = false
+"#,
+    )?;
+    accept(&scenario, "reload")?;
+    wait_views(&scenario, 3)?;
+    // MappingNotify and the reload can arrive in either order. Probe with
+    // the actual key while the server finishes installing the new grabs.
+    scenario.wait("the remapped microphone key selects View 3", |conn| {
+        if scenario.desktop()? == Some(2) {
+            return Ok(Some(()));
+        }
+        for event in [KEY_PRESS_EVENT, KEY_RELEASE_EVENT] {
+            conn.xtest_fake_input(event, code, 0, x11rb::NONE, 0, 0, 0)?
+                .check()?;
+        }
+        Ok(None)
+    })?;
+    assert!(!client::can_grab_key(conn, scenario.root(), code, 0)?);
+    scenario.write_config(&four_views())?;
+    accept(&scenario, "reload")?;
+    wait_views(&scenario, 4)?;
+    assert!(client::can_grab_key(conn, scenario.root(), code, 0)?);
+    Ok(())
+}
+
+#[test]
+#[ignore = "requires Xvfb and a release Maverick binary"]
 fn reload_from_another_process_applies_the_new_config() -> TestResult<()> {
     let scenario = Scenario::start(CONFIG)?;
     scenario.write_config(&four_views())?;

@@ -18,20 +18,38 @@
 //! have (a compositor, an animation) is skipped without a diagnostic, so a
 //! config carried over from an older Maverick still loads.
 
+use std::collections::BTreeMap;
 use std::path::Path;
 
 use maverick_core::config::{DomainConfig, LayoutConfig};
 
 use crate::types::{Action, Dir, RibbonAlignment};
 
+/// Explicit policy for one shortcut. Omitted policies keep action-specific throttling.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum KeyRepeat {
+    /// Fire once until the physical key is released.
+    Once,
+    /// Accept server repeats at least this many milliseconds apart.
+    Interval(u32),
+}
+
+/// Binding identity folds ASCII case, while grab planning still uses the raw symbol.
+#[inline]
+pub(crate) fn normalize_ksym(k: u32) -> u32 {
+    if (0x41..=0x5a).contains(&k) {
+        k + 0x20
+    } else {
+        k
+    }
+}
+
 /// Root window-manager configuration, built from [`compiled_config`] and an
 /// optional TOML overlay via [`load_config`].
 ///
 /// This is the owned value passed to `Engine::new` and replaced wholesale on
-/// reload; every other consumer borrows it. The lists (`keybinds`, `rules`,
-/// `autostart` and `managed`) are the exception to the field-level overlay: a user
-/// file that declares any of them replaces the compiled list outright, so a
-/// user keymap starts from scratch instead of layering on top of this one.
+/// reload. A declared list replaces its compiled counterpart by default.
+/// With `inherit_keybindings`, user shortcuts override only matching chords.
 /// Every scalar is a pixel count, a fraction of the workarea, or an enum-like
 /// flag, as documented per field.
 #[derive(Debug, Clone)]
@@ -98,6 +116,8 @@ pub struct Cfg {
 
     pub tag_names: Vec<String>,
     pub keybinds: Vec<(u16, u32, Action)>,
+    /// Only explicit overrides, indexed by the same normalized chord as dispatch.
+    pub key_repeats: BTreeMap<(u16, u32), KeyRepeat>,
     pub rules: Vec<Rule>,
 
     /// Commands launched only on a fresh start. Their lifetime is independent.
@@ -172,6 +192,7 @@ impl Default for Cfg {
             col_urgent: 0xf38ba8,
             tag_names: (1..=9).map(|n| n.to_string()).collect(),
             keybinds: vec![],
+            key_repeats: BTreeMap::new(),
             rules: vec![],
             autostart: vec![],
             managed: vec![],

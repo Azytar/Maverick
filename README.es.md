@@ -225,9 +225,14 @@ Valores por defecto clave: `view_count = 9` (máximo 9), `column_width = 0.6`,
 
 Si el TOML está mal formado al arrancar, Maverick usa los valores
 compilados. Si falla la recarga, conserva la configuración activa.
-`[[keybindings]]` y `[[rules]]` reemplazan sus listas completas. Para
-conservar los demás atajos al personalizar uno, descomenta toda la sección
-de atajos del ejemplo. Valida los cambios con `maverick --check-config`.
+Por defecto, `[[keybindings]]` y `[[rules]]` reemplazan sus listas completas.
+Para conservar los demás atajos, añade `inherit_keybindings = true` en `[general]`.
+
+Para las teclas del portátil, abre `xev -event keyboard`, enfoca su ventana
+y busca el nombre que aparece junto a `keysym`. Copia solo los atajos que
+quieras de [media-keys.toml](config/media-keys.toml). Usa `repeat = false`
+para silenciar y `repeat_interval_ms = 100` para ajustar el volumen al mantener
+la tecla pulsada. Valida con `maverick --check-config` y aplica con `maverick reload`.
 
 El ejemplo comentado de [config/config.toml](config/config.toml) cubre el
 vocabulario más amplio sin habilitarlo. Consulta

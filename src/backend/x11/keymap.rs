@@ -703,15 +703,6 @@ pub(super) fn mod_variants(numlock: u16, scroll: u16) -> impl Iterator<Item = u1
 }
 
 #[inline]
-pub(super) fn normalize_ksym(k: u32) -> u32 {
-    if (0x41..=0x5a).contains(&k) {
-        k + 0x20
-    } else {
-        k
-    }
-}
-
-#[inline]
 pub(super) fn clean_mask(state: u16, numlock: u16, scroll: u16) -> u16 {
     let lock: u16 = ModMask::LOCK.into();
     // The Scroll Lock column arrives from the modifier map; when the key is

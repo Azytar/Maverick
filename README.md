@@ -217,10 +217,14 @@ Key defaults: `view_count = 9` (max 9), `column_width = 0.6`, `gaps_inner = 4`,
 `border_width`.
 
 At startup Maverick falls back to compiled defaults for malformed TOML.
-A failed reload keeps the current configuration. Declaring `[[keybindings]]`
-or `[[rules]]` replaces that entire list. To keep the other shortcuts when
-editing a binding, uncomment the full keybinding section in the sample.
-Validate your changes with `maverick --check-config`.
+A failed reload keeps the current configuration. By default, declaring
+`[[keybindings]]` or `[[rules]]` replaces the respective list. Set
+`inherit_keybindings = true` under `[general]` to keep the other shortcuts.
+
+For laptop keys, use `xev -event keyboard` to identify the symbol your keyboard
+sends. Copy only the bindings you want from [media-keys.toml](config/media-keys.toml).
+Use `repeat = false` for toggles and `repeat_interval_ms = 100` for adjustments.
+Verify with `maverick --check-config` and apply with `maverick reload`.
 
 The commented sample in [config/config.toml](config/config.toml) covers the
 wider vocabulary without enabling it. See

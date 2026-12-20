@@ -411,3 +411,57 @@ fn withdrawn_wm_take_focus_is_not_offered() -> TestResult<()> {
     );
     Ok(())
 }
+
+#[test]
+#[ignore = "requires Xvfb and a release Maverick binary"]
+fn a_held_key_repeats_only_when_requested_and_release_rearms_it() -> TestResult<()> {
+    use x11rb::protocol::xproto::{KEY_PRESS_EVENT, KEY_RELEASE_EVENT};
+    use x11rb::protocol::xtest::ConnectionExt as _;
+
+    // Observe a harmless View change. Switch back externally during the hold
+    // so a repeated action is visible even though view:2 is idempotent.
+    let scenario = Scenario::start(
+        r#"
+[general]
+inherit_keybindings = true
+[[keybindings]]
+key = "a"
+action = "view:2"
+repeat = true
+[[keybindings]]
+key = "b"
+action = "view:2"
+repeat = false
+"#,
+    )?;
+    let connection = scenario.connection();
+    let wait_second = || {
+        scenario.wait("shortcut selects View 2", |_| {
+            Ok((scenario.desktop()? == Some(1)).then_some(()))
+        })
+    };
+    for (key, repeats) in [(b'a', true), (b'b', false)] {
+        let sym = u32::from(key);
+        let code = client::keycode_for_keysym(connection, sym)?;
+        scenario.switch_view(1)?;
+        connection
+            .xtest_fake_input(KEY_PRESS_EVENT, code, 0, x11rb::NONE, 0, 0, 0)?
+            .check()?;
+        wait_second()?;
+        scenario.switch_view(1)?;
+        if repeats {
+            wait_second()?;
+        } else {
+            std::thread::sleep(Duration::from_millis(1200));
+            assert_eq!(scenario.desktop()?, Some(0), "the held key fired twice");
+        }
+        connection
+            .xtest_fake_input(KEY_RELEASE_EVENT, code, 0, x11rb::NONE, 0, 0, 0)?
+            .check()?;
+        if !repeats {
+            scenario.chord(&[sym])?;
+            wait_second()?;
+        }
+    }
+    Ok(())
+}
