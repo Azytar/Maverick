@@ -81,6 +81,7 @@ use crate::types::*;
 use keymap::{clean_mask, fetch_keyboard_state, normalize_ksym, XkbKeyboardMap};
 
 mod actions;
+mod autostart;
 mod lifecycle;
 pub use lifecycle::request_lifecycle;
 mod events;
@@ -168,6 +169,7 @@ fn wait_timeout(
 /// `_NET_SUPPORTED` advertise EWMH; `RandR` monitors drive `workarea`; XKB +
 /// core `MappingNotify` drive keymap refresh.
 pub struct WindowManager {
+    managed: autostart::Managed,
     restart_snapshot: Option<restart::Handoff>,
     /// The one X connection, shared by every part of the WM. It is an
     /// `XCBConnection` (not `RustConnection`) because it is the *same*
@@ -673,6 +675,9 @@ impl WindowManager {
     /// reported and the local half runs regardless, and only the local half's
     /// own outcome — which cannot fail — is returned.
     pub fn shutdown(&mut self, why: ShutdownReason) -> Result<(), Box<dyn std::error::Error>> {
+        if !self.managed.stop_all() {
+            log::warn!("managed children still active at shutdown");
+        }
         // Cloned rather than borrowed so the connection borrow below does not
         // alias `self`: `teardown_x` needs `&mut self` for the client list, and
         // a borrow of `self.conn` would make those two borrows conflict even
@@ -825,10 +830,8 @@ impl WindowManager {
         // Send all requests before waiting, including focus timestamps.
         self.conn.flush()?;
 
-        // Block on X11 and the signal pipe. There is no frame deadline:
-        // no heartbeat, no timer, no frame loop. Every other bound the
-        // loop owns lives in `wait_timeout` — never sleep past a pending
-        // keyboard refresh or the shutdown deadline.
+        // The managed-child wait adds only pending stop descriptors and their
+        // deadlines to the regular X11, signal and keyboard wait.
         let fd = self.conn.as_raw_fd();
         // Reply reads during reconciliation/publication can move events from
         // the socket into x11rb's queue. FD readiness no longer sees those.
@@ -846,12 +849,18 @@ impl WindowManager {
 
         if timeout != Some(std::time::Duration::ZERO) {
             let wait_trace = trace::Span::new("wait");
-            maverick_sys::wait_readable_fds_with_signals(&[fd], timeout);
+            self.managed.wait_for_events(fd, timeout);
             drop(wait_trace);
             // Drain for anything that arrived while we were blocked.
             while let Some((ev, sequence)) = self.conn.poll_for_event_with_sequence()? {
                 self.dispatch(ev, sequence)?;
             }
+        }
+
+        if self.shutdown_deadline.is_none() {
+            self.managed.on_wake(&self.engine.cfg.managed);
+        } else {
+            self.managed.on_wake(&[]);
         }
 
         // One regrab per burst of keyboard-change notifications (see
@@ -1084,6 +1093,7 @@ impl WindowManager {
         let keymap = build_keymap(&engine.cfg);
 
         let mut wm = WindowManager {
+            managed: autostart::Managed::default(),
             restart_snapshot,
             conn,
             screen_num,
@@ -1162,13 +1172,14 @@ impl WindowManager {
         wm.update_workarea()?;
 
         wm.conn.flush()?;
-        // Bars and portals need the EWMH setup above. A re-exec keeps their
-        // processes alive even when the saved window layout could not be used.
+        // Publish EWMH before launching either list. Session commands survive
+        // a re-exec even when we cannot restore the window layout.
         if startup == Startup::Cold {
             for cmd in &wm.engine.cfg.autostart {
-                Self::spawn(cmd, "autostart");
+                autostart::spawn(cmd, "autostart");
             }
         }
+        wm.managed.reconcile(&wm.engine.cfg.managed);
         log::info!("maverick ready");
         Ok(wm)
     }

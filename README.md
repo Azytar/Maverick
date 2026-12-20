@@ -137,6 +137,23 @@ for changes to scripts and existing installations.
 
 Keep a way back to another session while Maverick is in preview.
 
+### Autostart
+
+Put programs that should survive a restart in `commands`. Use `managed`
+for foreground helpers you want Maverick to restart, such as a panel.
+
+```toml
+[autostart]
+commands = [["picom"]]
+managed = [["polybar", "main"]]
+```
+
+Here `maverick restart` keeps Picom running and replaces Polybar.
+`maverick reload` keeps both running if the entries are unchanged.
+Removing a managed entry stops that child. See the
+[autostart guide](docs/configuration.md#autostart) before moving programs
+between lists.
+
 ## Controls
 
 `Super` is Mod4, normally the Windows key. The compiled defaults:

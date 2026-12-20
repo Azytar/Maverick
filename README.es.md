@@ -142,6 +142,26 @@ explica qué cambia para los scripts y las instalaciones anteriores.
 Conserva una forma de volver a otra sesión mientras Maverick está en vista
 previa.
 
+### Inicio automático
+
+Pon en `commands` los programas que quieres conservar al reiniciar Maverick.
+Usa `managed` para programas que se ejecutan en primer plano y que quieres
+reiniciar junto con el gestor, como una barra.
+
+```toml
+[autostart]
+commands = [["picom"]]
+managed = [["polybar", "main"]]
+```
+
+En este ejemplo, `maverick restart` mantiene Picom en marcha y reinicia
+Polybar. Si las entradas siguen iguales, `maverick reload` conserva los dos
+procesos. Al quitar una entrada de `managed` y recargar, Maverick detiene
+ese proceso. Primero le envía `SIGTERM` y, si sigue activo dos segundos
+después, `SIGKILL`. Usa `commands` para programas con trabajo sin guardar.
+Consulta la [guía de inicio automático](docs/configuration.md#autostart)
+antes de mover un programa entre listas.
+
 ## Controles
 
 `Super` es Mod4, normalmente la tecla Windows. Valores por defecto compilados:

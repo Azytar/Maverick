@@ -28,8 +28,8 @@ use crate::types::{Action, Dir, RibbonAlignment};
 /// optional TOML overlay via [`load_config`].
 ///
 /// This is the owned value passed to `Engine::new` and replaced wholesale on
-/// reload; every other consumer borrows it. The three list fields (`keybinds`,
-/// `rules`, `autostart`) are the exception to the field-level overlay: a user
+/// reload; every other consumer borrows it. The lists (`keybinds`, `rules`,
+/// `autostart` and `managed`) are the exception to the field-level overlay: a user
 /// file that declares any of them replaces the compiled list outright, so a
 /// user keymap starts from scratch instead of layering on top of this one.
 /// Every scalar is a pixel count, a fraction of the workarea, or an enum-like
@@ -100,10 +100,10 @@ pub struct Cfg {
     pub keybinds: Vec<(u16, u32, Action)>,
     pub rules: Vec<Rule>,
 
-    /// Programs launched once the WM is ready. Compositor, bar, wallpaper,
-    /// portals — maverick doesn't orchestrate any external tool specially,
-    /// they're all just autostart entries.
+    /// Commands launched only on a fresh start. Their lifetime is independent.
     pub autostart: Vec<Vec<String>>,
+    /// Foreground children whose lifetime follows the WM. Identity is full argv.
+    pub managed: Vec<Vec<String>>,
 
     /// Global policy for the client's map-time `_NET_WM_STATE`. When `false`
     /// (the default), every newly managed window's `_NET_WM_STATE_MAXIMIZED_*`
@@ -174,6 +174,7 @@ impl Default for Cfg {
             keybinds: vec![],
             rules: vec![],
             autostart: vec![],
+            managed: vec![],
             honor_initial_state: false,
         }
     }
@@ -430,6 +431,7 @@ mod rule_tests {
         let cfg = compiled_config();
         assert!(cfg.rules.is_empty());
         assert!(cfg.autostart.is_empty());
+        assert!(cfg.managed.is_empty());
     }
 
     #[test]

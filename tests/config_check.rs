@@ -91,16 +91,20 @@ fn checker_exit_codes_and_diagnostics_follow_the_loader_policy() {
 fn checker_does_not_run_autostart_or_spawn_bindings() {
     let fixture = Fixture::new();
     let autostart_marker = fixture.0.join("autostart-ran");
+    let managed_marker = fixture.0.join("managed-ran");
     let spawn_marker = fixture.0.join("spawn-ran");
     let path = fixture.write(&format!(
         "[autostart]\ncommands = [[\"touch\", \"{}\"]]\n\
+         managed = [[\"touch\", \"{}\"]]\n\
          [[keybindings]]\nkey = \"Super+a\"\naction = \"spawn:touch {}\"\n",
         autostart_marker.display(),
+        managed_marker.display(),
         spawn_marker.display()
     ));
     let output = fixture.check(&path);
     assert!(output.status.success(), "{output:?}");
     assert!(!autostart_marker.exists());
+    assert!(!managed_marker.exists());
     assert!(!spawn_marker.exists());
     assert!(String::from_utf8_lossy(&output.stdout).contains("config OK"));
 }
