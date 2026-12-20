@@ -62,8 +62,7 @@ MGDTITLE=wa-tile "$BIN_DIR/mgdwin" >/dev/null 2>&1 &
 mav_track "$!" || true
 i=0
 while [ $i -lt 50 ] && [ "$(win_count "$DISP")" -lt 1 ]; do sleep 0.1; i=$((i+1)); done
-GY="$(DISPLAY="$DISP" "$MAVERICK_CTL" query tree 2>/dev/null \
-    | python3 -c "import sys,json;d=json.load(sys.stdin);print(d['monitors'][0]['workspaces'][0]['columns'][0]['windows'][0]['geom'][1])" 2>/dev/null)"
+GY="$(DISPLAY="$DISP" xdotool getwindowgeometry --shell "$(managed_ids "$DISP" | head -1)" | sed -n 's/^Y=//p')"
 if [ "${GY:-}" = "38" ]; then
     ok "tiled window respects the strut (y=38)"
 else

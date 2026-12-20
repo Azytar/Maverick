@@ -1125,11 +1125,10 @@ mod tests {
             .collect();
         parts.sort();
         parts.push(format!(
-            "monitors={:?} sel={} running={} status={:?} transients={:?} focus={:?} pending={:?}",
+            "monitors={:?} sel={} running={} transients={:?} focus={:?} pending={:?}",
             state.monitors,
             state.sel_mon,
             state.running,
-            state.status,
             state.pending_transients,
             state.x11_input_focus,
             state.pending_focus,

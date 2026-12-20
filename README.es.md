@@ -56,9 +56,8 @@ barra, el lanzador y las notificaciones son componentes independientes.
   posee XCB, descubrimiento de monitores RandR, struts de docks,
   `_NET_WM_STATE`, listas de clientes y traspaso de foco/reinicio. No hay
   backend Wayland.
-- **Minimal por defecto.** La compilación por defecto no tiene servidor de
-  control. La feature `control-ipc` lo habilita; `maverickctl` es un cliente
-  independiente que nunca enlaza el gestor ni abre una pantalla X.
+- **Un solo ejecutable.** Usa `maverick reload` o `maverick restart` desde
+  una terminal en la misma pantalla X que el gestor de ventanas.
 
 Maverick es un gestor de ventanas, no un entorno de escritorio. La composición,
 los paneles, lanzadores, notificaciones y fondos son programas ajenos; Maverick
@@ -89,16 +88,7 @@ Ejecuta el instalador guiado desde el código fuente con tu usuario habitual:
 ```bash
 git clone --branch develop https://github.com/Azytar/Maverick.git
 cd Maverick
-./installer/install.sh --minimal
-```
-
-**Minimal** (por defecto en instalaciones nuevas) compila e instala
-`maverick` sin IPC de control. Para habilitar el socket de control e instalar
-el cliente independiente `maverickctl` en su revisión fijada, elige
-**With Control**:
-
-```bash
-./installer/install.sh --with-control
+./installer/install.sh
 ```
 
 El instalador comprueba los requisitos de compilación, incluidos Cargo y el
@@ -107,11 +97,10 @@ defecto con permisos de usuario. Puedes conservar tu configuración y decidir
 si añades el directorio de instalación a `PATH`. La interfaz está disponible en
 inglés y español (`--lang en|es|auto`).
 
-Ambos modos instalan `share/xsessions/maverick.desktop` bajo el prefijo
+El instalador escribe `share/xsessions/maverick.desktop` bajo el prefijo
 elegido. Usa `--xsessions-dir DIR` si tu gestor de pantalla lee otro directorio
-en el que puedes escribir. El instalador verifica el perfil de compilación,
-ejecuta `maverick --version` y comprueba la ayuda del cliente en modo
-With Control.
+en el que puedas escribir. Comprueba el binario instalado con
+`maverick --version` y `maverick --help`.
 
 Consulta la [guía del instalador](installer/README.md) para ver todas las
 opciones, las rutas y los pasos de desinstalación.
@@ -133,10 +122,22 @@ maverick --check-config "${XDG_CONFIG_HOME:-$HOME/.config}/maverick/config.toml"
 ```
 
 En una sesión de prueba, `--replace` solicita el relevo del gestor activo.
-Usa `--debug` o `--log-level <nivel>` para el registro y `--build-profile` para
-imprimir `minimal` o `control`. El reinicio conserva el layout vivo, los anchos
-de columna, la geometría flotante, el estado de restauración de fullscreen y la
-cámara.
+Usa `--debug` o `--log-level <nivel>` para el registro.
+
+### Recargar y reiniciar
+
+Ejecuta estos comandos dentro de la sesión X11 activa.
+
+```bash
+maverick reload    # Vuelve a leer la configuración, incluida la ruta de --config
+maverick restart   # Reinicia Maverick con los argumentos originales
+```
+
+El reinicio conserva la distribución de las ventanas, los anchos de columna,
+la geometría flotante, el estado de pantalla completa y la cámara. Si el
+comando termina con éxito, X11 ha aceptado la solicitud. El gestor la aplica
+de forma asíncrona. La [guía de migración](docs/migration-2.0.md#switching-from-maverickctl)
+explica qué cambia para los scripts y las instalaciones anteriores.
 
 Conserva una forma de volver a otra sesión mientras Maverick está en vista
 previa.
@@ -163,7 +164,10 @@ previa.
 | Consumir tile izquierda / derecha | `Super+Alt+H` / `L` |
 | Expulsar tile izquierda / derecha | `Super+Alt+Shift+H` / `L` |
 | Recentrar columna enfocada | `Super+T` |
-| Salir / reiniciar | `Super+Shift+Q` / `Super+Shift+R` |
+| Recargar la configuración | `Super+Ctrl+R` |
+| Reiniciar | `Super+Shift+R` o `Super+F5` |
+| Salir | `Super+Shift+Q` |
+| Enfocar el siguiente monitor / enviarle la ventana | `Super+Tab` / `Super+Shift+Tab` |
 | Overview alternar / entrar / siguiente / anterior | `Super+O` / `Super+E` / `Super+N` / `Super+Shift+O` |
 | Desplazamiento de página derecha / izquierda | `Super+]` / `[` |
 | Seleccionar View / enviar ventana a View | `Super+1..9` / `Super+Shift+1..9` |
@@ -175,9 +179,8 @@ Expel lo extrae a su propia columna; ninguno reescribe el ancho de una columna
 superviviente. Los atajos se resuelven con el layout XKB activo.
 
 `view_next`, `view_prev`, `view_create` y `view_remove` no tienen atajo por
-defecto. Puedes asignarlos en `[[keybindings]]` o enviar la acción correspondiente
-con `maverickctl msg` en una compilación con control. `maverickctl msg view NUM`
-selecciona una View existente por su posición, empezando en 1.
+defecto. Puedes asignarlos en `[[keybindings]]`. Para seleccionar una View
+por su posición, usa una acción como `view:3`. Las posiciones empiezan en 1.
 
 ## Configuración
 
@@ -200,10 +203,11 @@ Valores por defecto clave: `view_count = 9` (máximo 9), `column_width = 0.6`,
 `overview_zoom_min` sigue siendo alias de `overview_min_scale`, y `border_w` de
 `border_width`.
 
-Un TOML mal formado vuelve a los valores compilados; una entrada inválida se
-diagnostica y se ignora mientras el resto carga. `[[keybindings]]` y
-`[[rules]]` reemplazan las listas compiladas cuando se declaran. Valida con
-`maverick --check-config`.
+Si el TOML está mal formado al arrancar, Maverick usa los valores
+compilados. Si falla la recarga, conserva la configuración activa.
+`[[keybindings]]` y `[[rules]]` reemplazan sus listas completas. Para
+conservar los demás atajos al personalizar uno, descomenta toda la sección
+de atajos del ejemplo. Valida los cambios con `maverick --check-config`.
 
 El ejemplo comentado de [config/config.toml](config/config.toml) cubre el
 vocabulario más amplio sin habilitarlo. Consulta
@@ -217,19 +221,10 @@ autostart y portales de selección de archivos opcionales, y
 - [docs/layout.md](docs/layout.md) — Views, Scroll, STILLPOINT, Overview y clientes flotantes.
 - [docs/configuration.md](docs/configuration.md) — semántica de configuración.
 - [docs/migration-2.0.md](docs/migration-2.0.md) — migración desde Maverick 1.x.
-- [docs/control-operations.md](docs/control-operations.md) — protocolo de control (`control-ipc`).
-- [docs/sessions.md](docs/sessions.md) — sesiones anidadas y su límite de seguridad.
 - [docs/x11-input.md](docs/x11-input.md) — foco y entrada de juegos.
 - [docs/performance.md](docs/performance.md) — cómo medir el WM.
 - [docs/testing/native-suite.md](docs/testing/native-suite.md) y
   [docs/testing/legacy-inventory.md](docs/testing/legacy-inventory.md) — las suites de prueba.
-
-`maverickctl` (compilaciones con control) habla con una instancia en ejecución
-por su socket Unix privado: `maverickctl list`, `state`, `query tree`,
-`msg view 3`, `subscribe`, `reload`, `restart`, `quit`. La selección de
-instancia prefiere `--session`, luego `--name`, luego `$MAVERICK_INSTANCE`, luego
-la única instancia en la pantalla. `maverickctl session` gestiona sesiones
-gráficas anidadas completas; consulta [docs/sessions.md](docs/sessions.md).
 
 ## Desarrollo
 
@@ -239,7 +234,6 @@ cargo check --workspace --all-targets --all-features --locked
 cargo clippy --workspace --all-targets --all-features --locked -- -D warnings
 cargo test --workspace --locked
 cargo test -p maverick --all-targets --no-default-features --locked
-cargo test -p maverick --features control-ipc --all-targets --locked
 cargo doc --workspace --no-deps
 cargo xtask test all
 ```

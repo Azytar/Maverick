@@ -15,12 +15,7 @@
 //! caught by `cargo test` in a fraction of a second rather than only when some
 //! child happens to hang.
 //!
-//! The rule spans a boundary that is now a crate boundary. `maverick-sys` is
-//! linked into both binaries, but the waiting code lives in `maverickctl`,
-//! which is never linked into the `maverick` window manager and legitimately
-//! waits (`session exec --wait` is specified to block and report the status,
-//! and `maverickctl` never installs `SA_NOCLDWAIT`). The walked directories
-//! below therefore need no exemptions: `ALLOWED` is empty on purpose, and an
+//! The walked directories need no exemptions: `ALLOWED` is empty on purpose, and an
 //! entry may only ever be added with the reason waiting there is sound. Any
 //! crate gaining a `wait` in a path that reaches the WM is a violation, and a
 //! crate that reaches the WM without depending on `maverick-sys` cannot be
@@ -75,9 +70,6 @@ const WM_SOURCE_DIRS: &[&str] = &[
 /// Paths permitted to wait, each with the reason it is sound.
 ///
 /// Deliberately empty: every directory the rule walks is linked into the
-/// window manager, and none of that code may wait. The legitimately waiting
-/// code lives in `maverickctl`, which is never linked into `maverick` and
-/// therefore never walked.
 const ALLOWED: &[(&str, &str)] = &[];
 
 /// Strip `#[cfg(test)]` regions and line comments, returning the remaining
@@ -225,22 +217,13 @@ fn no_code_linked_into_the_window_manager_waits_on_a_child() {
     );
 }
 
-/// The detector itself has to be capable of failing, or the test above is a
-/// tautology. This re-runs the same needles against an adversarial source line
-/// and requires the scan to find it. If a
-/// future edit to `FORBIDDEN`, `scrubbed_source`, or the walk quietly stops
-/// matching, this fails while the rule test still passes.
 #[test]
 fn the_wait_detector_can_still_see_a_real_violation() {
-    let src = "child.wait();";
+    let src = "child.wait().unwrap();";
     let hits: Vec<&str> = FORBIDDEN
         .iter()
-        .filter(|(needle, _)| src.lines().any(|line| line.contains(needle)))
+        .filter(|(needle, _)| src.lines().any(|l| l.contains(needle)))
         .map(|(_, label)| *label)
         .collect();
-
-    assert!(
-        !hits.is_empty(),
-        "the detector did not recognize a known child wait call"
-    );
+    assert!(!hits.is_empty());
 }

@@ -30,7 +30,6 @@ enum TestGroup {
     Lifecycle,
     Input,
     Floating,
-    Ipc,
     Restart,
     All,
 }
@@ -45,7 +44,6 @@ impl TestGroup {
             Some("lifecycle") => Ok(Self::Lifecycle),
             Some("input") => Ok(Self::Input),
             Some("floating") => Ok(Self::Floating),
-            Some("ipc") => Ok(Self::Ipc),
             Some("restart") => Ok(Self::Restart),
             Some("all") => Ok(Self::All),
             Some(other) => Err(format!("unknown test group '{other}'")),
@@ -271,36 +269,6 @@ const TESTKIT_FLOATING: Step = Step {
     ],
 };
 
-const CONTROL_RELEASE: Step = Step {
-    label: "release build (control-ipc)",
-    program: "cargo",
-    args: &[
-        "build",
-        "--release",
-        "-p",
-        "maverick",
-        "--features",
-        "control-ipc",
-        "--locked",
-    ],
-};
-
-const TESTKIT_CONTROL: Step = Step {
-    label: "native control socket regressions",
-    program: "cargo",
-    args: &[
-        "test",
-        "-p",
-        "maverick-testkit",
-        "--test",
-        "control",
-        "--locked",
-        "--",
-        "--ignored",
-        "--test-threads=1",
-    ],
-};
-
 const TESTKIT_RESTART: Step = Step {
     label: "native restart and reload regressions",
     program: "cargo",
@@ -330,76 +298,8 @@ const TESTKIT_HARDENING: Step = Step {
     ],
 };
 
-const CLIENT_CHECK: Step = Step {
-    label: "independent client check",
-    program: "cargo",
-    args: &[
-        "check",
-        "--manifest-path",
-        "maverickctl/Cargo.toml",
-        "--workspace",
-        "--all-targets",
-        "--all-features",
-        "--locked",
-    ],
-};
-const CLIENT_FMT: Step = Step {
-    label: "independent client format",
-    program: "cargo",
-    args: &[
-        "fmt",
-        "--manifest-path",
-        "maverickctl/Cargo.toml",
-        "--all",
-        "--",
-        "--check",
-    ],
-};
-const CLIENT_CLIPPY: Step = Step {
-    label: "independent client clippy",
-    program: "cargo",
-    args: &[
-        "clippy",
-        "--manifest-path",
-        "maverickctl/Cargo.toml",
-        "--workspace",
-        "--all-targets",
-        "--all-features",
-        "--locked",
-        "--",
-        "-D",
-        "warnings",
-    ],
-};
-const CLIENT_TEST: Step = Step {
-    label: "independent client tests",
-    program: "cargo",
-    args: &[
-        "test",
-        "--manifest-path",
-        "maverickctl/Cargo.toml",
-        "--workspace",
-        "--all-targets",
-        "--all-features",
-        "--locked",
-    ],
-};
-const CLIENT_RELEASE: Step = Step {
-    label: "independent client release",
-    program: "cargo",
-    args: &[
-        "build",
-        "--release",
-        "--manifest-path",
-        "maverickctl/Cargo.toml",
-        "--target-dir",
-        "target",
-        "--locked",
-    ],
-};
-
-const MINIMAL_CLIPPY: Step = Step {
-    label: "isolated Minimal clippy",
+const NO_DEFAULT_CLIPPY: Step = Step {
+    label: "isolated no-default-features clippy",
     program: "cargo",
     args: &[
         "clippy",
@@ -413,8 +313,8 @@ const MINIMAL_CLIPPY: Step = Step {
         "warnings",
     ],
 };
-const MINIMAL_TEST: Step = Step {
-    label: "isolated Minimal tests",
+const NO_DEFAULT_TEST: Step = Step {
+    label: "isolated no-default-features tests",
     program: "cargo",
     args: &[
         "test",
@@ -425,33 +325,6 @@ const MINIMAL_TEST: Step = Step {
         "--locked",
     ],
 };
-const MINIMAL_API: Step = Step {
-    label: "Minimal control API exclusion",
-    program: "cargo",
-    args: &[
-        "test",
-        "-p",
-        "maverick-sys",
-        "--doc",
-        "--no-default-features",
-        "--locked",
-    ],
-};
-const MINIMAL_RELEASE: Step = Step {
-    label: "Minimal release build",
-    program: "cargo",
-    args: &[
-        "build",
-        "--release",
-        "-p",
-        "maverick",
-        "--no-default-features",
-        "--target-dir",
-        "target/minimal",
-        "--locked",
-    ],
-};
-
 const X11_STEPS: &[Step] = &[
     Step {
         label: "stacking startup contracts",
@@ -467,21 +340,6 @@ const X11_STEPS: &[Step] = &[
         label: "shell harness isolation",
         program: "python3",
         args: &["tests/harness-isolation.py"],
-    },
-    Step {
-        label: "session teardown",
-        program: "python3",
-        args: &["tests/session-teardown.py"],
-    },
-    Step {
-        label: "session teardown (exec client)",
-        program: "python3",
-        args: &["tests/session-teardown.py", "--exec-client"],
-    },
-    Step {
-        label: "session teardown (stale group)",
-        program: "python3",
-        args: &["tests/session-teardown.py", "--stale-group"],
     },
     Step {
         label: "live configuration reload",
@@ -545,8 +403,6 @@ const X11_STEPS: &[Step] = &[
             "tests/xvfb-input-hint.py",
             "--wm",
             "target/release/maverick",
-            "--ctl",
-            "target/release/maverickctl",
             "--sanitize",
         ],
     },
@@ -661,20 +517,6 @@ const FOCUS_X11_STEPS: &[Step] = &[
         args: &["tests/xvfb-floats.py", "--case", "urgency"],
     },
 ];
-
-const RELEASE: Step = Step {
-    label: "release build (control-ipc)",
-    program: "cargo",
-    args: &[
-        "build",
-        "--release",
-        "-p",
-        "maverick",
-        "--features",
-        "maverick/control-ipc",
-        "--locked",
-    ],
-};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Outcome {
@@ -835,10 +677,6 @@ impl Report {
 
     fn blocked(&mut self, label: impl Into<String>, detail: impl Into<String>) {
         self.push(label, Outcome::Blocked, Duration::ZERO, Some(detail.into()));
-    }
-
-    fn skipped(&mut self, label: impl Into<String>, detail: impl Into<String>) {
-        self.push(label, Outcome::Skipped, Duration::ZERO, Some(detail.into()));
     }
 
     fn not_run(&mut self, label: impl Into<String>, detail: impl Into<String>) {
@@ -1012,10 +850,6 @@ fn escape_json(text: &str) -> String {
     escaped
 }
 
-fn client_present() -> bool {
-    Path::new("maverickctl/Cargo.toml").is_file()
-}
-
 fn program_in_path(name: &str) -> bool {
     env::var_os("PATH")
         .map(|paths| env::split_paths(&paths).any(|directory| directory.join(name).is_file()))
@@ -1025,15 +859,7 @@ fn program_in_path(name: &str) -> bool {
 fn run_offline(report: &mut Report) {
     report.run_step(&TEST_ALL_FEATURES);
     report.run_step(&TEST_DEFAULT_FEATURES);
-    report.run_step(&MINIMAL_TEST);
-    if client_present() {
-        report.run_step(&CLIENT_TEST);
-    } else {
-        report.skipped(
-            "independent client tests",
-            "maverickctl checkout is absent; WM suites are unaffected",
-        );
-    }
+    report.run_step(&NO_DEFAULT_TEST);
 }
 
 fn require_xvfb(report: &mut Report) -> bool {
@@ -1145,21 +971,6 @@ fn run_restart(report: &mut Report) {
     report.run_step(&TESTKIT_RESTART);
 }
 
-fn run_ipc(report: &mut Report) {
-    if !require_xvfb(report) {
-        report.not_run("native control regressions", "Xvfb unavailable");
-        return;
-    }
-    if !report.run_step(&CONTROL_RELEASE) {
-        report.not_run(
-            "native control regressions",
-            "control-ipc release build failed",
-        );
-        return;
-    }
-    report.run_step(&TESTKIT_CONTROL);
-}
-
 fn run_bench(workload: Option<bench::Workload>) -> ExitCode {
     let mut report = Report::new();
     if !require_xvfb(&mut report) {
@@ -1230,7 +1041,6 @@ fn run_test_group(group: Option<TestGroup>) -> ExitCode {
         TestGroup::Lifecycle => run_lifecycle(&mut report),
         TestGroup::Input => run_input(&mut report),
         TestGroup::Floating => run_floating(&mut report),
-        TestGroup::Ipc => run_ipc(&mut report),
         TestGroup::Restart => run_restart(&mut report),
         TestGroup::All => {
             run_offline(&mut report);
@@ -1240,7 +1050,6 @@ fn run_test_group(group: Option<TestGroup>) -> ExitCode {
             run_lifecycle(&mut report);
             run_input(&mut report);
             run_floating(&mut report);
-            run_ipc(&mut report);
             run_restart(&mut report);
         }
     }
@@ -1306,56 +1115,19 @@ fn run() -> Result<ExitCode, String> {
             report.run_step(&CLIPPY_DEFAULT_FEATURES);
             report.run_step(&TEST_ALL_FEATURES);
             report.run_step(&TEST_DEFAULT_FEATURES);
-            report.run_step(&MINIMAL_CLIPPY);
-            report.run_step(&MINIMAL_TEST);
-            report.run_step(&MINIMAL_API);
-            if client_present() {
-                report.run_step(&CLIENT_FMT);
-                report.run_step(&CLIENT_CHECK);
-                report.run_step(&CLIENT_CLIPPY);
-                report.run_step(&CLIENT_TEST);
-            } else {
-                report.skipped(
-                    "independent client checks",
-                    "maverickctl checkout is absent",
-                );
-            }
+            report.run_step(&NO_DEFAULT_CLIPPY);
+            report.run_step(&NO_DEFAULT_TEST);
         }
         Task::Fmt => {
             report.run_step(&FMT);
-            if client_present() {
-                report.run_step(&CLIENT_FMT);
-            } else {
-                report.skipped(
-                    "independent client format",
-                    "maverickctl checkout is absent",
-                );
-            }
         }
         Task::Clippy => {
             report.run_step(&CLIPPY);
             report.run_step(&CLIPPY_DEFAULT_FEATURES);
-            report.run_step(&MINIMAL_CLIPPY);
-            if client_present() {
-                report.run_step(&CLIENT_CLIPPY);
-            } else {
-                report.skipped(
-                    "independent client clippy",
-                    "maverickctl checkout is absent",
-                );
-            }
+            report.run_step(&NO_DEFAULT_CLIPPY);
         }
         Task::Release => {
-            report.run_step(&MINIMAL_RELEASE);
-            report.run_step(&RELEASE);
-            if client_present() {
-                report.run_step(&CLIENT_RELEASE);
-            } else {
-                report.skipped(
-                    "independent client release",
-                    "maverickctl checkout is absent",
-                );
-            }
+            report.run_step(&RELEASE_DEFAULT);
         }
         Task::Test(_) | Task::Bench(_) | Task::X11 | Task::Help => unreachable!("handled above"),
     }
@@ -1372,7 +1144,7 @@ Usage:
 
 Tasks:
   check              Format, check, clippy and the offline test configurations
-  fmt                cargo fmt --check (workspace and maverickctl when present)
+  fmt                cargo fmt --check (workspace)
   clippy             Both feature configurations, warnings denied
   test [group]       Native test interface; group defaults to offline
   bench [workload]   Native latency/resource campaign (default: every workload)
@@ -1382,21 +1154,20 @@ Tasks:
   manifest [BINARY] [--features F] [--profile P] [--target T] [--linker L]
                      Emit the reproducible build manifest of a binary used in
                      a comparison (default target/release/maverick)
-  release            Build Minimal, default and control-ipc release binaries
+  release            Build the Maverick release binary
   x11                Legacy isolated X11 campaign (transitional equivalence)
   help               Show this help
 
 Test groups:
-  offline            Workspace all-features, default-features and Minimal tests
+  offline            Workspace all-features, default-features and no-default-features tests
   core               maverick-core, maverick-sys, maverick-toml, maverick-x11 (offline)
   x11                Xvfb laboratory + maverick-x11 protocol + native stacking
   regression         Native stacking matrix only
   lifecycle          Native WM shutdown and client-death scenarios
   input              Native input, focus and WM_HINTS scenarios
   floating           Native floating, transient, dock and presentation scenarios
-  ipc                Control socket protocol, limits, restart handoff and quit
   restart            Native restart/reload preservation and rejection contracts
-  all                offline + core + x11 + lifecycle + input + floating + ipc + restart
+  all                offline + core + x11 + lifecycle + input + floating + restart
                      (the X11 groups include the testkit hardening suite)
 
 Benchmark workloads:
@@ -1406,8 +1177,7 @@ Benchmark workloads:
   Window counts default to 1,10,50,100; MAVERICK_BENCH_COUNTS=...,250,500
   overrides them. Benchmarks are never part of `test all`.
 
-A missing Xvfb is reported BLOCKED and exits 2. A missing maverickctl is
-SKIPPED for the independent WM suites, never silently counted as a pass."
+A missing Xvfb is reported BLOCKED and exits 2."
     );
 }
 
@@ -1450,7 +1220,6 @@ mod tests {
             ("lifecycle", TestGroup::Lifecycle),
             ("input", TestGroup::Input),
             ("floating", TestGroup::Floating),
-            ("ipc", TestGroup::Ipc),
             ("restart", TestGroup::Restart),
             ("all", TestGroup::All),
         ] {

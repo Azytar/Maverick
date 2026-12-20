@@ -10,11 +10,9 @@ This file states the rules that are easy to break accidentally.
   `ViewId`, `ViewNavigator`, `Column`, `Client`, `Rect`. It has no X11, clock,
   filesystem or process access.
 - `src/backend/x11` is the X11 backend. `maverick-x11` owns the Xlib/XCB
-  bootstrap. `maverick-sys` is the OS boundary (signals, `poll`, identity,
-  control protocol). `maverick-toml` parses configuration. `xtask` and
-  `maverick-testkit` are development infrastructure.
-- `maverickctl` is an independent client with its own workspace and lockfile.
-  It never links the WM, `maverick-sys` or X11.
+  bootstrap. `maverick-sys` owns signals and polling. `maverick-toml` parses
+  configuration. `xtask` and `maverick-testkit` are development infrastructure.
+- The single `maverick` binary also sends the two X11 lifecycle requests.
 
 ## Invariants
 
@@ -52,7 +50,6 @@ cargo check --workspace --all-targets --all-features --locked
 cargo clippy --workspace --all-targets --all-features --locked -- -D warnings
 cargo test --workspace --locked
 cargo test -p maverick --all-targets --no-default-features --locked
-cargo test -p maverick --features control-ipc --all-targets --locked
 cargo doc --workspace --no-deps
 cargo xtask test all
 ```
@@ -77,8 +74,8 @@ in `tests/` are transitional and must not be retired without verified parity.
 
 - Treat FFI, raw pointers, lifetimes, alignment and buffer bounds as
   correctness-critical; keep unsafe regions small and auditable.
-- The control socket is private (`0700` directory, `0600` socket) and
-  peer-checked with `SO_PEERCRED`. Preserve that boundary.
+- Clients with X display access can request reload or restart. Accept only
+  the two fixed lifecycle messages addressed to the WM check window.
 - The prefix is a hard boundary for the installer: no `sudo`, no writes outside
   it except the documented user configuration and `PATH` block.
 - Do not weaken EWMH/ICCCM error handling to silence a failure.

@@ -23,7 +23,7 @@
 //!   ordered `Vec<Effect>` for the backend to apply, never performed inline.
 //! - It returns at most one `Event` naming the domain fact it represents (see
 //!   `core::event`). A command knows its own event, never its consumers; the
-//!   backend, IPC hub, bars, hooks and tests all subscribe to the `Engine`'s
+//!   backend, bars, hooks and tests all subscribe to the `Engine`'s
 //!   `EventBus`.
 //!
 //! This is what makes the reducer testable at all: tests assert on the returned

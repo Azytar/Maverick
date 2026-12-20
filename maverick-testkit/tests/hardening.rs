@@ -9,30 +9,35 @@ use std::time::{Duration, Instant};
 
 use maverick_testkit::{Deadline, ProcessGuard};
 
-/// The direct children of `pid`, from procfs.
-fn children(pid: u32) -> Vec<u32> {
-    let path = format!("/proc/{pid}/task/{pid}/children");
-    std::fs::read_to_string(path)
-        .unwrap_or_default()
-        .split_whitespace()
-        .filter_map(|value| value.parse().ok())
-        .collect()
-}
-
 fn alive(pid: u32) -> bool {
     Path::new(&format!("/proc/{pid}")).exists()
 }
 
 #[test]
 fn descendants_in_the_owned_group_are_terminated() {
+    // Ask the fixture for its own child PID. The kernel only exposes
+    // /proc/<pid>/task/<pid>/children with CONFIG_CHECKPOINT_RESTORE.
+    // Let the shell reap its own child when the group receives SIGTERM.
+    // A container's PID 1 may leave orphaned processes as zombies.
+    let directory = tempfile::tempdir().unwrap();
+    let pid_file = directory.path().join("child.pid");
     let mut command = Command::new("sh");
-    command.args(["-c", "sleep 30 & wait"]);
+    command
+        .args([
+            "-c",
+            r#"trap 'wait; exit' TERM; sleep 30 & echo "$!" > "$1"; wait"#,
+            "fixture",
+        ])
+        .arg(&pid_file);
     let mut guard = ProcessGuard::spawn("shell-with-child", &mut command).unwrap();
-    let shell = guard.id();
     let deadline = Deadline::new(Duration::from_secs(5));
     let child = deadline
         .poll("shell forks its child", || {
-            Ok::<_, ()>(children(shell).into_iter().next())
+            Ok::<_, ()>(
+                std::fs::read_to_string(&pid_file)
+                    .ok()
+                    .and_then(|value| value.trim().parse::<u32>().ok()),
+            )
         })
         .unwrap();
     assert!(alive(child), "descendant {child} did not start");
@@ -41,8 +46,7 @@ fn descendants_in_the_owned_group_are_terminated() {
         .terminate(Deadline::new(Duration::from_secs(2)))
         .unwrap();
 
-    // The group signal reaches the descendant too, but it may be reaped by
-    // init a moment later; poll instead of assuming an instant disappearance.
+    // The shell does not forward the signal. The group must stop both processes.
     Deadline::new(Duration::from_secs(5))
         .poll("descendant is gone", || {
             Ok::<_, ()>((!alive(child)).then_some(()))

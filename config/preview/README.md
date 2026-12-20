@@ -7,18 +7,10 @@ cannot drift from the shipped defaults.
 
 ## Candidate
 
-Release binary built from `engineering/spatial-coherence` with control IPC:
-
-```text
-target/preview/maverick-preview
-sha256 58629b34e36b2080017a6be40cea6bca3fcc45351f4f84e0adc7f31c4568becc
-profile: control
-```
-
-Rebuild it with:
+Build the candidate from `develop`.
 
 ```sh
-cargo build --release --features control-ipc --locked
+cargo build --release --locked
 mkdir -p target/preview
 cp target/release/maverick target/preview/maverick-preview
 sha256sum target/preview/maverick-preview

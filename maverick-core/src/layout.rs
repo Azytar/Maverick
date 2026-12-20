@@ -200,7 +200,7 @@ pub fn effective_gaps(ws: &Workspace, cfg: &LayoutConfig) -> (i32, i32) {
 /// This is the Scroll (column-ribbon) layout's *only* entry point, and it
 /// consumes exactly one View: the active one, resolved through that monitor's
 /// `ViewNavigator`. It therefore knows nothing about the navigator's navigation,
-/// `origin`, creation or removal, IPC, or keybindings, and it never mutates
+/// `origin`, creation or removal or keybindings, and it never mutates
 /// View membership — it reads `columns` and `floats` and returns geometry.
 /// Floating clients are excluded from tiled input because they live in `floats`
 /// rather than in `columns`, which is the whole reason that split exists.

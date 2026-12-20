@@ -7,7 +7,6 @@ members = [
     "maverick-testkit",
     "xtask",
 ]
-exclude = ["maverickctl"]
 default-members = ["."]
 resolver = "2"
 
@@ -56,21 +55,16 @@ maverick-x11.workspace = true
 # `allow-unsafe-code` is set in `maverick-x11`, the only crate that names
 # `xcb_ffi`; cargo unifies the feature across the graph.
 x11rb = { version = "0.13", default-features = false, features = [
-    "randr", "shape", "xkb", "composite", "render", "damage", "cursor", "xtest",
+    "randr", "shape", "xkb", "composite", "render", "damage", "cursor",
 ] }
 
 [dev-dependencies]
-maverick-sys = { workspace = true, features = ["json"] }
-# Test builds exercise `Effect::PublishIpcState` under `cfg(test)` in this
-# crate, so the vocabulary crate must expose it too; feature unification keeps
-# it out of non-test builds without `control-ipc`.
 maverick-core = { workspace = true, features = ["test-support"] }
 proptest.workspace = true
 tempfile.workspace = true
 
 [features]
 default = []
-control-ipc = ["maverick-sys/control-ipc"]
 # Research-only X11 and semantic work counters. Enables the request wrapper in
 # `maverick-x11` and the aggregation in `src/backend/x11/work.rs`; a normal build
 # has neither.

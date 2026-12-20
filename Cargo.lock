@@ -134,9 +134,7 @@ name = "maverick-sys"
 version = "2.0.0-rc.1"
 dependencies = [
  "libc",
- "proptest",
  "rustix",
- "tempfile",
 ]
 
 [[package]]

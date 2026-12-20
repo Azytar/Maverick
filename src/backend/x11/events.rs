@@ -288,7 +288,6 @@ impl WindowManager {
     pub(super) fn on_configure_notify(
         &mut self,
         e: ConfigureNotifyEvent,
-        #[cfg(feature = "control-ipc")] sequence: u64,
     ) -> Result<(), Box<dyn std::error::Error>> {
         if e.window == self.root {
             self.handle_monitor_change()?;
@@ -322,19 +321,6 @@ impl WindowManager {
         if e.event == self.root {
             let reported = Rect::new(e.x as i32, e.y as i32, e.width as u32, e.height as u32);
             let reported_bw = e.border_width as u32;
-            #[cfg(feature = "control-ipc")]
-            if let Some(instance) = self.window_instance(e.window) {
-                let geometry = maverick_sys::Geometry {
-                    x: i32::from(e.x),
-                    y: i32::from(e.y),
-                    width: u32::from(e.width),
-                    height: u32::from(e.height),
-                    border_width: reported_bw,
-                };
-                self.server_geometry
-                    .insert(e.window, (instance.incarnation, sequence, geometry));
-                self.operation_history.observe(instance, sequence, geometry);
-            }
             // Observability-only: mirror the *real* geometry X11 reported back.
             // Never read for layout/focus/overlay decisions.
             let model = if let Some(c) = self.engine.state.clients.get_mut(&e.window) {
@@ -575,10 +561,7 @@ impl WindowManager {
     pub(super) fn on_property(
         &mut self,
         e: PropertyNotifyEvent,
-        sequence: u64,
     ) -> Result<(), Box<dyn std::error::Error>> {
-        #[cfg(not(feature = "control-ipc"))]
-        let _ = sequence;
         if e.window == self.check_win && e.atom == self.atoms.maverick_timestamp {
             trace!(
                 "focus_clock",
@@ -598,22 +581,12 @@ impl WindowManager {
             }
             return Ok(());
         }
-        if e.window == self.root && e.atom == u32::from(AtomEnum::WM_NAME) {
-            self.update_status()?;
-            return Ok(());
-        }
         // `WM_PROTOCOLS` changed (or was cleared): drop the cached list so the
         // next `has_protocol` re-reads it. Before the DELETE guard, since a
         // removed property is a change too.
         if e.atom == self.atoms.wm_protocols {
             self.protocols.borrow_mut().remove(&e.window);
             return Ok(());
-        }
-        #[cfg(feature = "control-ipc")]
-        if e.atom == self.atoms.net_wm_desktop && e.state == Property::NEW_VALUE {
-            if let Some(instance) = self.window_instance(e.window) {
-                self.operation_history.observe_view_move(instance, sequence);
-            }
         }
         // A dock changing (or clearing) its strut updates its reservation. This
         // fires for unmanaged windows too, so handle it before the DELETE guard
@@ -711,6 +684,14 @@ impl WindowManager {
         &mut self,
         e: ClientMessageEvent,
     ) -> Result<(), Box<dyn std::error::Error>> {
+        if e.type_ == self.atoms.maverick_lifecycle {
+            if e.window == self.check_win && e.format == 32 && self.shutdown_deadline.is_none() {
+                if let Some(action) = lifecycle::decode(e.data.as_data32()) {
+                    self.do_action(action)?;
+                }
+            }
+            return Ok(());
+        }
         if e.type_ == self.atoms.net_wm_state {
             let data = e.data.as_data32();
             let action = data[0];
@@ -826,8 +807,6 @@ impl WindowManager {
                 }
                 if changed {
                     self.write_net_wm_state(e.window);
-                    #[cfg(feature = "control-ipc")]
-                    self.publish_state();
                 }
             }
         } else if e.type_ == self.atoms.net_current_desktop {
@@ -1004,7 +983,6 @@ impl WindowManager {
     pub(super) fn on_focus_in(
         &mut self,
         e: FocusInEvent,
-        _sequence: u64,
     ) -> Result<(), Box<dyn std::error::Error>> {
         if e.mode != NotifyMode::NORMAL {
             return Ok(());
@@ -1012,9 +990,6 @@ impl WindowManager {
         if e.detail == NotifyDetail::INFERIOR || e.detail == NotifyDetail::POINTER {
             return Ok(());
         }
-        #[cfg(feature = "control-ipc")]
-        self.operation_history
-            .observe_focus(e.event, self.window_instance(e.event), _sequence);
         let logical = self.engine.state.monitors[self.engine.state.sel_mon].focused;
         if logical != Some(e.event) {
             // A queued notification can precede a newer selection or a client

@@ -185,12 +185,12 @@ mod tests {
             "--profile",
             "dev",
             "--features",
-            "control-ipc",
+            "work-accounting",
         ]))
         .unwrap();
         assert_eq!(named.binary.to_string_lossy(), "target/debug/maverick");
         assert_eq!(named.profile.as_deref(), Some("dev"));
-        assert_eq!(named.features.as_deref(), Some("control-ipc"));
+        assert_eq!(named.features.as_deref(), Some("work-accounting"));
     }
 
     #[test]

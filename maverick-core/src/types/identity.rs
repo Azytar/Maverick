@@ -50,7 +50,7 @@ impl ViewId {
     pub const fn new(raw: u32) -> Self {
         ViewId(raw)
     }
-    /// The raw value. Only for diagnostics, tests and the config/IPC boundary.
+    /// The raw value. Only for diagnostics, tests and the config boundary.
     pub const fn get(self) -> u32 {
         self.0
     }

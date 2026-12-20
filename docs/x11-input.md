@@ -156,4 +156,4 @@ Repeated identical chords are rate-limited. Discrete actions keep a short
 window so a held key cannot toggle the same state many times; continuous
 adjustments (resize, scroll, navigation) are exempt because consecutive steps
 are the intended use. XTEST-driven tests exercise the same path as a physical
-key; an IPC-driven test does not, and cannot replace it.
+key; a direct action invocation does not, and cannot replace it.

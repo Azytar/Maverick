@@ -61,7 +61,7 @@ projected width is exactly its stored weight.
   applies to Scroll, and leaves Overview, fullscreen and View-switch camera
   paths unchanged.
 - `page_snap` scrolls the camera one screen-width at a time.
-- `grow_col` resizes the focused column by pixels; `maverickctl resize`
+- `grow_col` resizes the focused column by pixels. `grow_col_pct`
   addresses the same operation as a percentage of the workarea width. Resizing
   is ignored while the target column or focused window is fullscreen; leaving
   fullscreen preserves the previous width. Input that cannot change the width

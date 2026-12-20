@@ -59,12 +59,6 @@ pub struct Atoms {
     pub net_close_window: u32,
     pub net_frame_extents: u32,
     pub net_wm_bypass_compositor: u32,
-    /// `_NET_WM_PID`: set by the client (EWMH makes writing it the client's
-    /// obligation), read here to tie a window to its process. Read-only for the
-    /// WM, so it is deliberately not in `supported_list` — advertising an atom
-    /// only tells clients the WM *honours* it, and there is no WM behaviour
-    /// behind this one beyond reporting the value back over IPC.
-    pub net_wm_pid: u32,
 
     // Maverick-private persistence atoms (across `--replace` / restart).
     // `_MAVERICK_FLOAT` is 1 when the window was floating, `_MAVERICK_GEOM`
@@ -72,8 +66,8 @@ pub struct Atoms {
     // existing window tree returns windows to exactly where they were.
     pub maverick_float: u32,
     pub maverick_geom: u32,
-    #[cfg(feature = "control-ipc")]
-    pub maverick_incarnation: u32,
+    /// Reload and restart requests sent to the EWMH check window.
+    pub maverick_lifecycle: u32,
     /// One-shot layout handoff consumed only by the same process after exec.
     pub maverick_restart: u32,
     pub maverick_timestamp: u32,
@@ -136,12 +130,10 @@ impl Atoms {
         let r_net_close = intern!("_NET_CLOSE_WINDOW")?;
         let r_net_frame_ext = intern!("_NET_FRAME_EXTENTS")?;
         let r_net_bypass_comp = intern!("_NET_WM_BYPASS_COMPOSITOR")?;
-        let r_net_wm_pid = intern!("_NET_WM_PID")?;
 
         let r_maverick_float = intern!("_MAVERICK_FLOAT")?;
         let r_maverick_geom = intern!("_MAVERICK_GEOM")?;
-        #[cfg(feature = "control-ipc")]
-        let r_maverick_incarnation = intern!("_MAVERICK_WINDOW_INCARNATION")?;
+        let lifecycle = intern!("_MAVERICK_LIFECYCLE_V1")?;
         let r_maverick_restart = intern!("_MAVERICK_RESTART")?;
 
         let r_utf8_string = intern!("UTF8_STRING")?;
@@ -185,11 +177,9 @@ impl Atoms {
             net_close_window: r_net_close.reply()?.atom,
             net_frame_extents: r_net_frame_ext.reply()?.atom,
             net_wm_bypass_compositor: r_net_bypass_comp.reply()?.atom,
-            net_wm_pid: r_net_wm_pid.reply()?.atom,
             maverick_float: r_maverick_float.reply()?.atom,
             maverick_geom: r_maverick_geom.reply()?.atom,
-            #[cfg(feature = "control-ipc")]
-            maverick_incarnation: r_maverick_incarnation.reply()?.atom,
+            maverick_lifecycle: lifecycle.reply()?.atom,
             maverick_restart: r_maverick_restart.reply()?.atom,
             maverick_timestamp: r_timestamp.reply()?.atom,
             utf8_string: r_utf8_string.reply()?.atom,

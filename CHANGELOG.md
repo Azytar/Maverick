@@ -21,13 +21,12 @@ version and date belong to the actually published revision. See
 
 ### Added
 
-- An optional isolated performance workload reports WM CPU/RSS and control
-  round trips, with existing runtime traces available for internal spans.
+- An optional isolated performance workload reports WM CPU/RSS and X11
+  activation request timings, with runtime traces available for internal spans.
   Documentation distinguishes those measurements from visible frame rate and
   application input latency.
-- `restore_layout`, bound to `Super+Shift+Escape` and available through
-  `maverickctl msg`, explicitly leaves fullscreen and both maximized axes while
-  preserving the underlying layout or floating placement. Repeated restoration
+- `restore_layout`, bound to `Super+Shift+Escape`, leaves fullscreen and both
+  maximized axes while preserving the underlying layout or floating placement. Repeated restoration
   on a normal window does no work. Normal fullscreen exit still restores the
   previous presentation, and subsequent client fullscreen requests remain valid.
 - `general.overview_scale` (`0.05`–`1.0`, default `0.76`): the scale Overview is
@@ -55,13 +54,12 @@ version and date belong to the actually published revision. See
 - `general.overview_min_scale` is the canonical name for the Overview entry
   scale floor. `general.overview_zoom_min` is still accepted as an alias; when
   both appear, the canonical key wins and a disagreement is diagnosed.
-- Control restart and quit commands cannot execute before their socket receipt
-  has been written; pending receipts never block the WM event loop.
-- Minimal builds omit the control listener, discovery records and control
-  threads. Enable `control-ipc` explicitly for the independent `maverickctl`
-  client; installation pins its source to an immutable commit and preserves
-  personal configuration and foreign clients when changing modes.
-- Super+Control+R reloads configuration without requiring remote control.
+- Maverick now builds and installs one binary. Run `maverick reload`
+  (`Super+Ctrl+R`) or `maverick restart` (`Super+Shift+R` or `Super+F5`)
+  on the target X display. These requests are asynchronous.
+- The sample TOML documents every rule field and all 45 explicit default
+  bindings, including `Super+T` for `center_focused_column`. Nine Views
+  add 18 automatic numeric bindings.
 - Pointer focus leaves the cursor in place even when automatic cursor warping
   is enabled; keyboard focus continues to warp to the selected window.
 - Column resize commands are ignored while the target column or focused window
@@ -86,9 +84,13 @@ version and date belong to the actually published revision. See
 
 ### Removed
 
+- The `control-ipc` feature, Unix socket, discovery records, JSON queries,
+  subscriptions, nested session tools and separate `maverickctl` installation.
+  Upgrades remove a legacy client only if it matches the installer's recorded
+  checksum and ownership checks. See the [migration guide](docs/migration-2.0.md#switching-from-maverickctl).
 - Accordion's focus-driven column widening (`accordion_boost`). The key is
   still recognized but ignored with a diagnostic; use explicit `grow_col` /
-  `grow_column_pct` or STILLPOINT instead.
+  `grow_col_pct` or STILLPOINT instead.
 - Viewport Zoom and its workspace fields `viewport_mode` and `page_zoom`.
   The restart handoff retains the old slots, writes settled defaults and
   validates and discards legacy values on read. Overview retains its own scale.
@@ -114,17 +116,12 @@ version and date belong to the actually published revision. See
 
 - Input eligibility regressions now use a native Xlib client instead of manual
   ctypes structure serialization, check real focus throughout each observation
-  interval, and cover a missing InputHint flag. Invalid query-tree JSON now fails
-  the shell test helper instead of appearing to be an empty desktop.
+  interval, and cover a missing InputHint flag.
 
 - X11 C probes reject empty stress runs and incomplete or malformed result
   streams. Fullscreen lifecycle checks also verify real focus and remap
   visibility; isolated property tests, sanitizers and deliberate faulty probes
   check that the test harness detects failures and reaps its own processes.
-- The control accept thread waits for socket readiness instead of checking
-  every 50 ms. Short `maverickctl` requests no longer inherit that polling delay,
-  and shutdown wakes an idle accept wait explicitly. Handler limits, peer
-  credential checks and error backoff remain in place.
 - `_NET_CLIENT_LIST_STACKING` follows the server's actual window order after
   restacking instead of publishing a separate approximation. Floating focus,
   fullscreen and dock changes refresh the stack without rewriting the unchanged
@@ -137,14 +134,7 @@ version and date belong to the actually published revision. See
   including after another window was inserted behind fullscreen. A column with
   no other row leaves focus and a manually positioned camera untouched instead
   of arranging and refocusing the same window.
-- Nested session shutdown also terminates programs launched with
-  `maverickctl exec` and their verified group members. Group records pair the leader PID with
-  its kernel start time; stale and legacy identities never authorise signals,
-  and live unverified groups are reported instead of silently claiming success.
-- Nested session shutdown distinguishes exited zombies from running processes.
-  WM/X-server identity checks remain strict, but unreaped children no longer
-  cause false shutdown failures or unnecessary grace-period waits.
-- Live View creation/removal refreshes `_NET_WORKAREA` with the desktop count
+- Reloading `view_count` and creating or removing Views update `_NET_WORKAREA` together with the desktop count
   and names. Root desktop metadata uses the largest live View count and publishes
   one physical workarea rectangle per desktop, rather than one per monitor.
 - Repeating an already-applied client maximize request no longer arranges
@@ -172,9 +162,8 @@ version and date belong to the actually published revision. See
   cursors. Missing or invalid themes and servers without Render fall back to a
   visible core arrow.
 - X11 shell tests use private runtime/configuration directories and refuse
-  occupied displays. Shared cleanup quits only its explicit test instance via
-  `maverickctl`, then uses registered PIDs with start-time checks as a bounded
-  fallback. Removed global process-name kills and deletion of inherited runtime
+  occupied displays. Cleanup checks registered PIDs and their start times
+  before signalling test processes. Removed global process-name kills and deletion of inherited runtime
   directories; command-substitution children remain tracked for cleanup.
 - Restart preserves the live View layout, column widths, floating geometry,
   fullscreen restore state, Overview, camera offsets and selection through a

@@ -325,12 +325,6 @@ pub struct Client {
     /// runtime — it is policy, not state, so it deliberately lives here rather
     /// than as another `WinFlags` bit.
     pub fullscreen_policy: FullscreenPolicy,
-    /// Client process id from `_NET_WM_PID`, captured at manage time. `None`
-    /// when the client never set it (not all toolkit setups do). Never used for
-    /// any WM decision — it is the window → process link that lets external
-    /// tools tie a window to `/proc/<pid>`, so it is read-only observability
-    /// like `last_desired`/`last_reported`.
-    pub pid: Option<u32>,
     /// True while the float's geometry was last claimed by the *client* (a
     /// `ConfigureRequest` this WM adopted verbatim).
     ///
@@ -387,7 +381,6 @@ impl Client {
             geometry_dirty: false,
             fs_snapshot: None,
             fullscreen_policy: FullscreenPolicy::Normal,
-            pid: None,
             float_client_authority: false,
             row_weight: 1.0,
         }

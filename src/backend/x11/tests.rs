@@ -840,13 +840,13 @@ fn keypress_state_separates_group_from_core_modifiers() {
 /// guard against is a deadline that is passed in but not applied: the window
 /// manager then looks bounded and hangs. The end-to-end consequence — a client
 /// that ignores `WM_DELETE_WINDOW` no longer hanging the window manager — is
-/// what `tests/session-suite.sh` section 14 covers with real processes.
+/// what `tests/xephyr-shutdown.sh` covers with real processes.
 mod wait_bounds {
     use super::super::wait_timeout;
     use std::time::{Duration, Instant};
 
     /// Nothing to do and no deadline: block until the X connection or the
-    /// control socket has something. This is what keeps an idle window manager
+    /// signal descriptor is readable. This is what keeps an idle window manager
     /// off the CPU, and it is also the value the shutdown bug let through
     /// unchanged.
     #[test]

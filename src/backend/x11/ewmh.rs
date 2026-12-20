@@ -242,26 +242,6 @@ impl WindowManager {
         Ok(())
     }
 
-    /// Read the root window's `WM_NAME` into `state.status`. External bars
-    /// (polybar, waybar, …) and `maverickctl state`/`subscribe` consume this
-    /// through IPC, so an external bar has a status source without having to
-    /// parse `xsetroot` output.
-    pub(super) fn update_status(&mut self) -> Result<(), Box<dyn std::error::Error>> {
-        let prop = self
-            .conn
-            .get_property(
-                false,
-                self.root,
-                AtomEnum::WM_NAME,
-                AtomEnum::STRING,
-                0,
-                256,
-            )?
-            .reply()?;
-        self.engine.state.status = String::from_utf8_lossy(&prop.value).into_owned();
-        Ok(())
-    }
-
     /// Drain the deferred `_NET_CLIENT_LIST` update. Set on manage/unmanage and
     /// flushed at settled boundaries in `run_once`, before it can wait.
     /// A call with no dirty state emits no requests.
@@ -366,8 +346,6 @@ impl WindowManager {
         let request_sequence = cookie.sequence_number();
         self.take_focus_pending = Some((win, request_sequence as u16));
         drop(cookie);
-        #[cfg(feature = "control-ipc")]
-        self.record_focus_request(win, request_sequence);
         trace!(
             "focus_offer_pending",
             "window={win:#x} sequence={}",

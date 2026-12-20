@@ -32,7 +32,6 @@ SCREEN_W=1920
 SCREEN_H=1080
 XEPHYR_DISPLAY=":99"
 MAVERICK_BIN="${MAVERICK_BIN:-./target/release/maverick}"
-MAVERICK_MSG="${MAVERICK_MSG:-./target/debug/maverickctl}"
 CONFIG="${CONFIG:-./tests/xephyr-config.toml}"
 LOG="$(mktemp -t maverick-xephyr.XXXXXX.log)"
 PASS=0

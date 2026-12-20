@@ -84,9 +84,4 @@ pub enum Effect {
     Restart,
     /// Reload the configured TOML through the backend.
     Reload,
-    /// Publish the current state snapshot to IPC subscribers.
-    ///
-    /// Always part of the vocabulary: whether a subscriber exists is an
-    /// application concern, and the core only states that the state changed.
-    PublishIpcState,
 }

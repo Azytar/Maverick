@@ -23,7 +23,7 @@
 //!   ordered `Vec<Effect>` for the backend to apply, never performed inline.
 //! - It returns at most one `Event` naming the domain fact it represents (see
 //!   `core::event`). A command knows its own event, never its consumers; the
-//!   backend, IPC hub, bars, hooks and tests all subscribe to the `Engine`'s
+//!   backend, bars, hooks and tests all subscribe to the `Engine`'s
 //!   `EventBus`.
 //!
 //! This is what makes the reducer testable at all: tests assert on the returned
@@ -1075,9 +1075,7 @@ impl Command for KillWindow {
 /// Toggle floating for `Some(win)`, or for the selected monitor's focused
 /// window when `None`.
 ///
-/// The single funnel for the `Mod4+F` keybinding, the IPC `togglefloat`
-/// action and `maverickctl window float <id>`, so the three channels cannot
-/// drift apart in topology, border, snapshot, policy or camera handling.
+/// Focused and targeted floating actions use the same transition.
 ///
 /// The targeted form resolves the window's *own* monitor instead of
 /// `sel_mon`, and skips the cross-monitor guard below: that guard exists
@@ -1960,8 +1958,7 @@ impl Command for GrowColumnForWindow {
         let Some(ws_i) = monitor.view_index(client.workspace) else {
             return CommandReport::new(Vec::new());
         };
-        // Only a currently materialized View can produce immediate server
-        // geometry evidence. Hidden Views are rejected by the IPC admission path.
+        // Only resize columns on the visible View.
         if monitor.active_index() != ws_i {
             return CommandReport::new(Vec::new());
         }

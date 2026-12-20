@@ -7,9 +7,9 @@
 #   C) lying client             (mgdwin lie, advertises but IGNORES delete ->
 #                               must exhaust the 3s SHUTDOWN_BUDGET then force-kill)
 #   D) kill during normal op     (SIGKILL a client while WM is live; WM must
-#                               survive and keep answering `maverickctl state`)
+#                               survive and keep answering `Maverick`)
 #
-# For each: `maverickctl quit` must return within SHUTDOWN_BUDGET(3s)+2s slack,
+# For each: `SIGTERM` must return within SHUTDOWN_BUDGET(3s)+2s slack,
 # and NO maverick process may remain afterwards.
 #
 # Run: bash tests/xephyr-shutdown.sh
@@ -55,7 +55,7 @@ run_shutdown() {
 
     local start_ts
     start_ts="$(date +%s%N)"
-    DISPLAY="$disp" "$MAVERICK_CTL" quit >/dev/null 2>&1
+    mav_owned "$mav" && kill -TERM "$mav" >/dev/null 2>&1
 
     local now elapsed
     now="$(date +%s%N)"
@@ -108,10 +108,10 @@ if alive "$mav"; then
 else
     bad "maverick DIED when a client was SIGKILLed"
 fi
-if DISPLAY="$disp" "$MAVERICK_CTL" state >/dev/null 2>&1; then
-    ok "maverickctl state still responds after client death"
+if DISPLAY="$disp" "$MAVERICK_BIN" reload >/dev/null 2>&1; then
+    ok "Maverick still responds after client death"
 else
-    bad "maverickctl state FAILED after client death"
+    bad "Maverick FAILED after client death"
 fi
 alive "$mav" && kill "$mav" 2>/dev/null
 

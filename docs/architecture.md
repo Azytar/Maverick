@@ -34,14 +34,11 @@ than inside it:
 
 - **`maverick-toml`** — a zero-dependency TOML-subset parser. Configuration is
   read at startup and on `reload`; it never influences a frame.
-- **`maverick-sys`** — the OS boundary: signals, `poll`, uid/gid, process-tree
-  signalling, instance identity, and the Unix-socket control protocol.
+- **`maverick-sys`** — the OS boundary: signals, terminal detachment and `poll`.
 
-**[`maverickctl`](https://github.com/Azytar/maverickctl)** has an independent
-workspace and lockfile. Its CLI, socket client, discovery and session
-orchestration depend on its own `maverick-protocol` crate, without linking the
-WM, X11 or `maverick-sys`. Minimal compiles no control listener, hub, identity
-registry or control threads. `control-ipc` explicitly enables those resources.
+`maverick reload` and `maverick restart` send a fixed `_MAVERICK_LIFECYCLE_V1`
+message to the current screen’s supporting WM window. The event loop validates
+the target, format and payload, then dispatches the same actions as the keymap.
 
 Configuration is data. It is validated, normalised, and reported on at load
 time (`src/userconfig.rs`), and it is never consulted to decide what a window's
@@ -100,7 +97,7 @@ that govern fullscreen *presentation* are the window manager's protocol surface:
   (`src/backend/x11/render.rs:1020`) — server-side window geometry, not a drawn
   effect, and it is dropped for fullscreen because there is no desktop behind
   the window to reveal.
-- The event loop blocks on X11 plus the control self-pipe with no frame
+- The event loop blocks on X11 plus the signal eventfd with no frame
   deadline, no heartbeat and no timer (`src/backend/x11/mod.rs:662`). An idle
   session costs no CPU.
 
@@ -173,7 +170,7 @@ therefore the only rect there is, with no second geometry model to disagree
 with it.
 
 **One loop, and it is idle.** The event loop drains the X queue, flushes the
-geometry it owes, and blocks on X11 plus the control self-pipe with no frame
+geometry it owes, and blocks on X11 plus the signal eventfd with no frame
 deadline. There is no heartbeat and no frame timer: an idle session costs no
 CPU.
 
@@ -181,18 +178,7 @@ CPU.
 `State`, `ViewNavigator`, `Camera`, layout and the command layer are deterministic
 functions of their inputs, which is why most of the test suite needs no display.
 
-**`maverick-sys` owns the OS boundary and nothing above it.** Signal
-disposition, `poll`, credentials and process-group signalling live in
-`maverick-sys/src/lib.rs`; the line-oriented control protocol server in
-`control.rs`; the instance identity record in `identity.rs`; the control hub's
-self-pipe in `hub.rs`; minimal JSON document helpers in `json.rs`. The crate
-holds no rendering, layout or X11-protocol concern, and session orchestration
-lives in `maverickctl`. Signal disposition stays on `libc` because rustix does
-not implement `sigaction`; the manifest records that reason at
-`maverick-sys/Cargo.toml:14-15`, and the claim is checkable in the dependency
-itself — `rustix-1.1.4/src/not_implemented.rs:72` is
-`not_implemented!(sigaction);`. The crate is pinned to that resolution in
-`Cargo.lock:290-292`.
+**`maverick-sys` owns the OS boundary and nothing above it.** It uses libc for `sigaction` and rustix for polling.
 
 **Configuration is data, not control flow.** A table Maverick has no field for
 — `[compositor]`, `[animations]` — is not parsed, and it is skipped without a
@@ -283,13 +269,13 @@ Recovery is deliberately one-directional and safe:
   backend; neither introduces a renderer trait or a selectable graphics backend.
 - **No Vulkan backend.** `maverick-vk` is not a member of the workspace, not a
   directory in the tree, and not named by any manifest. There is no
-  `compositor-vulkan` feature to select: `[features]` in `Cargo.toml:59-63` holds
-  exactly the two diagnostic trace features.
-- **No second layout.** `LayoutKind` (`maverick-core/src/types/action.rs`) has
-  exactly one variant, `Column`, and is kept as wire vocabulary for the IPC
-  `layout` field. There is no stored per-View layout and no Mosaic layout in
-  this tree; the ViewNavigator answers navigation independently of
-  `LayoutKind`, so adding one would not touch it.
+  `compositor-vulkan` feature to select.
+- **One layout.** `LayoutKind::Column` is the sole variant. The ViewNavigator
+  handles navigation independently of the layout.
+- **Lifecycle requests.** `maverick reload` and `maverick restart` check the
+  EWMH owner of the current X screen and send a fixed message to its check
+  window. The WM reuses the same actions as the keyboard shortcuts. Any client
+  with access to this display can send those requests.
 - **No feature that selects a backend.** A build has one shape. `cargo build`
   and `cargo build --no-default-features` compile the same code, and the
   installer's `--no-default-features` and `--with-compositor` spellings are
