@@ -1822,31 +1822,54 @@ mod unit_tests {
         assert!(engine.state.running, "the core must not flip `running`");
     }
 
-    // A command publishes its own domain event exactly once per mutation; it
-    // never names its consumers, and handlers are called outside the borrow of
-    // `State`, so a handler sees the post-command state.
     #[test]
     fn test_event_bus_notifies_subscribers() {
         use crate::core::commands::CenterFocusedColumn;
-        use crate::core::event::{Event, EventHandler};
-        // A handler that counts via a shared Mutex, so the test can read the
-        // count after `subscribe` hands the box over to the engine.
-        let counter = std::sync::Arc::new(std::sync::Mutex::new(0usize));
-        struct CountingHandler(std::sync::Arc<std::sync::Mutex<usize>>);
-        impl EventHandler for CountingHandler {
-            fn on_event(&mut self, _e: &Event) {
-                *self.0.lock().unwrap() += 1;
+        use maverick_core::{Event, EventBus, EventHandler};
+        use std::cell::RefCell;
+        use std::rc::Rc;
+
+        struct Recorder(Rc<RefCell<Vec<Event>>>);
+        impl EventHandler for Recorder {
+            fn on_event(&mut self, event: &Event) {
+                self.0.borrow_mut().push(event.clone());
             }
         }
-        let mut engine = setup_engine();
-        engine.subscribe(Box::new(CountingHandler(counter.clone())));
 
-        engine.execute(CenterFocusedColumn);
+        let seen = Rc::new(RefCell::new(Vec::new()));
+        let mut bus = EventBus::new();
+        bus.subscribe(Box::new(Recorder(seen.clone())));
+        let mut engine = setup_engine();
+        let report = CenterFocusedColumn.execute_with_cfg(&mut engine.state, &engine.cfg);
+        bus.publish(&report.event.expect("centering reports the changed layout"));
         assert_eq!(
-            *counter.lock().unwrap(),
-            1,
-            "CenterFocusedColumn must notify with one LayoutChanged event"
+            seen.borrow().as_slice(),
+            &[Event::LayoutChanged {
+                monitor: 0,
+                workspace: 0
+            }]
         );
+    }
+
+    #[test]
+    fn focused_shortcuts_never_fall_back_to_another_monitor() {
+        use crate::types::Dir;
+        let mut engine = seed_engine_with_window();
+        for selection in [usize::MAX, 0] {
+            engine.state.sel_mon = selection;
+            if selection == 0 {
+                engine.state.monitors[0].focused = None;
+            }
+            for action in [
+                Action::MoveDir(Dir::Left),
+                Action::MoveMon(Dir::Right),
+                Action::Kill,
+                Action::ToggleFullscreen,
+                Action::ToggleMaximize,
+            ] {
+                assert!(engine.dispatch(action).is_empty());
+            }
+        }
     }
 
     fn seed_engine_with_window() -> Engine {
@@ -1876,7 +1899,7 @@ mod unit_tests {
     #[test]
     fn test_query_reports_focus_workspace_layout() {
         let engine = seed_engine_with_window();
-        let q = engine.query();
+        let q = maverick_core::capability::Query::new(&engine.state);
         assert_eq!(q.focused_window(), Some(42));
         assert_eq!(q.active_workspace(), 0);
         assert_eq!(q.current_layout(), LayoutKind::Column);
@@ -1887,7 +1910,7 @@ mod unit_tests {
     #[test]
     fn test_query_visible_windows_and_info() {
         let engine = seed_engine_with_window();
-        let q = engine.query();
+        let q = maverick_core::capability::Query::new(&engine.state);
         assert_eq!(q.visible_windows(), vec![42]);
         let info = q.window(42).expect("window 42 must be queryable");
         assert_eq!(info.id, 42);
@@ -11676,13 +11699,7 @@ mod unit_tests {
                 ..ProptestConfig::default()
             })]
 
-            /// Contract: `Engine::execute` and `Engine::execute_batch` preserve
-            /// every structural invariant of `State` (A–F) after *any* legal
-            /// command sequence, including map/unmap in the middle of it.
-            ///
-            /// This is the end-to-end statement of the contract the two entry
-            /// points advertise: every mutation funnels through them, and
-            /// whatever the user pressed, the model must stay consistent.
+            /// Commands, maps and unmaps preserve every structural invariant.
             #[test]
             fn prop_invariants_preserved_under_command_sequences(sc in arb_scenario()) {
                 let mut engine = seed_engine(&sc);
@@ -11692,22 +11709,7 @@ mod unit_tests {
                     engine.state.check_invariants().err()
                 );
                 for (i, op) in sc.ops.iter().enumerate() {
-                    // Alternate the two documented entry points: `execute` for a
-                    // single gesture, `execute_batch` for the coalesced
-                    // transaction, which runs the same post-conditions.
-                    let _effects = if i % 2 == 0 {
-                        run_op(&mut engine, op)
-                    } else {
-                        match op {
-                            Op::Cmd(g) => match g.build(&engine.state) {
-                                Some(cmd) => engine.execute_batch(vec![cmd]),
-                                None => Vec::new(),
-                            },
-                            // `dispatch` and the pure helpers are single-command
-                            // paths; the batch arm is covered by `Op::Cmd`.
-                            _ => run_op(&mut engine, op),
-                        }
-                    };
+                    run_op(&mut engine, op);
                     if let Err(v) = engine.state.check_invariants() {
                         prop_assert!(
                             false,
@@ -11730,7 +11732,7 @@ mod unit_tests {
             /// Contract: after any command, `pending_focus` is either empty or
             /// still owned by a *presented* overlay.
             ///
-            /// `Engine::execute`/`execute_batch` advertise exactly this as their
+            /// `Engine::execute` enforces this with its
             /// safety net (`reconcile_pending_focus_after_transition`, run right
             /// before the invariant check). Without it a deferral survives its
             /// own overlay and the input focus is handed to a window nobody can
@@ -12073,21 +12075,7 @@ mod unit_tests {
             fn prop_effects_are_well_formed(sc in arb_scenario()) {
                 let mut engine = seed_engine(&sc);
                 for (i, op) in sc.ops.iter().enumerate() {
-                    let effects = if i % 3 == 0 {
-                        match op {
-                            Op::Cmd(g) => match g.build(&engine.state) {
-                                Some(cmd) => {
-                                    let e = engine.execute_batch(vec![cmd]);
-                                    mirror_focus(&mut engine, &e);
-                                    e
-                                }
-                                None => Vec::new(),
-                            },
-                            _ => run_op(&mut engine, op),
-                        }
-                    } else {
-                        run_op(&mut engine, op)
-                    };
+                    let effects = run_op(&mut engine, op);
                     // "Emit before `ArrangeMonitor` when stacking changed": for
                     // each monitor, the restack request must precede the arrange
                     // that consumes it.

@@ -32,4 +32,5 @@ pub mod x11;
 pub use deadline::{Deadline, Timeout, WaitError};
 pub use environment::PrivateEnvironment;
 pub use process::ProcessGuard;
+pub use rustix::process::Signal;
 pub use x11::{client, oracle, scenario, sentinel, Connection, LaboratoryOptions, X11Laboratory};

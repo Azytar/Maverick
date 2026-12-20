@@ -1,13 +1,6 @@
-//! Typed `EventBus`: the glue between the domain and its observers.
-//!
-//! Flow: `Command → Domain Event → Effect`.
-//!
-//! - A `Command` mutates `State`/`DomainConfig`, produces the `Effect`s the backend will
-//!   execute, and *declares* (optionally) the domain event that represents what
-//!   it did. The command knows its own event, never its consumers.
-//! - The `Engine` publishes that event on the `EventBus`.
-//!
-//! Events are semantic facts, not X11 calls, and handlers never mutate state.
+//! Commands return an optional domain event alongside ordered effects.
+//! Library consumers can publish events through [`EventBus`]. The window
+//! manager itself consumes only the effects.
 
 use crate::effect::Effect;
 use crate::types::WindowId;
@@ -81,7 +74,7 @@ pub trait EventHandler {
     fn on_event(&mut self, event: &Event);
 }
 
-/// Typed publish/subscribe bus owned by the `Engine`.
+/// Optional synchronous dispatch for consumers of command reports.
 #[derive(Default)]
 pub struct EventBus {
     handlers: Vec<Box<dyn EventHandler>>,

@@ -291,7 +291,6 @@ impl WindowManager {
             }
             self.engine.state.sel_mon = mi;
         }
-        let prev_focused = self.engine.state.monitors[mi].focused;
 
         // When the focused window is fullscreen, clicking the fullscreen window
         // itself keeps it locked (niri-style). But clicking a *different* tile
@@ -521,12 +520,6 @@ impl WindowManager {
                 }
             }
         }
-
-        // `prev_focused` / `drag_started` are consumed by the trace and
-        // allow_events branches below. Pointer focus suppresses both immediate
-        // and deferred warps, including when dismissing an overlay.
-        let _ = prev_focused;
-        let _ = drag_started;
 
         // A drag (active grab) and the overlay-dismiss path consumed the press,
         // so it must be discarded (ASYNC releases the freeze and drops the

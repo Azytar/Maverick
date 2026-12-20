@@ -51,21 +51,23 @@ never invokes them.
 | Command | Runs | Requires Xvfb |
 | --- | --- | --- |
 | `cargo xtask test` | Same as `test offline` | No |
-| `cargo xtask test offline` | Workspace all-features, default-features and no-default-features tests; independent client tests when the checkout exists | No |
+| `cargo xtask test offline` | Workspace tests with all features and defaults, plus the WM without default features | No |
 | `cargo xtask test core` | `maverick-core`, `maverick-sys`, `maverick-toml`, `maverick-x11` offline | No |
 | `cargo xtask test x11` | Xvfb laboratory contracts, `maverick-x11` ignored protocol tests, native stacking | Yes |
 | `cargo xtask test regression` | Native stacking matrix | Yes |
 | `cargo xtask test lifecycle` | Native WM shutdown and client-death scenarios | Yes |
 | `cargo xtask test input` | Native input, focus and `WM_HINTS` scenarios | Yes |
 | `cargo xtask test floating` | Native floating, transient, dock and presentation scenarios | Yes |
-| `cargo xtask test restart` | Native restart/reload preservation and rejection contracts through the bound XTEST chord | Yes |
+| `cargo xtask test restart` | Reload and restart through XTEST key chords and separate invocations of the release binary | Yes |
 | `cargo xtask test all` | `offline` + `core` + `x11` + `lifecycle` + `input` + `floating` + `restart`, with the testkit hardening suite | For the X11 groups |
 | `cargo xtask bench [workload]` | Native latency and resource campaign (`manage`, `focus`, `fullscreen`, `unmanage`, `idle`, plus the opt-in `restart` lifecycle workload) | Yes |
 | `cargo xtask compare --baseline A --candidate B` | The same client script against two binaries, diffing normalized server observations | Yes |
 | `cargo xtask x11` | Legacy Python/C campaign (transitional equivalence only) | Yes |
 
-The `restart` group compares snapshots from the X server before and after
-the WM re-executes. The Python Xvfb tests also exercise the two CLI commands.
+The `restart` group compares X server snapshots across exec. The PID survives
+and X can reuse a window ID, so the tests wait for the first readiness record
+before counting replacements. They also check that the CLI refuses absent or
+foreign managers and that malformed messages leave the session alone.
 
 Benchmarks are never part of `test all`. Their waits retry every 200 µs, which
 is the resolution of every reported latency. Each workload warms up before

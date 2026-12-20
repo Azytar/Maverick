@@ -1,25 +1,11 @@
-//! Capability layer: Maverick's public **read** API.
+//! Read-only projections for users of the domain library.
 //!
-//! `Query<'a>` borrows `&State` and `WindowInfo` is a stable projection of a
-//! managed window. Neither holds a handle, and no method takes `&mut self`:
-//! mutation goes exclusively through `Engine::execute(Command)`, so external
-//! consumers never depend on the internal `State`/`Monitor`/`Workspace`/
-//! `Client` model, and the writer keeps a single entry path.
-//!
-//! A bar, a hook or an external tool must not walk the internal state — that
-//! model may change in any version. It asks this layer stable questions
-//! instead:
-//!
-//! ```ignore
-//! let q = engine.query();
-//! q.active_workspace();   // → which workspace is visible?
-//! q.focused_window();     // → which window has focus?
-//! q.visible_windows();    // → which windows are on screen now?
-//! q.current_layout();     // → which layout is active?
 //! ```
-//!
-//! Compass rule: a query earns its existence only by serving a bar, a hook
-//! and a test at once (three consumers). Nothing speculative is added.
+//! use maverick_core::{capability::Query, State};
+//! let state = State::new();
+//! let query = Query::new(&state);
+//! assert_eq!(query.focused_window(), None);
+//! ```
 
 use crate::types::{LayoutKind, State, WindowId};
 

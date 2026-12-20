@@ -559,12 +559,6 @@ impl WindowManager {
         // Persist float status + geometry so a restart leaves exactly this.
         self.sync_window_prefs(win);
 
-        // Announce the new client on the typed EventBus (the sink narrates it
-        // to `subscribe` clients). `Window` and `WindowId` share the u32 id
-        // space, so no conversion is needed at this edge.
-        self.engine
-            .notify(crate::core::event::Event::WindowMapped(win));
-
         // Inform EWMH-aware taskbars (polybar, eww, etc.) which desktop this window is on.
         // `_NET_WM_DESKTOP` is a *position*, so it is resolved from the View the
         // client was placed in rather than carried over from the identity.
@@ -711,10 +705,6 @@ impl WindowManager {
         self.shape_mask_cache.remove(&win);
         self.frame_extents.remove(&win);
         self.protocols.borrow_mut().remove(&win);
-
-        // Announce the departure on the typed EventBus.
-        self.engine
-            .notify(crate::core::event::Event::WindowUnmapped(win));
 
         if !destroyed {
             let _ = self.conn.configure_window(

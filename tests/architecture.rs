@@ -126,6 +126,35 @@ fn the_core_stays_free_of_platform_and_io() {
 
 #[test]
 fn the_wm_has_no_control_server() {
+    // Outside requests arrive through X11, so no shipped crate listens on a
+    // socket of its own.
+    let mut files = Vec::new();
+    for dir in [
+        "src",
+        "maverick-core/src",
+        "maverick-sys/src",
+        "maverick-toml/src",
+        "maverick-x11/src",
+    ] {
+        rs_files(&root().join(dir), &mut files);
+    }
+    assert!(!files.is_empty(), "no production sources found");
+    for path in files {
+        let text = std::fs::read_to_string(&path).expect("source is readable");
+        for (n, raw) in text.lines().enumerate() {
+            let line = code(raw);
+            assert!(
+                !line.contains("UnixListener") && !line.contains("UnixDatagram"),
+                "{}:{}: the WM must not serve a control socket: {line}",
+                path.display(),
+                n + 1
+            );
+        }
+    }
+}
+
+#[test]
+fn the_default_feature_set_is_empty() {
     let manifest = read("Cargo.toml");
     let features = section(&manifest, "[features]");
     assert!(
@@ -133,15 +162,6 @@ fn the_wm_has_no_control_server() {
             .iter()
             .any(|line| line.replace(' ', "") == "default=[]"),
         "the default feature set must stay empty (Minimal), got {features:?}"
-    );
-
-    assert!(features.iter().all(|line| !line.starts_with("control-ipc")));
-    let core = read("maverick-core/Cargo.toml");
-    assert!(
-        section(&core, "[features]")
-            .iter()
-            .all(|line| !line.starts_with("control-ipc")),
-        "IPC is an application concern; maverick-core must not grow a control-ipc feature"
     );
 }
 

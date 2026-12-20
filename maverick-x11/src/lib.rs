@@ -414,6 +414,13 @@ impl XDisplay {
     }
 }
 
+/// Connect the standalone reload/restart client to the screen in `DISPLAY`.
+/// This process owns its XCB connection, which closes on drop. The running
+/// window manager uses only the connection borrowed from [`open_x`].
+pub fn connect_lifecycle() -> Result<(XCBConnection, usize), x11rb::errors::ConnectError> {
+    XCBConnection::connect(None)
+}
+
 /// Open the X display and return `(display, connection, screen_number)`.
 ///
 /// # Error semantics
