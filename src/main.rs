@@ -40,8 +40,7 @@ fn main() {
         }
         return;
     }
-    let restart_pid = std::env::var(backend::x11::HANDOFF_ENV).ok();
-    std::env::remove_var(backend::x11::HANDOFF_ENV);
+    let startup = backend::x11::Startup::detect();
     log::init();
 
     // Parse args in any order. Unknown arguments abort before any state is
@@ -213,39 +212,9 @@ fn main() {
         replace,
         config_path.clone().map(std::path::PathBuf::from),
         launch_args,
-        restart_pid,
+        startup,
     ) {
         Ok(mut manager) => {
-            // Autostart runs only after the WM owns the X connection: a bar or
-            // portal started earlier would race the EWMH setup it needs.
-            // Compositor, bar, wallpaper and portals are all just entries here;
-            // nothing is orchestrated specially. See the examples in
-            // config.rs / config.toml.
-            // A successful restart resumes existing applications, so these
-            // commands belong only to cold startup.
-            for cmd in manager
-                .engine
-                .cfg
-                .autostart
-                .iter()
-                .filter(|_| !manager.restarted)
-            {
-                if let Some((bin, args)) = cmd.split_first() {
-                    // Detach stdio fully: an autostart child inheriting our
-                    // stdin keeps the terminal/session alive and can block a
-                    // clean reset. (`actions::spawn` follows the same rule.)
-                    if let Err(e) = std::process::Command::new(bin)
-                        .args(args)
-                        .stdin(std::process::Stdio::null())
-                        .stdout(std::process::Stdio::null())
-                        .stderr(std::process::Stdio::null())
-                        .spawn()
-                    {
-                        log::error!("autostart '{}' failed: {}", bin, e);
-                    }
-                }
-            }
-
             // `running` starts out `false` (State::new), so the loop would
             // otherwise exit before servicing a single X11 event.
             manager.engine.state.running = true;

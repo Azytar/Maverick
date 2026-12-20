@@ -122,10 +122,14 @@ position = [120, 100]
 commands = [["polybar", "main"], ["picom", "--vsync"]]
 ```
 
-A list replaces the compiled one; the default is empty. This is where a
-compositor, panel or wallpaper program belongs: Maverick starts the command and
-never speaks to it again. Docks that publish struts reserve workarea
-automatically. It is not a general-purpose service supervisor.
+A list replaces the compiled one. The default is empty. Maverick runs each
+entry once on a fresh launch, after it has published the X11 desktop.
+`maverick reload` and `maverick restart` leave those processes alone, even
+if the saved window layout cannot be restored. Edits to the list take effect
+on the next fresh launch. A separate `maverick --replace` is a fresh launch.
+
+Maverick does not monitor or respawn these programs. Docks that publish
+struts reserve workarea automatically.
 
 An empty `[autostart].commands = []` (also `apps` / `programs` aliases) is a
 valid way to disable the compiled autostart list.

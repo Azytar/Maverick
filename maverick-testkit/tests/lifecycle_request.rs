@@ -4,6 +4,8 @@
 //! tests run the shipped binary the way a terminal or script does, and judge
 //! the result by its exit status and by what the X server then shows.
 
+use std::fs;
+use std::io::Write;
 use std::process::{Command, Output, Stdio};
 use std::time::Duration;
 
@@ -102,6 +104,66 @@ fn every_restart_from_another_process_reaches_the_new_instance() -> TestResult<(
             Vec::<String>::new()
         );
     }
+    Ok(())
+}
+
+// Pause the new image at its config read, after exec and before it opens X.
+// This lets us remove the actual handoff without racing either WM instance.
+fn restart_without_layout(scenario: &mut Scenario, config: &str) -> TestResult<()> {
+    use rustix::fs::{mkfifoat, open, Mode, OFlags, CWD};
+
+    fs::remove_file(scenario.config_path())?;
+    mkfifoat(CWD, scenario.config_path(), Mode::RUSR | Mode::WUSR)?;
+    scenario.restart_by(|scenario| {
+        accept(scenario, "restart")?;
+        let flags = OFlags::WRONLY | OFlags::NONBLOCK;
+        let mut writer = scenario.wait("replacement opens the config FIFO", |_| {
+            let result = open(scenario.config_path(), flags, Mode::empty());
+            match result {
+                Ok(fd) => Ok(Some(fs::File::from(fd))),
+                Err(rustix::io::Errno::NXIO) => Ok(None),
+                Err(error) => Err(error.into()),
+            }
+        })?;
+        let conn = scenario.connection();
+        let root = scenario.root();
+        let saved = oracle::property_cardinals(conn, root, b"_MAVERICK_RESTART")?;
+        assert_eq!(saved.first().copied(), Some(scenario.wm().id()));
+        let atom = scenario.atom(b"_MAVERICK_RESTART")?;
+        conn.delete_property(root, atom)?.check()?;
+        writer.write_all(config.as_bytes())?;
+        Ok(())
+    })
+}
+
+#[test]
+#[ignore = "requires Xvfb and a release Maverick binary"]
+fn autostart_runs_once_across_reload_and_restart_even_without_a_layout() -> TestResult<()> {
+    // The laboratory owns the whole process group, including this long-lived
+    // child. Compare its identity as well as the count to catch kill-and-respawn.
+    let config = CONFIG.replace("commands = []", r#"commands = [["sleep", "120"]]"#);
+    let mut scenario = Scenario::start(&config)?;
+    scenario.wait_for_instance_after(0)?;
+    let pid = scenario.wm().id();
+    let children = format!("/proc/{pid}/task/{pid}/children");
+    let original = fs::read_to_string(&children)?;
+    assert_eq!(original.split_whitespace().count(), 1);
+
+    let updated = config.replace("view_count = 3", "view_count = 4");
+    scenario.write_config(&updated)?;
+    accept(&scenario, "reload")?;
+    wait_views(&scenario, 4)?;
+    assert_eq!(fs::read_to_string(&children)?, original);
+
+    for _ in 0..10 {
+        scenario.restart_by(|scenario| accept(scenario, "restart"))?;
+        assert_eq!(fs::read_to_string(&children)?, original);
+    }
+
+    restart_without_layout(&mut scenario, &config)?;
+    wait_views(&scenario, 3)?;
+    scenario.switch_view(2)?;
+    assert_eq!(fs::read_to_string(children)?, original);
     Ok(())
 }
 
