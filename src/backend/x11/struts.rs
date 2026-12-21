@@ -1,126 +1,223 @@
-//! Dock strut → workarea reservation.
-//!
-//! Reads `_NET_WM_STRUT_PARTIAL` (preferred, 12 CARDINAL) or `_NET_WM_STRUT`
-//! (fallback, 4 CARDINAL) from dock windows and reserves the corresponding
-//! screen regions. Reserved regions shrink the workarea used for tiled layout.
-//!
-//! # Protocol semantics
-//!
-//! Both properties start with `[left, right, top, bottom]`; `_PARTIAL` appends a
-//! start/end span per edge along the perpendicular axis. One dock may reserve
-//! several edges at once, so every non-zero edge is read — collapsing them
-//! would drop a panel that reserves both `top` and `left`. All regions are
-//! summed into a single `ReservedArea` (saturating add per edge), so two docks
-//! on the same edge both take effect.
-//!
-//! # Monitor assignment
-//!
-//! `strut_monitor` attributes a dock by a point inside its reserved span
-//! (the strut's perpendicular midpoint combined with the window centre), which
-//! is what makes a partial-edge dock land on the monitor that actually shows
-//! it. Failing that it falls back to the window-geometry centre, then to
-//! monitor 0.
-//!
-//! # Camera retarget
-//!
-//! When a dock is added or removed the workarea changes, so `retarget_cameras`
-//! recomputes `ideal_scroll` for every workspace of the affected monitor and
-//! re-targets (does not snap) the camera: the scroll position eases into the
-//! new workarea instead of teleporting.
-//!
-//! # Invariants
-//!
-//! - A dock's previous reservation is replaced, never accumulated.
-//! - `retarget_cameras` runs *before* `arrange`, so the geometry `arrange`
-//!   writes comes from the new camera target and not the stale one.
-//! - `arrange` + `update_workarea` run after every strut change, so the layout
-//!   and the published EWMH properties stay consistent with the dock.
+//! A mapped DOCK has a lifetime independent of its optional reservation.
+//! Keep the original desktop-space strips through RandR changes and project
+//! each edge onto every intersecting monitor. Actual panel geometry identifies
+//! its stacking layer, including a visible panel that reserves no space.
 
 use super::*;
 use crate::core::layout::fs_ctx;
+use maverick_core::reservations::{ReservationRegion, WorkareaResolver};
+use x11rb::protocol::ErrorKind;
 
-/// The span follows the four thicknesses, with one pair per edge in
-/// left/right/top/bottom order. Compute in u64 before narrowing CARDINALs.
-fn strut_monitor(monitors: &[Monitor], values: &[u32], center: (i32, i32)) -> usize {
-    let containing = |(x, y)| monitors.iter().position(|m| m.screen.contains(x, y));
-    if let Some(spans) = values.get(4..12) {
-        for (edge, pair) in spans.chunks_exact(2).enumerate() {
-            if values[edge] == 0 || pair[1] < pair[0] {
-                continue;
-            }
-            let mid = (u64::from(pair[0]) + u64::from(pair[1])) / 2;
-            let Ok(mid) = i32::try_from(mid) else {
-                continue;
-            };
-            let point = if edge < 2 {
-                (center.0, mid)
-            } else {
-                (mid, center.1)
-            };
-            if let Some(index) = containing(point) {
-                return index;
-            }
-        }
-    }
-    containing(center).unwrap_or(0)
+#[derive(Debug, PartialEq)]
+struct Dock {
+    bounds: Rect,
+    regions: Vec<ReservationRegion>,
 }
 
-struct DockReservation {
-    monitor: usize,
-    edges: Vec<(Edge, u32)>,
+impl Dock {
+    fn overlaps(&self, screen: Rect) -> bool {
+        self.bounds.x < screen.right()
+            && screen.x < self.bounds.right()
+            && self.bounds.y < screen.bottom()
+            && screen.y < self.bounds.bottom()
+    }
+
+    fn project(&self, root: WorkareaResolver, monitor: &mut Monitor, win: Window) {
+        let regions: Vec<_> = self
+            .regions
+            .iter()
+            .filter_map(|&r| root.project(monitor.screen, r))
+            .collect();
+        monitor.set_reserved_regions(win, &regions);
+    }
+}
+
+/// Only mapped panels are members. Unmapping removes the entry even if the
+/// X11 window survives and keeps modifying its properties in the background.
+pub(super) struct DockRegistry {
+    root: WorkareaResolver,
+    mapped: BTreeMap<Window, Dock>,
+}
+
+impl DockRegistry {
+    pub(super) fn new(screen: &Screen) -> Self {
+        Self {
+            root: WorkareaResolver {
+                width: screen.width_in_pixels.into(),
+                height: screen.height_in_pixels.into(),
+            },
+            mapped: BTreeMap::new(),
+        }
+    }
+
+    pub(super) fn contains(&self, win: Window) -> bool {
+        self.mapped.contains_key(&win)
+    }
+
+    pub(super) fn on_screen(&self, screen: Rect) -> Vec<Window> {
+        self.mapped
+            .iter()
+            .filter(|(_, d)| d.overlaps(screen))
+            .map(|(&w, _)| w)
+            .collect()
+    }
+
+    pub(super) fn resize_root(&mut self, width: u16, height: u16) -> bool {
+        let root = WorkareaResolver {
+            width: width.into(),
+            height: height.into(),
+        };
+        let changed = self.root != root;
+        self.root = root;
+        changed && !self.mapped.is_empty()
+    }
+}
+
+const EDGES: [Edge; 4] = [Edge::Left, Edge::Right, Edge::Top, Edge::Bottom];
+
+fn decode_strut(values: &[u32]) -> Vec<ReservationRegion> {
+    let spans = values.get(4..12);
+    EDGES
+        .into_iter()
+        .zip(values)
+        .enumerate()
+        .filter(|(_, (_, depth))| **depth != 0)
+        .map(|(i, (edge, &depth))| ReservationRegion {
+            edge,
+            depth,
+            span: spans.map(|s| (s[2 * i], s[2 * i + 1])),
+        })
+        .collect()
 }
 
 impl WindowManager {
-    /// Use a single snapshot of the strut for both thickness and attribution.
-    fn read_strut(&self, win: Window) -> Option<DockReservation> {
+    // A notification can outlive its window. Only BadWindow means the
+    // owner has gone. Propagate transport errors and unexpected replies.
+    fn read_dock(
+        &self,
+        win: Window,
+        bounds: Rect,
+    ) -> Result<Option<Dock>, Box<dyn std::error::Error>> {
         for (atom, size) in [
             (self.atoms.net_wm_strut_partial, 12),
             (self.atoms.net_wm_strut, 4),
         ] {
-            let reply = self
+            let reply = match self
                 .conn
-                .get_property(false, win, atom, AtomEnum::CARDINAL, 0, size)
-                .ok()?
+                .get_property(false, win, atom, AtomEnum::CARDINAL, 0, size)?
                 .reply()
-                .ok()?;
-            if reply.type_ != u32::from(AtomEnum::CARDINAL) {
-                continue;
-            }
-            let values: Vec<_> = reply.value32()?.collect();
-            if values.len() < 4 {
-                continue;
-            }
-            let edges = strut_edge(&values)?;
-            let monitors = &self.engine.state.monitors;
-            let monitor = if monitors.len() > 1 {
-                let geom = self.conn.get_geometry(win).ok()?.reply().ok()?;
-                let center = (
-                    i32::from(geom.x) + i32::from(geom.width) / 2,
-                    i32::from(geom.y) + i32::from(geom.height) / 2,
-                );
-                strut_monitor(monitors, &values, center)
-            } else {
-                0
+            {
+                Ok(reply) => reply,
+                Err(ReplyError::X11Error(e)) if e.error_kind == ErrorKind::Window => {
+                    return Ok(None)
+                }
+                Err(e) => return Err(e.into()),
             };
-            return Some(DockReservation { monitor, edges });
+            if reply.type_ != u32::from(AtomEnum::CARDINAL)
+                || reply.format != 32
+                || reply.value_len != size
+                || reply.bytes_after != 0
+            {
+                continue;
+            }
+            let Some(words) = reply.value32() else {
+                continue;
+            };
+            // A valid all-zero PARTIAL is an explicit release, even when
+            // an older legacy property remains on the window.
+            return Ok(Some(Dock {
+                bounds,
+                regions: decode_strut(&words.collect::<Vec<_>>()),
+            }));
         }
-        None
+        Ok(Some(Dock {
+            bounds,
+            regions: Vec::new(),
+        }))
     }
 
-    /// The cached indices refer to the previous topology. Re-evaluate live
-    /// docks before projecting any output, including docks on removed screens.
-    pub(super) fn refresh_dock_reservations(&mut self) {
-        let previous = std::mem::take(&mut self.docks);
-        for monitor in &mut self.engine.state.monitors {
-            monitor
-                .reserved_regions
-                .retain(|r| !previous.contains_key(&r.owner));
-            monitor.recalc_geometry();
+    pub(super) fn track_dock(
+        &mut self,
+        win: Window,
+        bounds: Rect,
+    ) -> Result<(), Box<dyn std::error::Error>> {
+        self.replace_dock(win, self.read_dock(win, bounds)?)
+    }
+
+    pub(super) fn apply_dock_strut(
+        &mut self,
+        win: Window,
+    ) -> Result<(), Box<dyn std::error::Error>> {
+        let Some(dock) = self.docks.mapped.get(&win) else {
+            return Ok(());
+        };
+        self.track_dock(win, dock.bounds)
+    }
+
+    pub(super) fn move_dock(&mut self, win: Window, bounds: Rect) {
+        let Some(dock) = self.docks.mapped.get_mut(&win) else {
+            return;
+        };
+        if dock.bounds == bounds {
+            return;
         }
-        for win in previous.into_keys() {
-            if let Some(dock) = self.read_strut(win) {
-                self.engine.state.monitors[dock.monitor].set_reserved_regions(win, &dock.edges);
-                self.docks.insert(win, dock.monitor);
+        dock.bounds = bounds;
+        // Geometry only changes stacking membership. A reservation moves
+        // when the panel publishes new desktop-space coordinates.
+        for mi in 0..self.engine.state.monitors.len() {
+            self.stack_overlay(mi);
+        }
+    }
+
+    pub(super) fn remove_dock(&mut self, win: Window) -> Result<(), Box<dyn std::error::Error>> {
+        self.replace_dock(win, None)
+    }
+
+    fn replace_dock(
+        &mut self,
+        win: Window,
+        next: Option<Dock>,
+    ) -> Result<(), Box<dyn std::error::Error>> {
+        if self.docks.mapped.get(&win) == next.as_ref() {
+            return Ok(());
+        }
+        let old = match next {
+            Some(dock) => self.docks.mapped.insert(win, dock),
+            None => self.docks.mapped.remove(&win),
+        };
+        // Membership changes must be published even if no screen currently
+        // intersects this panel (for example during output disconnection).
+        self.stacking_dirty |= old.is_some() != self.docks.contains(win);
+        let mut resized = false;
+        for mi in 0..self.engine.state.monitors.len() {
+            let monitor = &mut self.engine.state.monitors[mi];
+            let before = monitor.workarea;
+            let current = self.docks.mapped.get(&win);
+            if let Some(dock) = current {
+                dock.project(self.docks.root, monitor, win);
+            } else {
+                monitor.remove_reserved_region(win);
+            }
+            if before != monitor.workarea {
+                self.retarget_cameras(mi);
+                self.arrange(mi)?;
+                resized = true;
+            } else if old.as_ref().is_some_and(|d| d.overlaps(monitor.screen))
+                != current.is_some_and(|d| d.overlaps(monitor.screen))
+            {
+                self.stack_overlay(mi);
+            }
+        }
+        if resized {
+            self.update_workarea()?;
+        }
+        Ok(())
+    }
+
+    pub(super) fn refresh_dock_reservations(&mut self) {
+        for monitor in &mut self.engine.state.monitors {
+            for (&win, dock) in &self.docks.mapped {
+                dock.project(self.docks.root, monitor, win);
             }
         }
     }
@@ -153,65 +250,6 @@ impl WindowManager {
                 .set_offset(ideal_scroll(ws, &cfg.layout(), wa, fs));
         }
     }
-
-    /// Read `win`'s strut and, if it reserves space, register/refresh a
-    /// `ReservedRegion` for it and re-arrange affected monitors.
-    pub(super) fn apply_dock_strut(
-        &mut self,
-        win: Window,
-    ) -> Result<(), Box<dyn std::error::Error>> {
-        match self.read_strut(win) {
-            Some(DockReservation { monitor: mi, edges }) => {
-                if self.engine.state.monitors.is_empty() {
-                    return Ok(());
-                }
-                self.engine.state.monitors[mi].set_reserved_regions(win, &edges);
-                if let Some(old) = self.docks.insert(win, mi) {
-                    if old != mi {
-                        self.engine.state.monitors[old].remove_reserved_region(win);
-                        self.retarget_cameras(old);
-                        self.arrange(old)?;
-                    }
-                } else {
-                    // Newly tracked dock: watch for later strut / destroy changes.
-                    let _ = self.conn.change_window_attributes(
-                        win,
-                        &ChangeWindowAttributesAux::new()
-                            .event_mask(EventMask::PROPERTY_CHANGE | EventMask::STRUCTURE_NOTIFY),
-                    );
-                }
-                // Retarget the camera *before* projecting, so `arrange` writes
-                // `client.geom` from the new (post-strut) scroll target — not the
-                // stale one. Otherwise the dock change leaves geometry on the old
-                // target until the next unrelated arrange (invariant: every
-                // camera mutation must precede the projection).
-                self.retarget_cameras(mi);
-                self.arrange(mi)?;
-                self.update_workarea()?;
-            }
-            _ => {
-                // No (longer any) strut — drop a previous reservation if present.
-                self.remove_dock(win)?;
-            }
-        }
-        Ok(())
-    }
-
-    /// Remove any reservation owned by a dock window (on destroy/unmap or when
-    /// its strut is cleared). Re-arranges the affected monitor.
-    pub(super) fn remove_dock(&mut self, win: Window) -> Result<(), Box<dyn std::error::Error>> {
-        if let Some(mi) = self.docks.remove(&win) {
-            if mi < self.engine.state.monitors.len() {
-                self.engine.state.monitors[mi].remove_reserved_region(win);
-                // Same ordering rule as `apply_dock_strut`: retarget before
-                // projecting so the settled geometry follows the new target.
-                self.retarget_cameras(mi);
-                self.arrange(mi)?;
-                self.update_workarea()?;
-            }
-        }
-        Ok(())
-    }
 }
 
 #[cfg(test)]
@@ -220,34 +258,33 @@ mod tests {
     use proptest::prelude::*;
 
     #[test]
-    fn right_and_bottom_use_their_own_spans_and_large_cardinals_do_not_wrap() {
-        let monitors = [
-            Monitor::new(Rect::new(0, 0, 800, 600), 1),
-            Monitor::new(Rect::new(800, 0, 800, 600), 1),
-            Monitor::new(Rect::new(0, 600, 800, 600), 1),
-        ];
-        let mut values = [0; 12];
-        values[3] = 20;
-        values[10..12].copy_from_slice(&[810, 1200]);
-        assert_eq!(strut_monitor(&monitors, &values, (10, 50)), 1);
-        values[3] = 0;
-        values[1] = 10;
-        values[6..8].copy_from_slice(&[610, 1100]);
-        assert_eq!(strut_monitor(&monitors, &values, (10, 50)), 2);
-        values[6..8].copy_from_slice(&[u32::MAX - 1, u32::MAX]);
-        assert_eq!(strut_monitor(&monitors, &values, (850, 50)), 1);
+    fn each_reserved_edge_keeps_its_own_span_even_with_missing_edges() {
+        let regions = decode_strut(&[0, 17, 0, 28, 0, 0, 610, 1100, 0, 0, 810, 1200]);
+        let root = WorkareaResolver {
+            width: 1600,
+            height: 1200,
+        };
+        assert_eq!(regions.len(), 2);
+        let lower_right = Rect::new(800, 600, 800, 600);
+        let upper_right = Rect::new(800, 0, 800, 600);
+        assert_eq!(
+            root.project(lower_right, regions[0]),
+            Some((Edge::Right, 17))
+        );
+        assert_eq!(root.project(upper_right, regions[0]), None);
+        assert_eq!(
+            root.project(lower_right, regions[1]),
+            Some((Edge::Bottom, 28))
+        );
+        assert_eq!(root.project(Rect::new(0, 600, 800, 600), regions[1]), None);
+        let outside = decode_strut(&[0, 1, 0, 0, 0, 0, u32::MAX - 1, u32::MAX, 0, 0, 0, 0]);
+        assert_eq!(root.project(upper_right, outside[0]), None);
     }
 
-    // The reservation pipeline is the one place where a value the window manager
-    // never authored reaches geometry the layout then presents:
-    //
-    //     _NET_WM_STRUT[_PARTIAL] CARDINALs -> strut_edge -> ReservedRegion[]
-    //         -> ReservedArea -> Monitor::workarea -> every tiled rect
-    //
-    // Any window may publish those CARDINALs, so every field is drawn from the
-    // full X11 range here. The guards only matter for values no honest dock
-    // sends (a wrapped sum, a coordinate pushed past the screen), so a strategy
-    // that only produced plausible panel sizes would test nothing.
+    fn strut_edge(values: &Strut) -> Option<Vec<(Edge, u32)>> {
+        let regions = decode_strut(values);
+        (!regions.is_empty()).then(|| regions.into_iter().map(|r| (r.edge, r.depth)).collect())
+    }
 
     /// A monitor's screen geometry as a backend reports it. The origin spans
     /// the full signed range — a virtual desktop genuinely places an output at
@@ -407,9 +444,7 @@ mod tests {
                 assert_workarea_inside_screen(&m, "replaced reservation");
             }
 
-            // Another dock stacks with this one; the collapsed totals are the
-            // saturating per-edge sum, so no sum can wrap round into a
-            // *smaller* reservation than the docks asked for.
+            // A second owner's reservation shares the edge's origin.
             if let Some(o) = &o {
                 m.set_reserved_regions(other_owner, o);
                 // The owner's live reservation is the replacement, not both.
@@ -424,17 +459,17 @@ mod tests {
                     (Edge::Left, m.reserved.left),
                     (Edge::Right, m.reserved.right),
                 ] {
-                    let sum = all
+                    let deepest = all
                         .clone()
                         .filter(|(e, _)| *e == edge)
-                        .fold(0u32, |acc, (_, t)| acc.saturating_add(*t));
+                        .map(|(_, t)| *t).max().unwrap_or(0);
                     prop_assert_eq!(
                         total,
-                        sum,
+                        deepest,
                         "{:?} collapsed to {}, expected {}",
                         edge,
                         total,
-                        sum
+                        deepest
                     );
                 }
             }

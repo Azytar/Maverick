@@ -134,7 +134,8 @@ impl WindowManager {
         let mut client = Client::new(win, mon_idx, view);
         client.border_w = self.engine.cfg.border_w;
 
-        let mut unmanaged = false;
+        let mut desktop = false;
+        let mut dock = false;
         // `WM_PROTOCOLS` is read in the same pipeline as the other map-time
         // properties: the first `focus()` of this window then hits the cache
         // instead of paying a second round trip.
@@ -254,11 +255,8 @@ impl WindowManager {
                         if let Some(n) = self.window_type_name(a) {
                             client.window_types.push(n.to_string());
                         }
-                        if a == self.atoms.net_wm_window_type_desktop
-                            || a == self.atoms.net_wm_window_type_dock
-                        {
-                            unmanaged = true;
-                        }
+                        dock |= a == self.atoms.net_wm_window_type_dock;
+                        desktop |= a == self.atoms.net_wm_window_type_desktop;
                         if a == self.atoms.net_wm_window_type_dialog
                             || a == self.atoms.net_wm_window_type_utility
                             || a == self.atoms.net_wm_window_type_menu
@@ -271,7 +269,16 @@ impl WindowManager {
                 }
             }
 
-            if unmanaged {
+            if desktop || dock {
+                if dock {
+                    // Subscribe before mapping. An immediate unmap must not
+                    // leave behind the first reservation.
+                    self.conn.change_window_attributes(
+                        win,
+                        &ChangeWindowAttributesAux::new()
+                            .event_mask(EventMask::PROPERTY_CHANGE | EventMask::STRUCTURE_NOTIFY),
+                    )?;
+                }
                 if let Err(e) = self.conn.map_window(win) {
                     log::warn!("failed to map window {}: {}", win, e);
                 }
@@ -339,15 +346,14 @@ impl WindowManager {
                 .ok()
                 .and_then(|prop| prop.value32().map(Iterator::collect::<Vec<u32>>));
         } // cookies dropped here
+        if desktop || dock {
+            if dock {
+                self.track_dock(win, client.geom)?;
+            }
+            return Ok(());
+        }
         if let Some(list) = protocols_list {
             self.protocols.borrow_mut().insert(win, list);
-        }
-
-        if unmanaged {
-            // Docks and desktops are mapped but not managed: they reserve screen
-            // space through `_NET_WM_STRUT[_PARTIAL]` instead.
-            self.apply_dock_strut(win)?;
-            return Ok(());
         }
 
         // transient → inherit parent workspace, and remember the parent's real

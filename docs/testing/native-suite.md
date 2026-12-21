@@ -297,6 +297,19 @@ Not yet migrated: floating focus alternation and peek layers, urgency, vertical
 navigation, docks in every pairing, per-view geometry, and the `restore_layout`
 shortcut.
 
+### Panel regressions
+
+`cargo xtask test floating` includes `maverick-testkit/tests/panel_audit.rs`.
+It checks adjacent and stacked bars, late and deleted properties, unmap and
+remap, a disappearing panel during a property burst, a spanning dock on
+two RandR monitors, four edges across restart, fullscreen and Overview.
+The test reads client geometry as well as the published desktop area.
+
+The external stacking campaign captures the forced lower with QueryTree
+while the probe holds its private X server. After releasing it, the test
+expects the original order, matching EWMH publication and unchanged focus
+without another action from the test driver.
+
 ### Focus and View transitions
 
 The topology matrix checks every combination of 1–9 initial Views, active

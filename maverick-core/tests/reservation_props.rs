@@ -18,8 +18,8 @@ use proptest::prelude::*;
 // the order the docks registered in.
 //
 // Thickness values are untrusted in the real system (any window may publish
-// any `_NET_WM_STRUT[_PARTIAL]` CARDINALs), so the collapse has to saturate
-// rather than wrap.
+// any `_NET_WM_STRUT[_PARTIAL]` CARDINALs), so only the maximum local depth
+// on each edge contributes to the rectangular workarea.
 proptest! {
     #[test]
     fn per_edge_totals_only_grow_and_do_not_depend_on_order(
@@ -38,7 +38,7 @@ proptest! {
         prop_assert!(more.right >= base.right, "adding a reservation shrank the right total");
         for r in &regions {
             // A total always accounts for at least the whole of any single
-            // reservation on that edge, however the rest summed out.
+            // reservation on that edge, regardless of overlap.
             let one = ReservedArea::from_regions(&[*r]);
             match r.edge {
                 Edge::Top => prop_assert!(base.top >= one.top),

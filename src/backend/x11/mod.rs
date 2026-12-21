@@ -269,10 +269,8 @@ pub struct WindowManager {
     /// are gone OR this deadline elapses. The deadline is a HARD upper bound —
     /// shutdown never depends on client cooperation to finish.
     shutdown_deadline: Option<std::time::Instant>,
-    /// External dock windows we currently reserve space for, mapped to the
-    /// monitor index whose `reserved_regions` hold their reservation. Used to
-    /// remove the reservation exactly when the dock is destroyed/unmapped.
-    docks: std::collections::HashMap<Window, usize>,
+    /// Mapped panels, including those without an active reservation.
+    docks: struts::DockRegistry,
     /// When set, `EnterNotify`-driven focus (focus-follows-mouse) is ignored.
     /// Armed right after keyboard navigation and other programmatic focus
     /// changes so the pointer — parked over a tile edge — can't instantly undo
@@ -419,7 +417,7 @@ impl WindowManager {
         crate::work::bump(crate::work::Work::EventsDispatched);
         if ewmh::stacking_snapshot_stale(self.stacking_snapshot_sequence, sequence)
             && ewmh::stacking_observation(&ev, self.root).is_some_and(|win| {
-                self.engine.state.clients.contains_key(&win) || self.docks.contains_key(&win)
+                self.engine.state.clients.contains_key(&win) || self.docks.contains(win)
             })
         {
             self.stacking_dirty = true;
@@ -542,7 +540,7 @@ impl WindowManager {
             // `ScreenChangeNotifyEvent` funnel into the same re-detect handler as
             // a root ConfigureNotify would.
             Event::RandrNotify(_) | Event::RandrScreenChangeNotify(_) => {
-                self.handle_monitor_change()?
+                self.handle_monitor_change(false)?
             }
             // XKB keyboard changes. `MapNotify` covers remaps that never raise a
             // core `MappingNotify` (a pure XKB `setxkbmap`), `NewKeyboardNotify`
@@ -1094,6 +1092,7 @@ impl WindowManager {
         let (raw_keymap, raw_kpk, raw_min, numlock) = (ks.keysyms, ks.kpk, ks.min, ks.numlock);
         let keymap = build_keymap(&engine.cfg);
 
+        let docks = struts::DockRegistry::new(screen);
         let mut wm = WindowManager {
             managed: autostart::Managed::default(),
             restart_snapshot,
@@ -1128,7 +1127,7 @@ impl WindowManager {
             config_path,
             launch_args,
             shutdown_deadline: None,
-            docks: std::collections::HashMap::new(),
+            docks,
             pointer_guard_until: None,
             ptr_truth: PointerTruth::default(),
             last_event_time: 0,
@@ -1184,32 +1183,6 @@ impl WindowManager {
         wm.managed.reconcile(&wm.engine.cfg.managed);
         log::info!("maverick ready");
         Ok(wm)
-    }
-}
-
-/// Interpret a strut vector as every non-zero (edge, thickness). Both
-/// `_NET_WM_STRUT` (4 values) and `_NET_WM_STRUT_PARTIAL` (12 values) start
-/// with `[left, right, top, bottom]`; a single dock may reserve several edges
-/// at once, so all non-zero ones are returned.
-fn strut_edge(v: &[u32]) -> Option<Vec<(Edge, u32)>> {
-    let (left, right, top, bottom) = (v[0], v[1], v[2], v[3]);
-    let mut out: Vec<(Edge, u32)> = Vec::new();
-    if top > 0 {
-        out.push((Edge::Top, top));
-    }
-    if bottom > 0 {
-        out.push((Edge::Bottom, bottom));
-    }
-    if left > 0 {
-        out.push((Edge::Left, left));
-    }
-    if right > 0 {
-        out.push((Edge::Right, right));
-    }
-    if out.is_empty() {
-        None
-    } else {
-        Some(out)
     }
 }
 

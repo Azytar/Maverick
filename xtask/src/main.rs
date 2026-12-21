@@ -277,6 +277,8 @@ const TESTKIT_FLOATING: Step = Step {
         "maverick-testkit",
         "--test",
         "floating",
+        "--test",
+        "panel_audit",
         "--locked",
         "--",
         "--ignored",

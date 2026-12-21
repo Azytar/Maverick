@@ -5,7 +5,7 @@ Rust. A **View** is a horizontal ribbon of columns. Each column holds one
 or more windows in weighted rows. The viewport follows focus along the
 ribbon, so adding a column can extend the workspace beyond the screen.
 
-**[2.0.0-rc.8](CHANGELOG.md)** · [Release candidate scope](#status) ·
+**[2.0.0-rc.9](CHANGELOG.md)** · [Release candidate scope](#status) ·
 [Installation](#installation) · [Español](README.es.md)
 
 ![Maverick Motion shows spatial navigation, weighted rows and Overview in a 41-second showcase.](docs/screenshots/motion.webp)
@@ -159,6 +159,17 @@ the windows. Maverick uses RandR monitor names within a session. Reconnecting
 a display does not automatically move the windows back.
 When you use `move_mon`, focus follows the window to the corresponding View
 on the destination monitor, or its last View if it has fewer Views.
+
+### Panels and workareas
+
+Maverick follows panel reservations without extra TOML keys. Two 24-pixel
+bars side by side share one 24-pixel inset. For two stacked bars, the second
+panel should advertise a total depth of 48 pixels. Hiding or closing either
+bar preserves the space required by the other.
+
+For Polybar use `override-redirect = false` in its configuration. See
+[panels and workareas](docs/configuration.md#panels-and-workareas) for
+multiple displays and dynamic updates.
 
 ### Autostart
 

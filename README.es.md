@@ -6,7 +6,7 @@ columna aloja una o más ventanas en filas ponderadas. El área visible sigue
 al foco por la cinta, que puede extenderse más allá de la pantalla al
 añadir columnas.
 
-**[2.0.0-rc.8](CHANGELOG.md)** · [Alcance del candidato](#estado) ·
+**[2.0.0-rc.9](CHANGELOG.md)** · [Alcance del candidato](#estado) ·
 [Instalación](#instalación) · [English](README.md)
 
 ![Maverick Motion muestra la navegación espacial, las filas ponderadas y Overview en 41 segundos.](docs/screenshots/motion.webp)
@@ -165,6 +165,18 @@ nuevo. Maverick identifica los monitores por nombre RandR durante la sesión.
 Volver a conectar una pantalla no devuelve automáticamente las ventanas.
 Al usar `move_mon`, el foco acompaña a la ventana al View correspondiente
 del monitor de destino, o al último si tiene menos Views.
+
+### Barras y área de trabajo
+
+Maverick respeta las reservas de los paneles X11 sin añadir claves al TOML.
+Dos barras de 24 píxeles que comparten el borde superior dejan un margen
+de 24 píxeles. Si colocas una debajo de la otra, la segunda debe anunciar
+una profundidad total de 48 píxeles. Al ocultar o cerrar una barra, se
+mantiene el espacio necesario para las que quedan.
+
+Para Polybar usa `override-redirect = false` en su configuración. Consulta
+[las reservas de paneles](docs/configuration.md#panels-and-workareas) para
+ver cómo funcionan en varias pantallas.
 
 ### Inicio automático
 

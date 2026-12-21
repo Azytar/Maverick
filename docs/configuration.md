@@ -319,7 +319,31 @@ during a reload. If a child still has not exited after the bounded restart
 wait, Maverick cancels the restart to avoid a duplicate. Abrupt termination
 of Maverick can leave children running.
 
-Docks that publish struts reserve workarea automatically.
+## Panels and workareas
+
+Use a regular X11 `_NET_WM_WINDOW_TYPE_DOCK` window that publishes
+`_NET_WM_STRUT_PARTIAL` or `_NET_WM_STRUT`. With Polybar, put
+`override-redirect = false` in its bar section. Maverick leaves
+override-redirect windows under the application's control.
+
+A panel may set its reservation after mapping or change it while visible.
+Unmapping releases its space. Remapping reads the current values. An
+auto-hiding panel that stays mapped should publish the depth of its
+remaining reveal strip, or zero to release all space. A valid twelve-value
+partial property takes precedence even when all depths are zero. Deleting
+it exposes a valid four-value legacy reservation.
+
+Maverick uses one rectangular workarea per output. A strip intersecting
+only part of the edge affects that output's entire usable rectangle.
+The most restrictive inset wins on each edge. A strip crossing several
+monitors affects each one it intersects. A bottom panel 50 pixels tall on
+a monitor ending 256 pixels above the desktop bottom reports 306 pixels.
+Only 50 are deducted from that monitor. The X11 `_NET_WORKAREA` property
+publishes the bounding rectangle across outputs for each desktop.
+
+Tiled and maximized windows and Overview use the available rectangle.
+Fullscreen may cover a panel. Leaving fullscreen restores the current
+reservation, including changes made while the panel was covered.
 
 ## Optional file chooser portals
 

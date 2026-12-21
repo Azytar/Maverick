@@ -26,8 +26,8 @@ pub struct ReservedArea {
 }
 
 impl ReservedArea {
-    /// Collapse trackable regions into per-edge totals. Reservations on the same
-    /// edge stack: two docks that both reserve the top simply add up.
+    /// A rectangular workarea must clear the deepest inset on each edge.
+    /// A stacked panel already includes the panels between it and the edge.
     pub fn from_regions(regions: &[ReservedRegion]) -> Self {
         let mut a = ReservedArea::default();
         for r in regions {
@@ -37,7 +37,7 @@ impl ReservedArea {
                 Edge::Left => &mut a.left,
                 Edge::Right => &mut a.right,
             };
-            *slot = slot.saturating_add(r.thickness);
+            *slot = (*slot).max(r.thickness);
         }
         a
     }
@@ -389,13 +389,15 @@ mod reservation_tests {
     }
 
     #[test]
-    fn two_docks_stack_on_same_edge() {
-        // Two top docks (22 + 40) both reserve the top edge.
+    fn deepest_inset_wins_until_its_owner_leaves() {
+        // Both depths start at the same edge.
         let mut m = mon();
         m.set_reserved_region(0x1001, Edge::Top, 22);
         m.set_reserved_region(0x1002, Edge::Top, 40);
-        assert_eq!(m.reserved.top, 62);
-        assert_eq!(m.workarea, Rect::new(0, 62, 1920, 1018));
+        assert_eq!(m.reserved.top, 40);
+        assert_eq!(m.workarea, Rect::new(0, 40, 1920, 1040));
+        assert!(m.remove_reserved_region(0x1002));
+        assert_eq!(m.workarea, Rect::new(0, 22, 1920, 1058));
     }
 
     #[test]

@@ -10,7 +10,15 @@ sets its supported contract. The `0.x` line makes no compatibility promise.
 
 ## [Unreleased]
 
-## [2.0.0-rc.8] - not released
+## [2.0.0-rc.9] - not released
+
+### Fixed
+
+- Derive per-output workareas from the union of intersecting panel reservations.
+  Handle adjacent and stacked panels, late struts and hidden or remapped docks.
+- Verify external restacking and subsequent repair as distinct X11 observations.
+
+## [2.0.0-rc.8] - superseded draft
 
 ### Added
 

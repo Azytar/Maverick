@@ -206,14 +206,26 @@ def external_cases(session):
     session.command(f"external {target} 0 0")
     time.sleep(0.03)
     assert session.settle(count)["real"] == before["real"]
-    # A real external restack bypasses redirect. No WM action follows it; a
-    # stale property cannot be rescued by an unrelated focus/layout command.
-    session.command(f"external {target} 1 0")
-    changed = wait_for(lambda: (v if v["real"] != before["real"] else None)
-                       if (v := session.command("stack")) else None, "external restack did not reach X11")
-    updated = session.settle(count)
-    assert updated["real"] == changed["real"]
-    print("PASS: external restack updates published stacking without another WM action", flush=True)
+    def lower_and_expect_repair(window, original):
+        # QueryTree inside the probe's server grab proves the lower actually
+        # reached X11. After release, require both an independent readback and
+        # the EWMH publication to recover with no intervening focus command.
+        assert original["real"][-1] == window
+        lowered = session.command(f"external {window} 1 0")
+        assert lowered["real"] == [window, *original["real"][:-1]], lowered
+
+        def repaired():
+            current = session.command("stack")
+            if current["real"] == original["real"] and current["equal"]:
+                return current
+
+        restored = wait_for(repaired, "external restack was not repaired and published")
+        assert restored["managed"] == original["managed"]
+        assert restored["focus"] == original["focus"]
+        assert restored["active"] == original["active"]
+
+    lower_and_expect_repair(target, before)
+    print("PASS: external restack repaired and published without another WM action", flush=True)
     # Burst commands are deliberately not settled individually.
     for index in range(40):
         x11.activate(session.env, session.windows[index % count])
@@ -224,9 +236,7 @@ def external_cases(session):
     dock = session.command("dockid")
     state = session.settle(count)
     assert dock in state["published"]
-    session.command(f"external {dock} 1 0")
-    wait_for(lambda: session.command("stack")["real"][0] == dock, "external dock lower did not reach X11")
-    assert session.settle(count)["real"][0] == dock
+    lower_and_expect_repair(dock, state)
     session.command("remove")
     session.settle(count)
     print("PASS: rapid focus and external dock restacking preserve server equivalence", flush=True)

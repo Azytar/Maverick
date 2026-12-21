@@ -31,7 +31,7 @@ static void array(const unsigned long *values, unsigned long count) {
     putchar(']');
 }
 
-static void stack_snapshot(Display *d, Window root, Window dock) {
+static void stack_snapshot(Display *d, Window root, Window dock, int grabbed) {
     unsigned long nmanaged = 0, npublished = 0, nactive = 0;
     unsigned long *managed = windows_property(d, root, "_NET_CLIENT_LIST", &nmanaged);
     unsigned long *published = windows_property(d, root, "_NET_CLIENT_LIST_STACKING", &npublished);
@@ -41,6 +41,7 @@ static void stack_snapshot(Display *d, Window root, Window dock) {
     int revert;
     if (!XQueryTree(d, root, &returned_root, &parent, &children, &count) ||
         !XGetInputFocus(d, &focused, &revert)) exit(2);
+    if (grabbed) { XUngrabServer(d); XSync(d, False); }
     for (unsigned i = 0; i < count; i++)
         if (contains(managed, nmanaged, children[i]) || children[i] == dock) children[used++] = children[i];
     int same = used == npublished;
@@ -106,7 +107,7 @@ int main(int argc, char **argv) {
             array(list, amount); putchar('\n'); fflush(stdout);
             continue;
         } else if (!strcmp(cmd, "stack\n")) {
-            stack_snapshot(d, root, dock); fflush(stdout); continue;
+            stack_snapshot(d, root, dock, 0); fflush(stdout); continue;
         } else if (!strcmp(cmd, "arm\n")) {
             XSync(d, False);
             while (XPending(d)) { XEvent event; XNextEvent(d, &event); }
@@ -147,10 +148,14 @@ int main(int argc, char **argv) {
             Window target; int bypass, above;
             if (sscanf(cmd + 9, "%lu %d %d", &target, &bypass, &above) != 3) return 3;
             XSetWindowAttributes attr = {0};
+            /* Freeze only our private test server until QueryTree has seen
+             * the change. Maverick can repair it before the next poll. */
+            if (bypass) XGrabServer(d);
             if (bypass) { attr.override_redirect = True; XChangeWindowAttributes(d, target, CWOverrideRedirect, &attr); }
             if (above) XRaiseWindow(d, target); else XLowerWindow(d, target);
             if (bypass) { attr.override_redirect = False; XChangeWindowAttributes(d, target, CWOverrideRedirect, &attr); }
-            XSync(d, False); puts("{\"external\":true}"); fflush(stdout); continue;
+            stack_snapshot(d, root, dock, bypass);
+            fflush(stdout); continue;
         } else if (!strncmp(cmd, "destroy-id ", 11)) {
             Window target;
             if (sscanf(cmd + 11, "%lu", &target) != 1) return 3;

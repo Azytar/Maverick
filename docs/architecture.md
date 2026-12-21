@@ -258,6 +258,20 @@ reservations, settles floating geometry and cameras, then arranges and
 publishes EWMH state. The restart protocol keeps its existing format.
 Output IDs come from live detection after the geometry compatibility check.
 
+## Panel geometry
+
+`DockRegistry` tracks mapped panel IDs, their actual bounds for stacking
+and their declared strips for layout. It subscribes before mapping and
+ignores property events for retired IDs. A zero depth changes the
+reservation while keeping the panel in its stacking layer.
+
+`WorkareaResolver` projects each `ReservationRegion` from the root coordinate
+space onto every output. Spans include both endpoints. The resulting local
+insets retain the owner ID. `ReservedArea` takes the maximum on each edge.
+Each changed workarea retargets the camera before layout. The backend then
+publishes one workarea update. RandR changes reproject the original strips
+so monitor indices never become persistent panel identities.
+
 ## Autostart and process ownership
 
 `Startup::detect` consumes the one-shot PID marker before any child can

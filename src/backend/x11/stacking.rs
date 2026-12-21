@@ -55,13 +55,9 @@ impl WindowManager {
         if self.engine.state.monitors[mon_idx].ws().overview {
             return;
         }
-        let mut dock_wins: Vec<Window> = self
+        let dock_wins = self
             .docks
-            .iter()
-            .filter(|&(_, &dm)| dm == mon_idx)
-            .map(|(&d, _)| d)
-            .collect();
-        dock_wins.sort_unstable();
+            .on_screen(self.engine.state.monitors[mon_idx].screen);
         let order = maverick_core::stacking::stack_order(
             &self.engine.state,
             mon_idx,

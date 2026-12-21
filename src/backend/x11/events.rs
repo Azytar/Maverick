@@ -96,7 +96,7 @@ impl WindowManager {
             self.unmanage(e.window, true)?;
         }
         // Drop any dock reservation the (unmanaged) window held.
-        if self.docks.contains_key(&e.window) {
+        if self.docks.contains(e.window) {
             self.remove_dock(e.window)?;
         }
         Ok(())
@@ -118,7 +118,7 @@ impl WindowManager {
         }
 
         if !self.engine.state.clients.contains_key(&e.window) {
-            if self.docks.contains_key(&e.window) {
+            if self.docks.contains(e.window) {
                 self.remove_dock(e.window)?;
             }
             return Ok(());
@@ -290,8 +290,8 @@ impl WindowManager {
         e: ConfigureNotifyEvent,
     ) -> Result<(), Box<dyn std::error::Error>> {
         if e.window == self.root {
-            self.handle_monitor_change()?;
-            return Ok(());
+            let resized = e.response_type & 0x80 == 0 && self.docks.resize_root(e.width, e.height);
+            return self.handle_monitor_change(resized);
         }
         // A `SendEvent`-generated ConfigureNotify. `apply_geom` fabricates one
         // of these for every client (ICCCM requires it), and because the WM
@@ -300,6 +300,13 @@ impl WindowManager {
         // bottom of the stack in a real ConfigureNotify), not a server stacking
         // observation. Its geometry is redundant too, so drop the whole event.
         if e.response_type & 0x80 != 0 {
+            return Ok(());
+        }
+        if self.docks.contains(e.window) {
+            self.move_dock(
+                e.window,
+                Rect::new(e.x.into(), e.y.into(), e.width.into(), e.height.into()),
+            );
             return Ok(());
         }
         // Observation of X11 Real, never an instruction.
@@ -365,7 +372,10 @@ impl WindowManager {
     /// Root ConfigureNotify and RandR can both describe the same change.
     /// Rebuild index-based X resources only once, after the core has matched
     /// the outputs. Layout is projected after all reservations are settled.
-    pub(super) fn handle_monitor_change(&mut self) -> Result<(), Box<dyn std::error::Error>> {
+    pub(super) fn handle_monitor_change(
+        &mut self,
+        root_resized: bool,
+    ) -> Result<(), Box<dyn std::error::Error>> {
         let screen = &self.conn.setup().roots[self.screen_num];
         let monitors = &self.engine.state.monitors;
         let outputs = detect_outputs(
@@ -373,7 +383,7 @@ impl WindowManager {
             screen,
             monitors.iter().all(|m| m.output_id.is_none()),
         )?;
-        if !self.engine.state.outputs_changed(&outputs) {
+        if !root_resized && !self.engine.state.outputs_changed(&outputs) {
             return Ok(());
         }
         log::info!(
@@ -389,13 +399,10 @@ impl WindowManager {
         if dragged.is_some() {
             self.conn.ungrab_pointer(x11rb::CURRENT_TIME)?.check()?;
         }
-        let Some(change) = self
+        let change = self
             .engine
             .state
-            .reconcile_outputs(&outputs, self.engine.cfg.n_tags)
-        else {
-            return Ok(());
-        };
+            .reconcile_outputs(&outputs, self.engine.cfg.n_tags);
         self.overviews.clear();
         self.last_stack_order.clear();
         self.stacking_dirty = true;
@@ -414,7 +421,7 @@ impl WindowManager {
         // new positions of relocated windows for taskbars and pagers.
         self.refresh_view_properties()?;
         let focused = self.engine.state.monitors[self.engine.state.sel_mon].focused;
-        if change.restore_focus {
+        if change.is_some_and(|c| c.restore_focus) {
             self.restore_focus(focused)?;
         }
         #[cfg(debug_assertions)]
@@ -452,13 +459,7 @@ impl WindowManager {
             self.protocols.borrow_mut().remove(&e.window);
             return Ok(());
         }
-        // A dock changing (or clearing) its strut updates its reservation. This
-        // fires for unmanaged windows too, so handle it before the DELETE guard
-        // and before the client lookup. No `!contains_key` gate: a dock that
-        // lost the map/manage race is already managed when its strut notify
-        // arrives, and skipping the refresh would leave a stale reservation.
-        // `apply_dock_strut` is idempotent (re-registers / clears), and windows
-        // without any strut property fall through to a no-op `remove_dock`.
+        // Deletion can expose a legacy strut. Only live panels may reserve space.
         if e.atom == self.atoms.net_wm_strut_partial || e.atom == self.atoms.net_wm_strut {
             self.apply_dock_strut(e.window)?;
             return Ok(());

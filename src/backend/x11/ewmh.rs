@@ -299,7 +299,7 @@ impl WindowManager {
                 .children
                 .into_iter()
                 .filter(|win| {
-                    self.engine.state.clients.contains_key(win) || self.docks.contains_key(win)
+                    self.engine.state.clients.contains_key(win) || self.docks.contains(*win)
                 })
                 .collect();
             Ok((sequence, out))

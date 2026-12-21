@@ -63,6 +63,7 @@ pub mod focus;
 pub mod layout;
 pub mod navigation;
 pub mod present;
+pub mod reservations;
 pub mod rows;
 pub mod stacking;
 pub mod topology;
