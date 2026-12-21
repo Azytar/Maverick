@@ -5,7 +5,7 @@ Rust. A **View** is a horizontal ribbon of columns. Each column holds one
 or more windows in weighted rows. The viewport follows focus along the
 ribbon, so adding a column can extend the workspace beyond the screen.
 
-**[2.0.0-rc.3](CHANGELOG.md)** · [Release candidate scope](#status) ·
+**[2.0.0-rc.4](CHANGELOG.md)** · [Release candidate scope](#status) ·
 [Installation](#installation) · [Español](README.es.md)
 
 ![Maverick Motion shows spatial navigation, weighted rows and Overview in a 41-second showcase.](docs/screenshots/motion.webp)
@@ -141,6 +141,16 @@ windows and shortcuts, restores stopped `managed` helpers and leaves `commands`
 alone. Once `exec` succeeds, a crash in the new instance requires a fresh start.
 
 Keep a way back to another session while Maverick is in preview.
+
+### Monitor changes
+
+When you disconnect a monitor, its columns and floating windows move to
+the first View of the first surviving monitor in the previous order. Other
+outputs keep their Views. If all outputs change, the first new monitor takes
+the windows. Maverick uses RandR monitor names within a session. Reconnecting
+a display does not automatically move the windows back.
+When you use `move_mon`, focus follows the window to the corresponding View
+on the destination monitor, or its last View if it has fewer Views.
 
 ### Autostart
 

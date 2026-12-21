@@ -277,6 +277,9 @@ impl RestartState {
             || state.clients.keys().any(|win| !self.contains(*win));
         let mut placed = std::collections::HashSet::new();
         for (mi, mon) in self.0.monitors.iter_mut().enumerate() {
+            // Output ids are session-local. Take them from the live snapshot
+            // after the geometry check, without changing the handoff format.
+            mon.output_id = state.monitors[mi].output_id;
             // Docks may have changed while the process image was replaced.
             mon.reserved_regions = state.monitors[mi].reserved_regions.clone();
             mon.recalc_geometry();

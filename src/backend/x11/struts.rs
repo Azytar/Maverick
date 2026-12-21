@@ -15,7 +15,7 @@
 //!
 //! # Monitor assignment
 //!
-//! `monitor_for_strut` attributes a dock by a point inside its reserved span
+//! `strut_monitor` attributes a dock by a point inside its reserved span
 //! (the strut's perpendicular midpoint combined with the window centre), which
 //! is what makes a partial-edge dock land on the monitor that actually shows
 //! it. Failing that it falls back to the window-geometry centre, then to
@@ -39,170 +39,90 @@
 use super::*;
 use crate::core::layout::fs_ctx;
 
-impl WindowManager {
-    /// Read a window's strut as a list of (edge, thickness), preferring
-    /// `_NET_WM_STRUT_PARTIAL` and falling back to `_NET_WM_STRUT`. A single
-    /// dock may reserve space on more than one edge (a panel plus a launcher
-    /// reserving `top` *and* `left`), so this returns every non-zero edge
-    /// instead of a single priority-picked one. Returns `None` when the window
-    /// has neither strut property.
-    pub(super) fn read_strut(&self, win: Window) -> Option<Vec<(Edge, u32)>> {
-        let partial = self
-            .conn
-            .get_property(
-                false,
-                win,
-                self.atoms.net_wm_strut_partial,
-                AtomEnum::CARDINAL,
-                0,
-                12,
-            )
-            .ok()?
-            .reply()
-            .ok();
-        if let Some(p) = partial {
-            if p.type_ == u32::from(AtomEnum::CARDINAL) {
-                let v: Vec<u32> = p
-                    .value32()
-                    .map(std::iter::Iterator::collect)
-                    .unwrap_or_default();
-                if v.len() >= 4 {
-                    return strut_edge(&v);
-                }
+/// The span follows the four thicknesses, with one pair per edge in
+/// left/right/top/bottom order. Compute in u64 before narrowing CARDINALs.
+fn strut_monitor(monitors: &[Monitor], values: &[u32], center: (i32, i32)) -> usize {
+    let containing = |(x, y)| monitors.iter().position(|m| m.screen.contains(x, y));
+    if let Some(spans) = values.get(4..12) {
+        for (edge, pair) in spans.chunks_exact(2).enumerate() {
+            if values[edge] == 0 || pair[1] < pair[0] {
+                continue;
+            }
+            let mid = (u64::from(pair[0]) + u64::from(pair[1])) / 2;
+            let Ok(mid) = i32::try_from(mid) else {
+                continue;
+            };
+            let point = if edge < 2 {
+                (center.0, mid)
+            } else {
+                (mid, center.1)
+            };
+            if let Some(index) = containing(point) {
+                return index;
             }
         }
+    }
+    containing(center).unwrap_or(0)
+}
 
-        let basic = self
-            .conn
-            .get_property(
-                false,
-                win,
-                self.atoms.net_wm_strut,
-                AtomEnum::CARDINAL,
-                0,
-                4,
-            )
-            .ok()?
-            .reply()
-            .ok()?;
-        if basic.type_ == u32::from(AtomEnum::CARDINAL) {
-            let v: Vec<u32> = basic
-                .value32()
-                .map(std::iter::Iterator::collect)
-                .unwrap_or_default();
-            if v.len() >= 4 {
-                return strut_edge(&v);
+struct DockReservation {
+    monitor: usize,
+    edges: Vec<(Edge, u32)>,
+}
+
+impl WindowManager {
+    /// Use a single snapshot of the strut for both thickness and attribution.
+    fn read_strut(&self, win: Window) -> Option<DockReservation> {
+        for (atom, size) in [
+            (self.atoms.net_wm_strut_partial, 12),
+            (self.atoms.net_wm_strut, 4),
+        ] {
+            let reply = self
+                .conn
+                .get_property(false, win, atom, AtomEnum::CARDINAL, 0, size)
+                .ok()?
+                .reply()
+                .ok()?;
+            if reply.type_ != u32::from(AtomEnum::CARDINAL) {
+                continue;
             }
+            let values: Vec<_> = reply.value32()?.collect();
+            if values.len() < 4 {
+                continue;
+            }
+            let edges = strut_edge(&values)?;
+            let monitors = &self.engine.state.monitors;
+            let monitor = if monitors.len() > 1 {
+                let geom = self.conn.get_geometry(win).ok()?.reply().ok()?;
+                let center = (
+                    i32::from(geom.x) + i32::from(geom.width) / 2,
+                    i32::from(geom.y) + i32::from(geom.height) / 2,
+                );
+                strut_monitor(monitors, &values, center)
+            } else {
+                0
+            };
+            return Some(DockReservation { monitor, edges });
         }
         None
     }
 
-    /// Pick the monitor a strut belongs to. Uses the dock's reserved-extent
-    /// centre to find the containing monitor, falling back to the window
-    /// geometry centre and then to monitor 0.
-    ///
-    /// The extent centre is taken from `_NET_WM_STRUT_PARTIAL`'s start/end
-    /// fields: a dock that covers only part of an edge — or spans two monitors —
-    /// is attributed to the monitor actually containing its span, not just its
-    /// window centre.
-    pub(super) fn monitor_for_strut(&self, win: Window, struts: &[(Edge, u32)]) -> usize {
-        // Hostile CARDINALs can exceed i32::MAX: `as i32` would wrap them
-        // negative and misattribute the dock. Saturate instead.
-        fn sat(v: u32) -> i32 {
-            v.min(i32::MAX as u32) as i32
+    /// The cached indices refer to the previous topology. Re-evaluate live
+    /// docks before projecting any output, including docks on removed screens.
+    pub(super) fn refresh_dock_reservations(&mut self) {
+        let previous = std::mem::take(&mut self.docks);
+        for monitor in &mut self.engine.state.monitors {
+            monitor
+                .reserved_regions
+                .retain(|r| !previous.contains_key(&r.owner));
+            monitor.recalc_geometry();
         }
-        let geom = || -> Option<(i32, i32)> {
-            if let Ok(Ok(g)) = self
-                .conn
-                .get_geometry(win)
-                .map(x11rb::cookie::Cookie::reply)
-            {
-                Some((
-                    g.x as i32 + g.width as i32 / 2,
-                    g.y as i32 + g.height as i32 / 2,
-                ))
-            } else {
-                None
-            }
-        };
-        // Candidate points, one per reserved edge: a multi-edge dock
-        // (`top` + `left`) must be attributable by ANY of its spans, not
-        // just `struts.first()`.
-        let mut candidates: Vec<(i32, i32)> = Vec::new();
-        if let Some(p) = self
-            .conn
-            .get_property(
-                false,
-                win,
-                self.atoms.net_wm_strut_partial,
-                AtomEnum::CARDINAL,
-                0,
-                12,
-            )
-            .ok()
-            .and_then(|c| c.reply().ok())
-        {
-            if p.type_ == u32::from(AtomEnum::CARDINAL) {
-                let v: Vec<u32> = p
-                    .value32()
-                    .map(std::iter::Iterator::collect)
-                    .unwrap_or_default();
-                if v.len() >= 12 {
-                    if let Some((cx, cy)) = geom() {
-                        for (edge, _) in struts {
-                            // Midpoint of the dock's span along the *perpendicular*
-                            // axis; the coordinate on the edge axis comes from the
-                            // window centre.
-                            let span_mid = match edge {
-                                Edge::Left | Edge::Right => {
-                                    let s = sat(v[4]);
-                                    let e = sat(v[5]);
-                                    if e > s {
-                                        Some((s + e) / 2)
-                                    } else {
-                                        Some(s)
-                                    }
-                                }
-                                Edge::Top | Edge::Bottom => {
-                                    let s = sat(v[8]);
-                                    let e = sat(v[9]);
-                                    if e > s {
-                                        Some((s + e) / 2)
-                                    } else {
-                                        Some(s)
-                                    }
-                                }
-                            };
-                            candidates.push(match edge {
-                                Edge::Left | Edge::Right => (cx, span_mid.unwrap_or(cy)),
-                                Edge::Top | Edge::Bottom => (span_mid.unwrap_or(cx), cy),
-                            });
-                        }
-                    }
-                }
+        for win in previous.into_keys() {
+            if let Some(dock) = self.read_strut(win) {
+                self.engine.state.monitors[dock.monitor].set_reserved_regions(win, &dock.edges);
+                self.docks.insert(win, dock.monitor);
             }
         }
-        // First monitor containing ANY candidate span point wins.
-        for &(cx, cy) in &candidates {
-            for (i, m) in self.engine.state.monitors.iter().enumerate() {
-                let s = &m.screen;
-                if cx >= s.x
-                    && cx < s.x.saturating_add(s.w.min(i32::MAX as u32) as i32)
-                    && cy >= s.y
-                    && cy < s.y.saturating_add(s.h.min(i32::MAX as u32) as i32)
-                {
-                    return i;
-                }
-            }
-        }
-        let (cx, cy) = geom().unwrap_or((0, 0));
-        for (i, m) in self.engine.state.monitors.iter().enumerate() {
-            let s = &m.screen;
-            if cx >= s.x && cx < s.x + s.w as i32 && cy >= s.y && cy < s.y + s.h as i32 {
-                return i;
-            }
-        }
-        0
     }
 
     /// Recompute each of `mon_idx`'s workspaces' camera target against the
@@ -241,19 +161,18 @@ impl WindowManager {
         win: Window,
     ) -> Result<(), Box<dyn std::error::Error>> {
         match self.read_strut(win) {
-            Some(struts) if !struts.is_empty() => {
+            Some(DockReservation { monitor: mi, edges }) => {
                 if self.engine.state.monitors.is_empty() {
                     return Ok(());
                 }
-                let mi = self
-                    .monitor_for_strut(win, &struts)
-                    .min(self.engine.state.monitors.len() - 1);
-                // Register every reserved edge in one call: a single dock may
-                // reserve `top` *and* `left`, and `set_reserved_regions` drops
-                // the owner's previous regions — two calls would erase each
-                // other's edge.
-                self.engine.state.monitors[mi].set_reserved_regions(win, &struts);
-                if self.docks.insert(win, mi).is_none() {
+                self.engine.state.monitors[mi].set_reserved_regions(win, &edges);
+                if let Some(old) = self.docks.insert(win, mi) {
+                    if old != mi {
+                        self.engine.state.monitors[old].remove_reserved_region(win);
+                        self.retarget_cameras(old);
+                        self.arrange(old)?;
+                    }
+                } else {
                     // Newly tracked dock: watch for later strut / destroy changes.
                     let _ = self.conn.change_window_attributes(
                         win,
@@ -299,6 +218,25 @@ impl WindowManager {
 mod tests {
     use super::*;
     use proptest::prelude::*;
+
+    #[test]
+    fn right_and_bottom_use_their_own_spans_and_large_cardinals_do_not_wrap() {
+        let monitors = [
+            Monitor::new(Rect::new(0, 0, 800, 600), 1),
+            Monitor::new(Rect::new(800, 0, 800, 600), 1),
+            Monitor::new(Rect::new(0, 600, 800, 600), 1),
+        ];
+        let mut values = [0; 12];
+        values[3] = 20;
+        values[10..12].copy_from_slice(&[810, 1200]);
+        assert_eq!(strut_monitor(&monitors, &values, (10, 50)), 1);
+        values[3] = 0;
+        values[1] = 10;
+        values[6..8].copy_from_slice(&[610, 1100]);
+        assert_eq!(strut_monitor(&monitors, &values, (10, 50)), 2);
+        values[6..8].copy_from_slice(&[u32::MAX - 1, u32::MAX]);
+        assert_eq!(strut_monitor(&monitors, &values, (850, 50)), 1);
+    }
 
     // The reservation pipeline is the one place where a value the window manager
     // never authored reaches geometry the layout then presents:

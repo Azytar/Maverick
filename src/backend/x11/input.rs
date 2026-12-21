@@ -150,8 +150,8 @@ impl WindowManager {
 
         // Subscribe to RandR change events so hotplug / resolution changes are
         // handled even when the server does not deliver a root ConfigureNotify.
-        // Ask for the screen, crtc, output and output-property changes only —
-        // anything else (providers, leases) is irrelevant to us.
+        // Logical monitor changes need not resize the root or move any CRTC.
+        // Older servers may reject the extended mask, so retry without it.
         use x11rb::protocol::randr::{ConnectionExt as _, NotifyMask};
         let rr_mask = NotifyMask::from(
             u16::from(NotifyMask::SCREEN_CHANGE)
@@ -159,7 +159,14 @@ impl WindowManager {
                 | u16::from(NotifyMask::OUTPUT_CHANGE)
                 | u16::from(NotifyMask::OUTPUT_PROPERTY),
         );
-        let _ = self.conn.randr_select_input(self.root, rr_mask);
+        if let Ok(cookie) = self
+            .conn
+            .randr_select_input(self.root, rr_mask | NotifyMask::RESOURCE_CHANGE)
+        {
+            if cookie.check().is_err() {
+                let _ = self.conn.randr_select_input(self.root, rr_mask);
+            }
+        }
         Ok(())
     }
 

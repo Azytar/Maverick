@@ -10,7 +10,30 @@ sets its supported contract. The `0.x` line makes no compatibility promise.
 
 ## [Unreleased]
 
-## [2.0.0-rc.3] - not released
+## [2.0.0-rc.4] - not released
+
+### Fixed
+
+- Match surviving RandR monitors by identity across removal, reordering,
+  resizing and repositioning. Removing a lower index no longer duplicates
+  windows or invalidates the next restart. Preserve dynamic Views, grouped
+  rows, floats, the selected output and deferred focus on surviving outputs.
+- Rebuild panel reservations and publish the current desktop and relocated
+  clients after hotplug. Use the correct partial spans for right and bottom
+  panels and avoid overflowing large coordinates.
+- Keep pagers in sync when selecting an empty output. Moving a focused
+  client to another output reveals its destination View before handing over
+  keyboard focus.
+- Ignore duplicate notifications, including when a panel reduces the workarea.
+  Refresh the root size on servers without RandR monitor support.
+
+### Added
+
+- Pure Rust topology tests cover 12,288 transitions. The native X11 suite
+  adds and removes a logical RandR monitor, checks panel space and validates
+  the surviving View through a subsequent restart.
+
+## [2.0.0-rc.3] - superseded draft
 
 ### Fixed
 

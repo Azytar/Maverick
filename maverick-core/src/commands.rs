@@ -2298,6 +2298,7 @@ impl Command for FocusMonitor {
         // `monitors[cur]`.
         if cur >= n {
             state.sel_mon = 0;
+            cmds.push(Effect::SetCurrentDesktop(state.monitors[0].active_index()));
             let to = state.best_focus(0);
             cmds.push(Effect::FocusWindow(to));
             return CommandReport::with_event(cmds, Event::FocusChanged { from: None, to });
@@ -2311,6 +2312,9 @@ impl Command for FocusMonitor {
             cmds.push(Effect::Unfocus(fw));
         }
         state.sel_mon = new;
+        cmds.push(Effect::SetCurrentDesktop(
+            state.monitors[new].active_index(),
+        ));
         let to = state.best_focus(new);
         cmds.push(Effect::FocusWindow(to));
         CommandReport::with_event(cmds, Event::FocusChanged { from, to })
@@ -2415,6 +2419,12 @@ impl Command for MoveWindowToMonitor {
             // View's id, which would name an unrelated View there.
             c.workspace = state.monitors[new_mi].workspaces[dst_ws].id;
         }
+        // Focus will follow the client. Reveal its actual destination View
+        // even when this monitor was previously showing a different one.
+        let destination = state.monitors[new_mi].workspaces[dst_ws].id;
+        state.monitors[new_mi].goto_view(destination);
+        cmds.push(Effect::SetWindowDesktop { win, ws: dst_ws });
+        cmds.push(Effect::SetCurrentDesktop(dst_ws));
         // Refresh the maximize-overlay owner on both the source (which just lost
         // the window) and destination (which just gained it) monitors so neither
         // keeps a stale `presented_maximize` reference.

@@ -11,7 +11,7 @@ description = "Private process, environment and X11 fixtures for Maverick's nati
 
 [dependencies]
 tempfile.workspace = true
-x11rb = { version = "0.13", default-features = false, features = ["xtest"] }
+x11rb = { version = "0.13", default-features = false, features = ["xtest", "randr"] }
 rustix = { version = "1", default-features = false, features = [
     "std",
     "event",

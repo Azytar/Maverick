@@ -362,199 +362,68 @@ impl WindowManager {
         Ok(())
     }
 
-    /// Re-detect the monitor topology and redistribute clients. Shared by the
-    /// root `ConfigureNotify` path (some servers report resolution changes
-    /// there) and the `RandR` notify handlers in `mod.rs` (both feed this path). It only acts when
-    /// the topology actually changed — same monitor count and geometry means
-    /// nothing to do, so repeated events cause no reflow.
+    /// Root ConfigureNotify and RandR can both describe the same change.
+    /// Rebuild index-based X resources only once, after the core has matched
+    /// the outputs. Layout is projected after all reservations are settled.
     pub(super) fn handle_monitor_change(&mut self) -> Result<(), Box<dyn std::error::Error>> {
-        let setup = self.conn.setup();
-        let screen = &setup.roots[self.screen_num];
-        let new_mons = detect_monitors(&self.conn, screen, &self.engine.cfg)?;
-        let len_changed = new_mons.len() != self.engine.state.monitors.len();
-        let geom_changed = !len_changed
-            && new_mons
-                .iter()
-                .zip(self.engine.state.monitors.iter())
-                .any(|(a, b)| a.screen != b.screen || a.workarea != b.workarea);
-        if len_changed || geom_changed {
-            log::info!(
-                "monitor topology changed ({} -> {})",
-                self.engine.state.monitors.len(),
-                new_mons.len()
-            );
-
-            // Collect all managed windows before replacing the monitor vec.
-            let old_clients: Vec<Window> = self.engine.state.clients.keys().copied().collect();
-
-            if len_changed {
-                // Preserve the layout of monitors whose screen rect did not
-                // change, and only re-home the windows that belonged to monitors
-                // which have disappeared (hotplug / unplug). Replacing every
-                // monitor wholesale would wipe the tile/float layout of all
-                // surviving monitors.
-                let old = std::mem::take(&mut self.engine.state.monitors);
-                let old_sel = self.engine.state.sel_mon;
-
-                // Fresh monitors from the new topology.
-                let mut result = new_mons;
-
-                // Match each old monitor to a surviving new monitor by identical
-                // screen rect. Monitors that keep their rect across a hotplug
-                // keep their contents; the rest fall through to the orphan
-                // re-homing below.
-                let mut matched_new = vec![false; result.len()];
-                let mut old_to_new: Vec<Option<usize>> = vec![None; old.len()];
-                for oi in 0..old.len() {
-                    let mut found = None;
-                    for ni in 0..result.len() {
-                        if !matched_new[ni] && result[ni].screen == old[oi].screen {
-                            found = Some(ni);
-                            break;
-                        }
-                    }
-                    if let Some(ni) = found {
-                        matched_new[ni] = true;
-                        old_to_new[oi] = Some(ni);
-                    }
-                }
-
-                // Copy each preserved monitor's workspaces/clients across, but
-                // adopt the new screen and reconcile the tag count.
-                for oi in 0..old.len() {
-                    if let Some(ni) = old_to_new[oi] {
-                        let mut preserved = old[oi].clone();
-                        preserved.screen = result[ni].screen;
-                        preserved.recalc_geometry();
-                        preserved.reconcile_workspaces(result[ni].workspaces.len());
-                        result[ni] = preserved;
-                    }
-                }
-
-                // Install the new monitor vec, then remap every surviving
-                // client's monitor index to its matched new index.
-                self.engine.state.monitors = result;
-                for c in self.engine.state.clients.values_mut() {
-                    let idx = c.monitor;
-                    if let Some(Some(ni)) = old_to_new.get(idx).copied() {
-                        c.monitor = ni;
-                    }
-                }
-
-                // Map the previously selected monitor to its new index, or clamp.
-                self.engine.state.sel_mon = match old_to_new.get(old_sel).copied().flatten() {
-                    Some(ni) => ni,
-                    None => self
-                        .engine
-                        .state
-                        .sel_mon
-                        .min(self.engine.state.monitors.len().saturating_sub(1)),
-                };
-
-                // Re-home orphan windows (those on a monitor that disappeared):
-                // land them on the first surviving monitor, clamped to its tag
-                // count. Windows already on preserved monitors are untouched.
-                for win in &old_clients {
-                    let orphan = match self.engine.state.clients.get(win) {
-                        Some(c) => old_to_new.get(c.monitor).copied().flatten().is_none(),
-                        None => false,
-                    };
-                    if !orphan {
-                        continue;
-                    }
-                    let is_float = self
-                        .engine
-                        .state
-                        .clients
-                        .get(win)
-                        .is_some_and(crate::types::Client::is_float);
-                    let target = (0..old_to_new.len())
-                        .find_map(|oi| old_to_new[oi])
-                        .unwrap_or(0);
-                    // The destination monitor has its own `ViewId` space, so a
-                    // window arriving from a removed monitor cannot keep its old
-                    // id: it lands on the target's first View, which is where the
-                    // old positional clamp to tag 0 put it.
-                    let dest = self.engine.state.monitors[target]
-                        .workspaces
-                        .first()
-                        .map(|ws| ws.id);
-                    if let (Some(dest), Some(c)) = (dest, self.engine.state.clients.get_mut(win)) {
-                        c.monitor = target;
-                        c.workspace = dest;
-                        let ws_i = self.engine.state.monitors[target]
-                            .view_index(dest)
-                            .unwrap_or(0);
-                        if is_float {
-                            self.engine.state.monitors[target].workspaces[ws_i]
-                                .floats
-                                .push(*win);
-                        } else {
-                            self.engine.state.monitors[target].workspaces[ws_i]
-                                .add_tiled(*win, self.engine.cfg.column_width);
-                        }
-                    }
-                }
-
-                // Re-clamp floats and re-lay every monitor's tree.
-                for i in 0..self.engine.state.monitors.len() {
-                    self.reposition_floats(i)?;
-                    // Same ordering rule as `apply_dock_strut`: a monitor whose
-                    // screen changed has a different workarea, so every
-                    // workspace's scroll target has to be re-derived *before*
-                    // the projection that writes `client.geom` from it. Without
-                    // this the target stays at the old offset in pixels while
-                    // the ribbon re-lays out at the new width — after a shrink it
-                    // can sit thousands of pixels past the end of the ribbon, so
-                    // every window is mapped and none is on screen, and nothing
-                    // recovers it until an unrelated focus/grow/workspace command
-                    // happens to call `ideal_scroll` itself. The re-homed orphans
-                    // above make this worse: they land on the surviving monitor
-                    // and lengthen its ribbon without anyone retargeting.
-                    self.retarget_cameras(i);
-                    self.arrange(i)?;
-                }
-            } else {
-                // Geometry-only change: update screen/workarea in place,
-                // preserving all workspace state and client assignments.
-                for (new_mon, old_mon) in new_mons.iter().zip(self.engine.state.monitors.iter_mut())
-                {
-                    old_mon.screen = new_mon.screen;
-                    old_mon.recalc_geometry();
-                }
-                // Reposition floating windows to stay within the new workarea.
-                for i in 0..self.engine.state.monitors.len() {
-                    self.reposition_floats(i)?;
-                    // A resolution change is a workarea change, and a workarea
-                    // change is a scroll-target change. Same ordering rule as
-                    // `apply_dock_strut` and as the topology branch above: the
-                    // retarget has to precede the projection, or `client.geom` is
-                    // written from a target that is now outside the ribbon.
-                    self.retarget_cameras(i);
-                    self.arrange(i)?;
-                }
-            }
-
-            // Update EWMH properties for external taskbars. Only the
-            // count/names change here — `_NET_CURRENT_DESKTOP` is published by
-            // `ViewWorkspace` via `Effect::SetCurrentDesktop` and must NOT be
-            // reset to 0 on every monitor topology change.
-            self.update_ewmh_desktop_count()?;
-
-            // The second of the two families the backend writes that the checker
-            // constrains. Hotplug replaces `state.monitors` wholesale and re-homes
-            // orphaned clients, which moves clause #1 (every `active_ws` in range
-            // for its tag count), #4 (a window in exactly one placement) and #5
-            // (a client's `monitor`/`workspace` agreeing with the tree that holds
-            // it) — and it happens outside the command pipeline, so the engine's
-            // post-command check never sees it. A truncation, a re-homed orphan
-            // that lands outside its tag count, or a client left naming a monitor
-            // that no longer exists is exactly the corruption these clauses were
-            // written to catch, and this is the one place it can happen.
-            #[cfg(debug_assertions)]
-            self.engine.state.assert_invariants();
-            self.update_workarea()?;
+        let screen = &self.conn.setup().roots[self.screen_num];
+        let monitors = &self.engine.state.monitors;
+        let outputs = detect_outputs(
+            &self.conn,
+            screen,
+            monitors.iter().all(|m| m.output_id.is_none()),
+        )?;
+        if !self.engine.state.outputs_changed(&outputs) {
+            return Ok(());
         }
+        log::info!(
+            "monitor topology changed ({} -> {})",
+            monitors.len(),
+            outputs.len()
+        );
+
+        // Finish queued wheel/focus operations against the indices that
+        // created them. A pointer grab also belongs to the old geometry.
+        self.flush_pending()?;
+        let dragged = self.drag.take().map(|drag| drag.win);
+        if dragged.is_some() {
+            self.conn.ungrab_pointer(x11rb::CURRENT_TIME)?.check()?;
+        }
+        let Some(change) = self
+            .engine
+            .state
+            .reconcile_outputs(&outputs, self.engine.cfg.n_tags)
+        else {
+            return Ok(());
+        };
+        self.overviews.clear();
+        self.last_stack_order.clear();
+        self.stacking_dirty = true;
+        self.refresh_dock_reservations();
+
+        for mi in 0..self.engine.state.monitors.len() {
+            self.reposition_floats(mi)?;
+            self.retarget_cameras(mi);
+            self.arrange(mi)?;
+        }
+        if let Some(win) = dragged {
+            self.sync_window_prefs(win);
+        }
+
+        // Views are local to an output. Publish the actual selection and the
+        // new positions of relocated windows for taskbars and pagers.
+        self.execute(Effect::RefreshDesktops)?;
+        for win in change.relocated {
+            self.execute(Effect::SetWindowDesktop { win, ws: 0 })?;
+        }
+        let selected = &self.engine.state.monitors[self.engine.state.sel_mon];
+        let focused = selected.focused;
+        self.execute(Effect::SetCurrentDesktop(selected.active_index()))?;
+        if change.restore_focus {
+            self.restore_focus(focused)?;
+        }
+        #[cfg(debug_assertions)]
+        self.engine.state.assert_invariants();
         Ok(())
     }
 

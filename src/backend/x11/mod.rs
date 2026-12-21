@@ -78,6 +78,7 @@ use crate::core::{Effect, Engine};
 use crate::log;
 use crate::types::*;
 use keymap::{clean_mask, fetch_keyboard_state, XkbKeyboardMap};
+use maverick_core::topology::Output;
 
 mod actions;
 mod autostart;
@@ -451,7 +452,7 @@ impl WindowManager {
                 if e.detail >= 4 && self.overviews.values().any(|o| o.window == e.event) =>
             {
                 if let Some((&mi, _)) = self.overviews.iter().find(|(_, o)| o.window == e.event) {
-                    self.engine.state.sel_mon = mi;
+                    self.select_monitor(mi)?;
                 }
                 self.last_event_time = e.time;
                 if clean_mask(u16::from(e.state), self.numlock, self.scroll)
@@ -1020,7 +1021,10 @@ impl WindowManager {
             check_no_other_wm(&conn, root)?;
         }
 
-        let monitors = detect_monitors(&conn, screen, &cfg)?;
+        let monitors: Vec<_> = detect_outputs(&conn, screen, true)?
+            .into_iter()
+            .map(|output| output.monitor(cfg.n_tags))
+            .collect();
         let handoff = restart::take(&conn, root, atoms.maverick_restart, startup, &cfg);
         let restart_snapshot = handoff.filter(|snapshot| {
             let compatible = snapshot.layout.compatible(&monitors);
@@ -1296,32 +1300,42 @@ fn claim_screen_replacing(
     Ok(false)
 }
 
-fn detect_monitors(
+/// The RandR monitor name is an identity within one display session. A
+/// missing or incomplete reply during hotplug must not collapse a working
+/// multi-output layout into an anonymous root-sized monitor.
+fn detect_outputs(
     conn: &XConn,
     screen: &Screen,
-    cfg: &Cfg,
-) -> Result<Vec<Monitor>, Box<dyn std::error::Error>> {
-    let nt = cfg.n_tags;
-
-    if let Ok(reply) = conn.randr_get_monitors(screen.root, true)?.reply() {
-        if !reply.monitors.is_empty() {
+    allow_root_fallback: bool,
+) -> Result<Vec<Output>, Box<dyn std::error::Error>> {
+    let reply = conn
+        .randr_get_monitors(screen.root, true)
+        .ok()
+        .and_then(|c| c.reply().ok());
+    if let Some(reply) = reply {
+        if !reply.monitors.is_empty()
+            && reply.monitors.iter().all(|m| m.width != 0 && m.height != 0)
+        {
             return Ok(reply
                 .monitors
                 .iter()
-                .map(|m| {
-                    let r = Rect::new(m.x as i32, m.y as i32, m.width as u32, m.height as u32);
-                    Monitor::new(r, nt)
+                .map(|m| Output {
+                    id: (m.name != x11rb::NONE).then_some(m.name),
+                    screen: Rect::new(m.x.into(), m.y.into(), m.width.into(), m.height.into()),
                 })
                 .collect());
         }
     }
-    let r = Rect::new(
-        0,
-        0,
-        screen.width_in_pixels as u32,
-        screen.height_in_pixels as u32,
-    );
-    Ok(vec![Monitor::new(r, nt)])
+    if !allow_root_fallback {
+        return Ok(Vec::new());
+    }
+    // Setup contains only the initial size. Query the current root on
+    // servers without RandR monitor support, including after a resize.
+    let root = conn.get_geometry(screen.root)?.reply()?;
+    Ok(vec![Output {
+        id: None,
+        screen: Rect::new(0, 0, root.width.into(), root.height.into()),
+    }])
 }
 
 fn build_keymap(cfg: &Cfg) -> BTreeMap<(u16, u32), Action> {

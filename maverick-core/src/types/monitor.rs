@@ -70,6 +70,9 @@ impl ReservedArea {
 /// - `focus_stack` contains no duplicates and only known clients.
 #[derive(Debug, Clone)]
 pub struct Monitor {
+    /// Backend identity, stable across geometry changes within this session.
+    /// Absent on backends that report rectangles only.
+    pub output_id: Option<u32>,
     /// Full screen rect from the backend (RandR/Xinerama).
     pub screen: Rect,
     /// Workarea rect (`screen` minus `reserved`; derived via `recalc_geometry`).
@@ -111,6 +114,7 @@ impl Monitor {
             })
             .collect();
         let mut m = Self {
+            output_id: None,
             screen,
             workarea: screen,
             reserved_regions: Vec::new(),

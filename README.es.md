@@ -6,7 +6,7 @@ columna aloja una o más ventanas en filas ponderadas. El área visible sigue
 al foco por la cinta, que puede extenderse más allá de la pantalla al
 añadir columnas.
 
-**[2.0.0-rc.3](CHANGELOG.md)** · [Alcance del candidato](#estado) ·
+**[2.0.0-rc.4](CHANGELOG.md)** · [Alcance del candidato](#estado) ·
 [Instalación](#instalación) · [English](README.md)
 
 ![Maverick Motion muestra la navegación espacial, las filas ponderadas y Overview en 41 segundos.](docs/screenshots/motion.webp)
@@ -147,6 +147,16 @@ nuevo gestor se cae después de `exec`, hay que arrancarlo de nuevo.
 
 Conserva una forma de volver a otra sesión mientras Maverick está en vista
 previa.
+
+### Cambios de monitor
+
+Si desconectas un monitor, sus columnas y ventanas flotantes pasan al primer
+View del primer monitor que siga conectado en el orden anterior. Los demás
+conservan sus Views. Si cambian todas las salidas, se usa el primer monitor
+nuevo. Maverick identifica los monitores por nombre RandR durante la sesión.
+Volver a conectar una pantalla no devuelve automáticamente las ventanas.
+Al usar `move_mon`, el foco acompaña a la ventana al View correspondiente
+del monitor de destino, o al último si tiene menos Views.
 
 ### Inicio automático
 

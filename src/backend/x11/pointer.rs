@@ -289,7 +289,7 @@ impl WindowManager {
             if let Some(fw) = self.engine.state.monitors[self.engine.state.sel_mon].focused {
                 self.unfocus(fw)?;
             }
-            self.engine.state.sel_mon = mi;
+            self.select_monitor(mi)?;
         }
 
         // When the focused window is fullscreen, clicking the fullscreen window

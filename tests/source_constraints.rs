@@ -156,36 +156,27 @@ fn no_production_code_writes_the_camera_position_field() {
 #[test]
 fn the_monitor_change_handler_re_derives_the_camera_before_projecting() {
     let src = production_source("backend/x11/events.rs");
-    let handler_start = src
-        .find("fn handle_monitor_change")
-        .unwrap_or_else(|| panic!("handle_monitor_change not found"));
-    // The body runs to the end of the function; a generous window is fine, the
-    // property is "the call is in this handler at all".
-    let body = &src[handler_start..];
-
-    let retarget = body.find("retarget_cameras(").unwrap_or_else(|| {
-        panic!(
-            "handle_monitor_change must call retarget_cameras: it adopts a new \\
-             screen, which changes the workarea, which invalidates every camera \\
-             target. Without the call a resolution change leaves the camera \\
-             pointing into a ribbon that no longer exists, and the user is left \\
-             with an empty desktop that nothing recovers."
-        )
-    });
-    let first_arrange = body
-        .find("self.arrange(i)")
-        .expect("handle_monitor_change must arrange after adopting the new screen");
-    assert!(
-        retarget < first_arrange,
-        "the retarget must precede the projection, or client.geom is written from \\
-         a target that is already out of range"
+    let body = fn_body(src, "handle_monitor_change");
+    // Reorders and resizes share a single projection loop. Check the calls
+    // inside this handler, independent of the loop variable's spelling.
+    let calls = |name: &str| code_lines_containing(&body, name);
+    let refresh = calls("self.refresh_dock_reservations(");
+    let retarget = calls("self.retarget_cameras(");
+    let arrange = calls("self.arrange(");
+    assert_eq!(refresh.len(), 1, "refresh reservations once per topology");
+    assert_eq!(
+        retarget.len(),
+        1,
+        "one shared retarget for all topology changes"
     );
-    // Both branches — the geometry-only one and the topology one — need it.
-    let calls = code_lines_containing(body, "retarget_cameras(").len();
+    assert_eq!(
+        arrange.len(),
+        1,
+        "all monitor changes must share the same projection"
+    );
     assert!(
-        calls >= 2,
-        "both monitor-change branches change the workarea and both must retarget; \
-         found {calls} call site(s)"
+        refresh[0].0 < retarget[0].0 && retarget[0].0 < arrange[0].0,
+        "settle reservations, then retarget the camera before projecting"
     );
 }
 

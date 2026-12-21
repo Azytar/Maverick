@@ -89,6 +89,19 @@ fn workarea_property(monitors: &[Monitor]) -> Vec<u32> {
 }
 
 impl WindowManager {
+    /// X11-originated selection changes bypass the core's FocusMonitor command.
+    /// A pager must follow the new output even when its current View is empty.
+    pub(super) fn select_monitor(&mut self, mi: usize) -> Result<(), Box<dyn std::error::Error>> {
+        if mi != self.engine.state.sel_mon {
+            if let Some(monitor) = self.engine.state.monitors.get(mi) {
+                let index = monitor.active_index();
+                self.engine.state.sel_mon = mi;
+                self.execute(Effect::SetCurrentDesktop(index))?;
+            }
+        }
+        Ok(())
+    }
+
     pub(super) fn update_workarea(&self) -> Result<(), Box<dyn std::error::Error>> {
         let a = &self.atoms;
         if self.engine.state.monitors.is_empty() {

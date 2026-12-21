@@ -236,6 +236,28 @@ to clients.
 
 ---
 
+## Monitor changes
+
+The X11 backend passes active RandR monitor names as opaque session-local
+IDs and reports full screen rectangles. On servers without monitor support
+it queries the current root geometry. Duplicate notifications and incomplete
+snapshots leave the existing state alone. A panel changes the workarea
+without changing the identity of an output.
+
+`State::reconcile_outputs` in `maverick-core/src/topology.rs` matches
+monitors one to one. Anonymous outputs use exact geometry first, then
+enumeration order for unmatched resizes. A surviving monitor retains its
+Views, column and row structure, floating windows and focus history. Each
+client's previous index is translated once. The first surviving monitor in
+the previous order receives displaced columns and floats on its first View.
+If every monitor has been replaced, the first new monitor receives them.
+
+The backend drains pending layout work before the change, releases an active
+drag and invalidates per-monitor presentation caches. It reassigns dock
+reservations, settles floating geometry and cameras, then arranges and
+publishes EWMH state. The restart protocol keeps its existing format.
+Output IDs come from live detection after the geometry compatibility check.
+
 ## Autostart and process ownership
 
 `Startup::detect` consumes the one-shot PID marker before any child can

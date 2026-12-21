@@ -64,6 +64,18 @@ never invokes them.
 | `cargo xtask compare --baseline A --candidate B` | The same client script against two binaries, diffing normalized server observations | Yes |
 | `cargo xtask x11` | Legacy Python/C campaign (transitional equivalence only) | Yes |
 
+Run `cargo test --locked -p maverick-core --test topology` for the display-free
+monitor suite. It covers all 64 ordered nonempty subsets of four outputs as
+both initial and final configurations at three widths (12,288 transitions).
+The oracle checks placement completeness as well as structural invariants.
+
+`cargo xtask test floating` includes a RandR 1.5 case on Xvfb. The test adds
+a primary logical monitor, removes it and releases a dock. It compares the
+session across a restart to catch duplicate membership on an inactive View.
+A second case selects an empty output by keyboard and moves a client to a
+different output, checking focus and both desktop properties. Physical cable
+changes, suspend/resume and driver timing still require a real session.
+
 The `restart` group compares X server snapshots across exec. The PID survives
 and X can reuse a window ID, so the tests wait for the first readiness record
 before counting replacements. They also check that the CLI refuses absent or
@@ -354,7 +366,7 @@ which diverged from an older main (`7276eb1`):
 
 ## Known limitations and uncertainties
 
-- **UNVERIFIED:** the CI workflow was added but not executed on GitHub.
+- **VERIFIED for RC3:** [GitHub Actions](https://github.com/Azytar/Maverick/actions/runs/50690657935) passed the native X11 and legacy regression jobs.
 - **HARNESS DEFECT, root cause identified:** the XTEST/fullscreen ordering
   anomaly was the deliberate 60 ms repeat suppression: the XTEST variant of
   the stacking matrix sent the same View chord twice inside the window. The

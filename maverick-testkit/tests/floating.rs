@@ -239,3 +239,144 @@ fn destroying_a_floating_client_leaves_tiles_intact() -> TestResult<()> {
     })?;
     Ok(())
 }
+
+fn add_primary_output(scenario: &Scenario) -> TestResult<u32> {
+    use x11rb::protocol::randr::{ConnectionExt as _, MonitorInfo};
+    let conn = scenario.connection();
+    let root = scenario.root();
+    let name = scenario.atom(b"MAVERICK_TEST_MONITOR")?;
+    conn.randr_set_monitor(
+        root,
+        MonitorInfo {
+            name,
+            primary: true,
+            automatic: false,
+            x: 800,
+            y: 0,
+            width: 400,
+            height: 600,
+            width_in_millimeters: 100,
+            height_in_millimeters: 150,
+            outputs: Vec::new(),
+        },
+    )?
+    .check()?;
+    let monitors = conn.randr_get_monitors(root, true)?.reply()?.monitors;
+    assert_eq!(monitors.len(), 2, "{monitors:?}");
+    assert_eq!(monitors[0].name, name);
+    scenario.wait("virtual desktop expands", |c| {
+        Ok(
+            (oracle::property_cardinals(c, root, b"_NET_DESKTOP_GEOMETRY")?.first() == Some(&1200))
+                .then_some(()),
+        )
+    })?;
+    Ok(name)
+}
+
+/// A primary logical monitor is enumerated ahead of the existing output.
+/// Removing it shifts the survivor back to slot zero while its View stays put.
+#[test]
+#[ignore = "requires Xvfb with RandR 1.5 and a release Maverick binary"]
+fn randr_removal_keeps_the_surviving_view_and_dock() -> TestResult<()> {
+    use x11rb::protocol::randr::ConnectionExt as _;
+
+    let mut scenario = Scenario::start(&format!(
+        "{CONFIG}\n[[keybindings]]\nkey = \"Mod4+Shift+r\"\naction = \"restart\"\n"
+    ))?;
+    let conn = scenario.connection();
+    let root = scenario.root();
+    let dock = client::create_dock(conn, root, 800, 24)?;
+    scenario.switch_view(2)?;
+    let win = client_at(&scenario, 50, 50)?;
+    scenario.wait_focus(win)?;
+    scenario.wait("panel reserves the top edge", |c| {
+        Ok(
+            (oracle::property_cardinals(c, root, b"_NET_WORKAREA")?.get(1) == Some(&24))
+                .then_some(()),
+        )
+    })?;
+    let before = geometry(&scenario, win)?;
+    let name = add_primary_output(&scenario)?;
+    let wait_width = |width| {
+        scenario.wait("virtual desktop width", |c| {
+            Ok(
+                (oracle::property_cardinals(c, root, b"_NET_DESKTOP_GEOMETRY")?.first()
+                    == Some(&width))
+                .then_some(()),
+            )
+        })
+    };
+    assert_eq!(scenario.desktop()?, Some(1));
+    conn.randr_delete_monitor(root, name)?.check()?;
+    wait_width(800)?;
+    scenario.wait_focus(win)?;
+    assert_eq!(scenario.desktop()?, Some(1));
+    assert_eq!(
+        oracle::property_cardinals(conn, win, b"_NET_WM_DESKTOP")?,
+        [1]
+    );
+    assert_eq!(geometry(&scenario, win)?, before);
+    client::destroy(conn, dock)?;
+    scenario.wait("dock removal frees the surviving output", |c| {
+        Ok(
+            (oracle::property_cardinals(c, root, b"_NET_WORKAREA")?.get(1) == Some(&0))
+                .then_some(()),
+        )
+    })?;
+    // A duplicated client can look correct on View 2. A restart forces the
+    // handoff decoder to validate the entire tree, including hidden Views.
+    let saved = scenario.session()?;
+    scenario.restart(&[0xffeb, 0xffe1, u32::from(b'r')])?;
+    scenario.wait_focus(win)?;
+    let differences = saved.differences(&scenario.session()?);
+    assert!(differences.is_empty(), "{differences:?}");
+    scenario.switch_view(1)?;
+    scenario.switch_view(2)?;
+    scenario.wait_focus(win)?;
+    Ok(())
+}
+
+#[test]
+#[ignore = "requires Xvfb with RandR 1.5 and a release Maverick binary"]
+fn focus_and_move_publish_the_selected_monitors_live_view() -> TestResult<()> {
+    let config = format!(
+        r#"{CONFIG}
+[[keybindings]]
+key = "Mod4+Tab"
+action = "focus_mon:next"
+[[keybindings]]
+key = "Mod4+Shift+Tab"
+action = "move_mon:next"
+"#
+    );
+    let scenario = Scenario::start(&config)?;
+    scenario.switch_view(2)?;
+    let first = client_at(&scenario, 40, 40)?;
+    scenario.wait_focus(first)?;
+    add_primary_output(&scenario)?;
+    // The newly selected output starts empty on View 1.
+    scenario.chord(&[0xffeb, 0xff09])?;
+    scenario.wait("pager follows the empty output", |c| {
+        Ok((oracle::current_desktop(c, scenario.root())? == Some(0)).then_some(()))
+    })?;
+    scenario.switch_view(3)?;
+    let win = client_at(&scenario, 820, 50)?;
+    scenario.wait_focus(win)?;
+    scenario.chord(&[0xffeb, 0xffe1, 0xff09])?;
+    scenario.wait(
+        "moved client appears on View 3 of the original monitor",
+        |c| {
+            let geom = oracle::geometry(c, win)?;
+            Ok((geom.x >= 0
+                && geom.x < 800
+                && oracle::window_desktop(c, win)? == Some(2)
+                && oracle::current_desktop(c, scenario.root())? == Some(2)
+                && oracle::mapped(c, win)?)
+            .then_some(()))
+        },
+    )?;
+    scenario.wait_focus(win)?;
+    scenario.switch_view(2)?;
+    scenario.wait_focus(first)?;
+    Ok(())
+}

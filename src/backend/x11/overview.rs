@@ -497,7 +497,7 @@ impl WindowManager {
         let hit = overview.hit(x, y);
         self.last_event_time = time;
         self.ptr_truth.note(x, y);
-        self.engine.state.sel_mon = mi;
+        self.select_monitor(mi)?;
         if click || self.engine.cfg.focus_mouse {
             if let Some(win) = hit {
                 if self.engine.state.monitors[mi].focused != Some(win) {

@@ -1073,7 +1073,7 @@ impl WindowManager {
                 }
             }
 
-            self.engine.state.sel_mon = mon_i;
+            self.select_monitor(mon_i)?;
 
             // Apply the WM's current intent, not a cached input timestamp:
             // child-window focus moves can make that timestamp stale without
