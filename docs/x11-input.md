@@ -171,3 +171,19 @@ window so a held key cannot toggle the same state many times; continuous
 adjustments (resize, scroll, navigation) are exempt because consecutive steps
 are the intended use. XTEST-driven tests exercise the same path as a physical
 key; a direct action invocation does not, and cannot replace it.
+
+## Input across Views
+
+The focus policy in `maverick-core::focus` uses monitor and View identity
+before the backend offers keyboard input. A parked window stays mapped in
+X11, so map state alone cannot decide whether it is an eligible target.
+
+- A map rule or activation request for a background View leaves the current
+  selection alone. Select that View to reach the client.
+- Sticky guests participate on the displayed View of their monitor, unless
+  the floating layer is parked there.
+- Closing a background client preserves the selection. Only the matching
+  fullscreen owner can release a deferred client. If its View is inactive,
+  the release cannot direct the keyboard there.
+- An explicit layer selection can bring a float above fullscreen. Application
+  requests still respect the fullscreen owner.

@@ -692,14 +692,18 @@ impl WindowManager {
                 crate::core::commands::ActiveWindowIntent::Focus(w) => {
                     // An explicit active-window request supersedes any deferred
                     // focus pending behind an overlay on this (monitor, ws).
-                    if self.engine.state.pending_focus.is_some() {
+                    if self.engine.state.pending_focus.is_some_and(|p| {
+                        self.engine.state.clients.get(&w).is_some_and(|c| {
+                            c.monitor == p.monitor && c.workspace == p.workspace && p.owner != w
+                        })
+                    }) {
                         self.engine.state.pending_focus = None;
                     }
                     self.focus(Some(w))?;
                 }
                 crate::core::commands::ActiveWindowIntent::Ignore => {
                     log::debug!(
-                        "_NET_ACTIVE_WINDOW for {} ignored: would steal a presented overlay",
+                        "_NET_ACTIVE_WINDOW for {} ignored by focus policy",
                         e.window
                     );
                 }

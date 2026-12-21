@@ -465,3 +465,126 @@ repeat = false
     }
     Ok(())
 }
+
+mod visible_focus {
+    use super::*;
+    use x11rb::protocol::{xproto::EventMask, Event};
+
+    // This property change is handled after the previous request on the same
+    // connection. A negative focus assertion must not race the WM event loop.
+    fn barrier(s: &Scenario, window: Window) -> TestResult<()> {
+        let atom = s.atom(b"_NET_WM_STATE_DEMANDS_ATTENTION")?;
+        client::send_wm_state(s.connection(), s.root(), window, 1, atom, None)?;
+        s.wait("WM processed preceding requests", |c| {
+            Ok(oracle::state_atoms(c, window)?
+                .contains(&atom)
+                .then_some(()))
+        })
+    }
+
+    #[test]
+    #[ignore = "requires Xvfb and a release Maverick binary"]
+    fn activation_from_another_view_cannot_redirect_a_real_key() -> TestResult<()> {
+        let s = Scenario::start(CONFIG)?;
+        let hidden = client_at(&s, 30, 30)?;
+        s.wait_focus(hidden)?;
+        s.switch_view(2)?;
+        let visible = client_at(&s, 50, 50)?;
+        s.wait_focus(visible)?;
+        let c = s.connection();
+        for w in [hidden, visible] {
+            client::select_events(c, w, EventMask::KEY_PRESS)?;
+        }
+        request_focus(&s, hidden)?;
+        barrier(&s, hidden)?;
+        let g = oracle::geometry(c, hidden)?;
+        assert!(i32::from(g.x) + i32::from(g.width) < 0);
+        s.chord(&[u32::from(b'a')])?;
+        s.round_trip()?;
+        let recipients: Vec<_> = client::drain_events(c)?
+            .into_iter()
+            .filter_map(|e| {
+                if let Event::KeyPress(k) = e {
+                    Some(k.event)
+                } else {
+                    None
+                }
+            })
+            .collect();
+        assert_eq!(recipients, vec![visible]);
+        assert!(focused(&s, visible)?);
+        Ok(())
+    }
+
+    #[test]
+    #[ignore = "requires Xvfb and a release Maverick binary"]
+    fn rule_mapped_client_waits_for_its_view() -> TestResult<()> {
+        let s = Scenario::start(&format!("{CONFIG}\n[[rules]]\nclass=\"stage11\"\nview=3\n"))?;
+        let w = client_at(&s, 20, 20)?;
+        barrier(&s, w)?;
+        assert_ne!(s.focus()?, w);
+        assert_ne!(s.active()?, Some(w));
+        assert_eq!(s.desktop()?, Some(0));
+        s.switch_view(3)?;
+        s.wait_focus(w)
+    }
+
+    #[test]
+    #[ignore = "requires Xvfb and a release Maverick binary"]
+    fn closing_background_view_preserves_focused_float() -> TestResult<()> {
+        let s = Scenario::start(&format!(
+            "{CONFIG}\n[[keybindings]]\nkey=\"Mod4+Shift+space\"\naction=\"toggle_float\"\n"
+        ))?;
+        let other = client_at(&s, 30, 30)?;
+        s.switch_view(2)?;
+        let tile = client_at(&s, 40, 40)?;
+        let f = client_at(&s, 60, 60)?;
+        s.wait_focus(f)?;
+        s.chord(&[SUPER_L, 0xffe1, 0x20])?;
+        barrier(&s, tile)?;
+        client::destroy(s.connection(), other)?;
+        s.wait_unmanaged(other)?;
+        assert!(focused(&s, f)?);
+        Ok(())
+    }
+
+    #[test]
+    #[ignore = "requires Xvfb and a release Maverick binary"]
+    fn only_the_owner_releases_a_deferred_client() -> TestResult<()> {
+        let s = Scenario::start(CONFIG)?;
+        s.switch_view(2)?;
+        let other = client_at(&s, 30, 30)?;
+        s.switch_view(1)?;
+        let owner = client_at(&s, 40, 40)?;
+        s.wait_focus(owner)?;
+        let fs = s.atom(b"_NET_WM_STATE_FULLSCREEN")?;
+        let c = s.connection();
+        client::send_wm_state(c, s.root(), owner, 1, fs, None)?;
+        s.wait("fullscreen", |c| {
+            Ok(oracle::state_atoms(c, owner)?.contains(&fs).then_some(()))
+        })?;
+        let deferred = client_at(&s, 60, 60)?;
+        assert!(focused(&s, owner)?);
+        client::destroy(c, other)?;
+        s.wait_unmanaged(other)?;
+        assert!(focused(&s, owner)?);
+        assert_eq!(s.snapshot()?.above(owner, deferred), Some(true));
+        client::destroy(c, owner)?;
+        s.wait_unmanaged(owner)?;
+        s.wait_focus(deferred)
+    }
+
+    #[test]
+    #[ignore = "requires Xvfb and a release Maverick binary"]
+    fn sticky_is_a_fallback_on_an_otherwise_empty_view() -> TestResult<()> {
+        let s = Scenario::start(&format!(
+            "{CONFIG}\n[[rules]]\nclass=\"stage11\"\nsticky=true\n"
+        ))?;
+        let w = client_at(&s, 20, 20)?;
+        s.wait_focus(w)?;
+        s.switch_view(2)?;
+        barrier(&s, w)?;
+        assert!(focused(&s, w)?);
+        Ok(())
+    }
+}

@@ -969,7 +969,10 @@ impl WindowManager {
         warp_pointer: bool,
     ) -> Result<(), Box<dyn std::error::Error>> {
         crate::work::bump(crate::work::Work::FocusUpdates);
-        if win.is_some_and(|w| self.engine.state.float_parked(w)) {
+        use maverick_core::focus::{FocusDecision, FocusReason};
+        if win.is_some_and(|w| {
+            self.engine.state.focus_decision(w, FocusReason::Selection) != FocusDecision::Allow
+        }) {
             return Ok(());
         }
         let valid_win = win.filter(|w| self.engine.state.clients.contains_key(w));
@@ -1231,11 +1234,6 @@ impl WindowManager {
         Ok(())
     }
 
-    pub(super) fn focus_best(&mut self, mon_idx: usize) -> Result<(), Box<dyn std::error::Error>> {
-        let candidate = self.engine.state.best_focus(mon_idx);
-        self.focus(candidate)
-    }
-
     /// Re-assert the WM's logical focus intent onto the X server and repaint
     /// borders so `logical == x11_input_focus == visual`.
     ///
@@ -1275,17 +1273,12 @@ impl WindowManager {
         to: Window,
     ) -> Result<bool, Box<dyn std::error::Error>> {
         let clients = &self.engine.state.clients;
-        let (Some(source), Some(target)) = (clients.get(&from), clients.get(&to)) else {
+        let Some(target) = clients.get(&to) else {
             return Ok(false);
         };
         let mi = self.engine.state.sel_mon;
-        let Some(mon) = self.engine.state.monitors.get(mi) else {
-            return Ok(false);
-        };
-        if source.monitor != mi
-            || target.monitor != mi
-            || source.workspace != mon.ws().id
-            || target.workspace != mon.ws().id
+        if !self.engine.state.visible_on(mi, from)
+            || !self.engine.state.visible_on(mi, to)
             || target.wm_hidden
         {
             return Ok(false);
@@ -1367,6 +1360,11 @@ impl WindowManager {
             .monitors
             .get(self.engine.state.sel_mon)
             .and_then(|m| m.focused);
+
+        let mi = self.engine.state.sel_mon;
+        if logical.is_some_and(|w| !self.engine.state.visible_on(mi, w)) {
+            return self.focus(self.engine.state.best_focus(mi));
+        }
 
         #[cfg(feature = "window-trace")]
         wtrace!(

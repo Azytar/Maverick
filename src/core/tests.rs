@@ -5074,6 +5074,7 @@ mod unit_tests {
     fn t_manage(engine: &mut Engine, win: WindowId) -> bool {
         t_add(engine, win);
         match crate::core::commands::decide_manage_focus(&engine.state, win) {
+            crate::core::commands::ManageFocusIntent::Ignore => false,
             crate::core::commands::ManageFocusIntent::Defer {
                 owner,
                 monitor,
@@ -5102,56 +5103,12 @@ mod unit_tests {
         }
     }
 
-    /// Tail of `unmanage()`: on the selected monitor consume a still-valid
-    /// global `pending_focus` (keyed on this monitor/workspace), else fall back
-    /// to `best_focus`; a *background* monitor only repairs its own logical focus
-    /// (through the core helper) and never steals `sel_mon`'s.
+    /// Exercise the real withdrawal transition, including its selected-output effect.
     fn t_destroy(engine: &mut Engine, win: WindowId) {
-        let mon_i = engine
-            .state
-            .clients
-            .get(&win)
-            .map_or(engine.state.sel_mon, |c| c.monitor);
-        // Snapshot the global slot before `remove_client` may clear it (it clears
-        // when `win` is the deferral's owner or target) so we can still consume a
-        // deferred window when its overlay owner is destroyed.
-        let pending_snapshot = engine.state.pending_focus;
-        engine.state.remove_client(win);
-        if mon_i >= engine.state.monitors.len() {
-            return;
-        }
-        let deferred = match pending_snapshot {
-            Some(pf)
-                if pf.owner == win
-                    && pf.monitor == mon_i
-                    && engine.state.clients.contains_key(&pf.window) =>
-            {
-                Some(pf.window)
-            }
-            _ => None,
-        };
-        if mon_i == engine.state.sel_mon {
-            if let Some(p) = deferred {
-                engine.state.pending_focus = None;
-                t_focus(engine, p);
-            } else {
-                let aws = engine.state.monitors[mon_i].active_index();
-                if let Some(p) = crate::core::commands::consume_pending_focus(
-                    &mut engine.state,
-                    mon_i,
-                    aws,
-                    Some(win),
-                ) {
-                    t_focus(engine, p);
-                } else if let Some(b) = engine.state.best_focus(mon_i) {
-                    t_focus(engine, b);
-                }
-            }
-        } else if let Some(p) = deferred {
-            engine.state.pending_focus = None;
-            crate::core::commands::focus_logical_on(&mut engine.state, mon_i, p);
-        } else if let Some(b) = engine.state.best_focus(mon_i) {
-            crate::core::commands::focus_logical_on(&mut engine.state, mon_i, b);
+        if let Some((_, Some(crate::core::effect::Effect::FocusWindow(Some(w))))) =
+            engine.state.withdraw(win)
+        {
+            t_focus(engine, w);
         }
     }
 
@@ -5723,15 +5680,15 @@ mod unit_tests {
         }
         engine.state.sync_presented_maximize(mon0);
 
-        // Destroy overlay A on mon0/ws0 (a non-active workspace). B must be
-        // consumed, not orphaned.
+        // Retire the deferral without sending input to an invisible client.
         t_destroy(&mut engine, 1);
-        assert_eq!(
-            engine.state.monitors[mon0].focused,
-            Some(2),
-            "destroying overlay A on a non-active workspace must focus deferred B"
-        );
+        assert_eq!(engine.state.monitors[mon0].focused, None);
         assert!(engine.state.pending_focus.is_none());
+        let effects = engine.execute(crate::core::commands::ViewWorkspace(0));
+        assert_eq!(engine.state.monitors[mon0].focused, Some(2));
+        assert!(effects
+            .iter()
+            .any(|e| matches!(e, crate::core::effect::Effect::FocusWindow(Some(2)))));
         engine
             .state
             .check_invariants()
@@ -7699,13 +7656,12 @@ mod unit_tests {
             "a Column/Normal fullscreen is a ribbon tile, NOT a presented overlay"
         );
 
-        // Because there is no real overlay, the newcomer B must take the focus
-        // (decide_manage_focus returns Focus, not Defer).
-        let intent = crate::core::commands::decide_manage_focus(&engine.state, 2);
-        assert!(
-            matches!(intent, crate::core::commands::ManageFocusIntent::Focus(2)),
-            "B must receive focus: no presented overlay in Column layout"
-        );
+        // Only a client whose placement is known may receive focus. t_manage
+        // below performs the placement before asking for a focus decision.
+        assert!(matches!(
+            crate::core::commands::decide_manage_focus(&engine.state, 2),
+            crate::core::commands::ManageFocusIntent::Ignore
+        ));
         assert!(
             t_manage(&mut engine, 2),
             "new window gets focus in Column layout"
@@ -8005,6 +7961,7 @@ mod unit_tests {
         engine.state.add_client(c);
         engine.state.monitors[mi].workspaces[ws_i].floats.push(win);
         match crate::core::commands::decide_manage_focus(&engine.state, win) {
+            crate::core::commands::ManageFocusIntent::Ignore => false,
             crate::core::commands::ManageFocusIntent::Defer {
                 owner,
                 monitor,
@@ -9355,8 +9312,9 @@ mod unit_tests {
                             let mi = c.monitor;
                             let ws = c.workspace;
                             let owner = engine.state.presented_overlay_owner_in(mi, ws);
-                            let must_ignore =
-                                owner.is_some_and(|o| o != w && c.transient_parent != Some(o));
+                            let must_ignore = (engine.state.monitors[mi].ws().id != ws
+                                && !c.is_sticky())
+                                || owner.is_some_and(|o| o != w && c.transient_parent != Some(o));
                             let intent = decide_active_window(&engine.state, w);
                             assert_eq!(
                                 intent,
@@ -9996,7 +9954,7 @@ mod unit_tests {
         }
 
         // 3) A is the overlay owner on (mon0, ws0); B on another workspace (ws1)
-        //    with no overlay there → honored (same monitor, different workspace).
+        //    is hidden, even though its own workspace has no overlay.
         {
             let mut engine = setup_engine();
             let mi = engine.state.sel_mon;
@@ -10012,8 +9970,8 @@ mod unit_tests {
             );
             assert_eq!(
                 decide_active_window(&engine.state, 2),
-                ActiveWindowIntent::Focus(2),
-                "a window on an overlay-free workspace is focusable"
+                ActiveWindowIntent::Ignore,
+                "a hidden window cannot receive input"
             );
         }
 
@@ -11017,6 +10975,7 @@ mod unit_tests {
             }
             engine.state.add_client(c);
             match decide_manage_focus(&engine.state, win) {
+                ManageFocusIntent::Ignore => {}
                 ManageFocusIntent::Defer {
                     owner,
                     monitor,

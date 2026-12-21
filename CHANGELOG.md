@@ -10,7 +10,16 @@ sets its supported contract. The `0.x` line makes no compatibility promise.
 
 ## [Unreleased]
 
-## [2.0.0-rc.5] - not released
+## [2.0.0-rc.6] - not released
+
+### Fixed
+
+- Keep activation, mapping and focus recovery on visible Views. Sticky
+  windows can receive focus on an otherwise empty View.
+- Keep the current selection when unrelated clients close. Release deferred
+  focus only for its actual fullscreen owner and matching View.
+
+## [2.0.0-rc.5] - superseded draft
 
 ### Added
 

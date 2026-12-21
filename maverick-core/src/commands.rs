@@ -6,6 +6,7 @@
 use crate::config::DomainConfig;
 use crate::effect::Effect;
 use crate::event::{CommandReport, Event};
+use crate::focus::{FocusDecision, FocusReason};
 use crate::layout::{
     effective_gaps, fs_ctx, ideal_scroll, inset_workarea, overview_scroll, ribbon_geom,
     stillpoint_scroll, FsCtx,
@@ -339,17 +340,10 @@ pub fn consume_pending_focus(
     if pf.monitor != mi || pf.workspace != view {
         return None;
     }
-    // A live overlay `o` (not the one that created this deferral) is dismissing:
-    // it must not consume a deferral owned by a different overlay. Leave it.
-    if let Some(o) = dismissed {
-        let o_presented = state.presented_overlay_owner(mi) == Some(o)
-            && state.clients.get(&o).is_some_and(|c| c.workspace == view);
-        if o_presented && pf.owner != o {
-            return None;
-        }
+    if dismissed.is_some_and(|owner| owner != pf.owner) {
+        return None;
     }
-    if !state.clients.contains_key(&pf.window) || state.float_parked(pf.window) {
-        // The deferred target is gone — drop the deferral, nothing to focus.
+    if !state.visible_on(mi, pf.window) || state.monitors[mi].ws().id != view {
         state.pending_focus = None;
         return None;
     }
@@ -374,7 +368,8 @@ pub fn reconcile_pending_focus_after_transition(state: &mut State) -> Option<Win
         return None;
     }
     state.pending_focus = None;
-    if state.clients.contains_key(&pf.window) && !state.float_parked(pf.window) {
+    if state.visible_on(pf.monitor, pf.window) && state.monitors[pf.monitor].ws().id == pf.workspace
+    {
         focus_logical_on(state, pf.monitor, pf.window)
     } else {
         None
@@ -445,6 +440,7 @@ pub fn focus_logical_on(state: &mut State, mi: usize, win: WindowId) -> Option<W
 /// overlay (or no overlay) takes the focus directly. The backend only *applies*
 /// the result; the policy lives here in core.
 pub enum ManageFocusIntent {
+    Ignore,
     Defer {
         owner: WindowId,
         monitor: usize,
@@ -456,45 +452,21 @@ pub enum ManageFocusIntent {
 /// Decide, purely, whether a newly-managed `win` should be deferred behind the
 /// current presented overlay or focused immediately. See `ManageFocusIntent`.
 pub fn decide_manage_focus(state: &State, win: WindowId) -> ManageFocusIntent {
-    let mi = state.sel_mon;
-    let ws_i = state.monitors[mi].active_index();
-    if let Some(owner) = state.presented_overlay_owner(mi) {
-        // The owner has to be presented *in the context the deferral is keyed on*.
-        // `presented_overlay_owner` is monitor-scoped: it reads that monitor's
-        // focus stack, which can legitimately name a window placed elsewhere (a
-        // focus slot is a logical pointer — see `overlay_presented_in`), and the
-        // newly mapped window is placed on `sel_mon`, so the only overlay that can
-        // be stealing *its* focus is one presented right here. Deferring behind an
-        // overlay that is not on this monitor would create a deferral its own
-        // lifetime test (`State::pending_focus_owner_presented`, which
-        // `check_invariants` #8c shares) rejects the instant it is recorded: the
-        // slot is keyed to a context the owner does not live in, so the next
-        // command's safety net would resolve it again immediately and the new
-        // window would never actually be held back.
-        if state.monitors[mi]
-            .workspaces
-            .get(ws_i)
-            .is_some_and(|ws| state.overlay_presented_in(mi, ws.id, owner))
-        {
-            let owned_dialog = transient_chain_reaches(&state.clients, win, &[owner]);
-            if !owned_dialog {
-                return ManageFocusIntent::Defer {
-                    owner,
-                    monitor: mi,
-                    workspace: ws_i,
-                };
+    match state.focus_decision(win, FocusReason::Map) {
+        FocusDecision::Hidden => ManageFocusIntent::Ignore,
+        FocusDecision::Allow => ManageFocusIntent::Focus(win),
+        FocusDecision::BlockedBy(owner) => {
+            let monitor = state.clients[&win].monitor;
+            ManageFocusIntent::Defer {
+                owner,
+                monitor,
+                workspace: state.monitors[monitor].active_index(),
             }
         }
     }
-    ManageFocusIntent::Focus(win)
 }
 
-/// Pure EWMH `_NET_ACTIVE_WINDOW` policy decision. Returns whether an
-/// app/pager requesting focus for `win` should be honored. The request is
-/// refused when honoring it would steal focus from a presented overlay
-/// (fullscreen/overlay owner) on `win`'s own (monitor, workspace) and `win`
-/// is neither that overlay owner nor an owned dialog of it. We never switch
-/// the user's selected monitor or active workspace here.
+/// Active-window requests never change Views or interrupt a protected owner.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ActiveWindowIntent {
     Focus(WindowId),
@@ -502,24 +474,11 @@ pub enum ActiveWindowIntent {
 }
 
 pub fn decide_active_window(state: &State, win: WindowId) -> ActiveWindowIntent {
-    let Some(c) = state.clients.get(&win) else {
-        return ActiveWindowIntent::Ignore;
-    };
-    if state.float_parked(win) {
-        return ActiveWindowIntent::Ignore;
+    if state.focus_decision(win, FocusReason::Activation) == FocusDecision::Allow {
+        ActiveWindowIntent::Focus(win)
+    } else {
+        ActiveWindowIntent::Ignore
     }
-    let mi = c.monitor;
-    let ws = c.workspace;
-    if let Some(owner) = state.presented_overlay_owner_in(mi, ws) {
-        if owner != win {
-            // Raising a nested dialog for visibility does not grant it
-            // permission to steal input from an exclusive owner.
-            if c.transient_parent != Some(owner) {
-                return ActiveWindowIntent::Ignore;
-            }
-        }
-    }
-    ActiveWindowIntent::Focus(win)
 }
 
 /// The single logical owner of maximize state (mirrors `apply_fullscreen_topology`):
@@ -690,8 +649,7 @@ impl Command for FocusWindow {
             // was asked to move. Announcing `to: Some(win)` for an unmanaged id
             // published a transition the sink never performed.
             if before < state.monitors.len()
-                && state.clients.contains_key(&win)
-                && !state.float_parked(win)
+                && state.focus_decision(win, FocusReason::Selection) == FocusDecision::Allow
             {
                 // The sink applies this focus, i.e. after `Engine::execute` ran
                 // its deferral safety net; see the helper.

@@ -59,6 +59,7 @@ pub mod config;
 pub mod desired;
 pub mod effect;
 pub mod event;
+pub mod focus;
 pub mod layout;
 pub mod navigation;
 pub mod present;

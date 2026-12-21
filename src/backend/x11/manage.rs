@@ -595,12 +595,9 @@ impl WindowManager {
         // slot, which carries the exact monitor/workspace/owner context so a
         // deferred window is never orphaned when the overlay tears down on a
         // non-active workspace or non-selected monitor.
-        if self.engine.state.float_parked(win) {
-            // Hidden arrivals must not queue a focus transfer on fullscreen exit.
-            return Ok(());
-        }
         let intent = crate::core::commands::decide_manage_focus(&self.engine.state, win);
         match intent {
+            crate::core::commands::ManageFocusIntent::Ignore => {}
             crate::core::commands::ManageFocusIntent::Defer {
                 owner,
                 monitor,
@@ -672,7 +669,6 @@ impl WindowManager {
                         .get(&win)
                         .and_then(|c| c.transient_parent)
                 );
-                self.relink_pending_transients()?;
             }
         }
 
@@ -701,7 +697,7 @@ impl WindowManager {
         );
         // A double Unmap+Destroy is routine; a second pass finds nothing to
         // remove and returns here.
-        let client = match self.engine.state.remove_client(win) {
+        let (client, selection) = match self.engine.state.withdraw(win) {
             Some(c) => c,
             None => return Ok(()),
         };
@@ -782,63 +778,8 @@ impl WindowManager {
         }
 
         let _ = self.arrange(mon_i);
-        // `remove_client` (above) may have already cleared the global deferral
-        // slot because this window was its `owner` (the presented overlay) or
-        // its `window` (the deferred target). Snapshot the slot *before* that so
-        // we can still consume the deferred window deterministically when the
-        // overlay owner is destroyed — that is exactly the orphan-fix path.
-        let pending_snapshot = self.engine.state.pending_focus;
-        if mon_i == self.engine.state.sel_mon {
-            let aws = self.engine.state.monitors[mon_i].active_index();
-            // If the window just destroyed was the overlay that created the
-            // deferral, focus the deferred window now (consume). This is keyed
-            // on the overlay's own monitor and works regardless of whether the
-            // overlay's workspace is the active one.
-            let deferred = match pending_snapshot {
-                Some(pf)
-                    if pf.owner == win
-                        && pf.monitor == mon_i
-                        && self.engine.state.clients.contains_key(&pf.window) =>
-                {
-                    Some(pf.window)
-                }
-                _ => None,
-            };
-            if let Some(p) = deferred {
-                self.engine.state.pending_focus = None;
-                self.focus(Some(p))?;
-            } else if let Some(p) = crate::core::commands::consume_pending_focus(
-                &mut self.engine.state,
-                mon_i,
-                aws,
-                Some(win),
-            ) {
-                self.focus(Some(p))?;
-            } else {
-                self.focus_best(mon_i)?;
-            }
-        } else {
-            // A non-selected monitor: apply the logical focus only, never the
-            // real-X sink (that runs for `sel_mon`). Route through the core
-            // helper so `mon.focused`/`focus_stack` are only mutated by the
-            // single logical funnel. When the destroyed window was this
-            // monitor's presented overlay, consume the deferral onto it.
-            let deferred = match pending_snapshot {
-                Some(pf)
-                    if pf.owner == win
-                        && pf.monitor == mon_i
-                        && self.engine.state.clients.contains_key(&pf.window) =>
-                {
-                    Some(pf.window)
-                }
-                _ => None,
-            };
-            if let Some(p) = deferred {
-                self.engine.state.pending_focus = None;
-                crate::core::commands::focus_logical_on(&mut self.engine.state, mon_i, p);
-            } else if let Some(c) = self.engine.state.best_focus(mon_i) {
-                crate::core::commands::focus_logical_on(&mut self.engine.state, mon_i, c);
-            }
+        if let Some(effect) = selection {
+            self.execute(effect)?;
         }
         Ok(())
     }
@@ -1184,6 +1125,18 @@ impl WindowManager {
         for m in touched_mons {
             if m < self.engine.state.monitors.len() {
                 self.arrange(m)?;
+                if self.engine.state.monitors[m]
+                    .focused
+                    .is_some_and(|w| !self.engine.state.visible_on(m, w))
+                {
+                    let target = self.engine.state.best_focus(m);
+                    if m == self.engine.state.sel_mon {
+                        self.focus(target)?;
+                    } else {
+                        self.engine.state.monitors[m].focused = target;
+                        self.engine.state.sync_presented_maximize(m);
+                    }
+                }
             }
         }
         Ok(())

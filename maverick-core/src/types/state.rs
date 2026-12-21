@@ -142,26 +142,36 @@ impl State {
     ///   2. the column-focused window;
     ///   3. the most recently focused window in the focus stack.
     pub fn best_focus(&self, mon_idx: usize) -> Option<WindowId> {
-        // A pending overlay owns the focus: the window currently presented as the
-        // overlay (fullscreen owner, or the focused maximized window) is what the
-        // user is looking at, so it is the best focus. Delegating to
-        // `presented_overlay_owner` keeps one canonical definition of overlay
-        // ownership instead of a second, weaker re-derivation here.
-        if let Some(o) = self.presented_overlay_owner(mon_idx) {
-            return Some(o);
-        }
         let mon = self.monitors.get(mon_idx)?;
-        let ws = mon.ws();
-        let col_win = ws.focused_win();
-        let from_stack = mon
-            .focus_stack
-            .iter()
-            .rev()
-            .find(|&&w| {
-                !self.float_parked(w) && self.clients.get(&w).is_some_and(|c| c.workspace == ws.id)
+        let ws = mon.try_ws()?;
+        self.presented_overlay_owner(mon_idx)
+            .filter(|&w| self.visible_on(mon_idx, w))
+            .or_else(|| ws.focused_win().filter(|&w| self.visible_on(mon_idx, w)))
+            .or_else(|| {
+                mon.focus_stack
+                    .iter()
+                    .rev()
+                    .copied()
+                    .find(|&w| self.visible_on(mon_idx, w))
             })
-            .copied();
-        col_win.or(from_stack)
+            // A rule may have mapped a float on a background View without
+            // ever placing it in the focus history.
+            .or_else(|| {
+                ws.floats
+                    .iter()
+                    .rev()
+                    .copied()
+                    .find(|&w| self.visible_on(mon_idx, w))
+            })
+            .or_else(|| {
+                self.clients
+                    .iter()
+                    .filter_map(|(&w, c)| {
+                        (c.monitor == mon_idx && c.is_sticky() && self.visible_on(mon_idx, w))
+                            .then_some(w)
+                    })
+                    .min()
+            })
     }
 
     /// The canonical definition of "which window currently OWNS the presented
