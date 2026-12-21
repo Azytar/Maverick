@@ -4,8 +4,8 @@
 use crate::config::Cfg;
 use crate::core::commands::{
     CenterFocusedColumn, CollapseColumn, Command, ConsumeWindow, CreateView, EqualizeRows,
-    ExpelWindow, FocusDirection, FocusMonitor, FocusWindow, GrowColumn, GrowColumnForWindow,
-    KillWindow, MoveResize, MoveToWorkspace, MoveWindow, MoveWindowToMonitor,
+    ExpelWindow, FloatingLayer, FocusDirection, FocusMonitor, FocusWindow, GrowColumn,
+    GrowColumnForWindow, KillWindow, MoveResize, MoveToWorkspace, MoveWindow, MoveWindowToMonitor,
     MoveWindowToWorkspace, NewColumn, NextView, OverviewEnter, OverviewNav, PageSnap, PreviousView,
     Quit, Reload, RemoveView, ResetRowHeight, ResizeRow, Restart, RestoreLayout, SetFullscreen,
     Spawn, ToggleFloat, ToggleFullscreen, ToggleMaximize, ToggleOverview, ViewWorkspace,
@@ -119,6 +119,9 @@ impl Engine {
             Action::Quit => self.execute(Quit),
             Action::Restart => self.execute(Restart),
             Action::Reload => self.execute(Reload),
+            Action::FocusLayer => self.execute(FloatingLayer::Switch(self.cfg.floating)),
+            Action::CycleFloat(d) => self.execute(FloatingLayer::Cycle(d, self.cfg.floating)),
+            Action::ToggleFloatVisibility => self.execute(FloatingLayer::ToggleVisibility),
             Action::ToggleFloat => self.execute(ToggleFloat(None)),
             Action::RestoreLayout => self.execute(RestoreLayout(None)),
             Action::ToggleFullscreen => self.on_focused(|w| ToggleFullscreen(Some(w))),

@@ -63,6 +63,7 @@ pub mod layout;
 pub mod navigation;
 pub mod present;
 pub mod rows;
+pub mod stacking;
 pub mod topology;
 pub mod types;
 

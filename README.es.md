@@ -6,7 +6,7 @@ columna aloja una o más ventanas en filas ponderadas. El área visible sigue
 al foco por la cinta, que puede extenderse más allá de la pantalla al
 añadir columnas.
 
-**[2.0.0-rc.4](CHANGELOG.md)** · [Alcance del candidato](#estado) ·
+**[2.0.0-rc.5](CHANGELOG.md)** · [Alcance del candidato](#estado) ·
 [Instalación](#instalación) · [English](README.md)
 
 ![Maverick Motion muestra la navegación espacial, las filas ponderadas y Overview en 41 segundos.](docs/screenshots/motion.webp)
@@ -217,6 +217,31 @@ superviviente. Los atajos se resuelven con el layout XKB activo.
 `view_next`, `view_prev`, `view_create` y `view_remove` no tienen atajo por
 defecto. Puedes asignarlos en `[[keybindings]]`. Para seleccionar una View
 por su posición, usa una acción como `view:3`. Las posiciones empiezan en 1.
+
+### Recuperar un flotante sobre pantalla completa
+
+Con `focus_layer` puedes traer el último flotante al frente y volver a la
+aplicación con otra pulsación. El juego o vídeo conserva la pantalla completa.
+`cycle_float:next` y `cycle_float:prev` recorren los flotantes en orden estable.
+`toggle_float_visibility` oculta o muestra los de la View actual. Los diálogos
+de la aplicación en pantalla completa siguen accesibles.
+
+Los atajos son opcionales. Para probar `Super+Espacio`, añade
+`inherit_keybindings = true` a tu sección `[general]` si usas los atajos
+compilados y agrega esta entrada al final del archivo.
+
+```toml
+[[keybindings]]
+key = "Mod4+space"
+action = "focus_layer"
+repeat = false
+```
+
+En `[floating]`, `fullscreen = "on_demand"` es el valor predeterminado.
+Con `"always"` los flotantes permanecen encima y con `"hidden"` se quedan
+debajo. Puedes fijar solo un reproductor mediante `above_fullscreen = true`
+en su regla. Consulta los [ejemplos](docs/configuration.md#floating-layer)
+y aplica los cambios con `maverick reload`.
 
 ## Configuración
 

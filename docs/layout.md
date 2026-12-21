@@ -12,7 +12,7 @@ covers the code boundaries.
   strictly increasing and never reused. A deleted View frees its id permanently,
   so a stale `ViewId` is *detectable* rather than silently re-pointing at
   whatever inherited the old position.
-- A View is either tiled (its columns) or floating (its own float list). Every
+- A View holds tiled columns and a separate list of floats. Every
   managed window is referenced from exactly one of the two, on exactly one
   monitor.
 - `view_create` adds a View, up to 9 per monitor. `view_remove` is refused
@@ -129,10 +129,19 @@ applies the normal layout for the selected column.
 - Floating windows are projected from their own `Client::geom` and are never
   placed by the layout. Scrolling, resizing a column and entering Overview leave
   their logical geometry intact, in global X11 coordinates.
-- Sticky floats stay visible on every View of their monitor. Ordinary floats
-  follow the visibility of the View they belong to.
-- Ordinary tiles stay below floats. Focusing a float raises it among its peers;
-  transient dialogs stay above their parent. Fullscreen keeps its own layer.
+- Sticky floats participate in the displayed View of their monitor. Parking
+  the layer affects just that View. The window keeps its logical rectangle.
+- The default order runs from tiles through floats and docks to fullscreen.
+  A selected float can rise over fullscreen. Dialogs follow their parent,
+  including nested dialogs of the application in fullscreen. Overview owns
+  a separate presentation while it is active.
+- `maverick-core::stacking` calculates the desired order. X11 compares the
+  relative order of those same windows with the server tree already sampled
+  for `_NET_CLIENT_LIST_STACKING`. On drift it raises the unsettled suffix
+  and reads the result back once. Hidden clients and unrelated windows may
+  appear between entries without triggering a repair.
+- See [floating layer settings](configuration.md#floating-layer) for optional
+  actions and a picture-in-picture rule.
 - `[[rules]]` can force a float's size and position, opacity, border width, and
   whether a client's own fullscreen requests are honoured, normalised or
   refused.

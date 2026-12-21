@@ -380,3 +380,224 @@ action = "move_mon:next"
     scenario.wait_focus(first)?;
     Ok(())
 }
+
+#[test]
+#[ignore = "requires Xvfb and a release Maverick binary"]
+fn float_layer_owned_dialog_survives_fullscreen() -> TestResult<()> {
+    let s = Scenario::start(CONFIG)?;
+    let owner = client_at(&s, 40, 40)?;
+    s.wait_focus(owner)?;
+    let fs = s.atom(b"_NET_WM_STATE_FULLSCREEN")?;
+    client::send_wm_state(s.connection(), s.root(), owner, 1, fs, None)?;
+    s.wait("owner enters fullscreen", |c| {
+        Ok(oracle::state_atoms(c, owner)?.contains(&fs).then_some(()))
+    })?;
+    let dialog = s.create_managed(&ClientSpec {
+        transient_for: Some(owner),
+        ..ClientSpec::default()
+    })?;
+    s.wait_focus(dialog)?;
+    s.wait("focused dialog above its fullscreen owner", |_| {
+        Ok((s.snapshot()?.above(dialog, owner) == Some(true)).then_some(()))
+    })?;
+    assert!(oracle::state_atoms(s.connection(), owner)?.contains(&fs));
+    Ok(())
+}
+
+const FLOAT_KEYS: &str = r#"
+[[keybindings]]
+key = "Mod4+Shift+space"
+action = "toggle_float"
+repeat = false
+[[keybindings]]
+key = "Mod4+space"
+action = "focus_layer"
+repeat = false
+[[keybindings]]
+key = "Mod4+Ctrl+space"
+action = "toggle_float_visibility"
+repeat = false
+[[keybindings]]
+key = "Mod4+Ctrl+Tab"
+action = "cycle_float:next"
+[[keybindings]]
+key = "Mod4+Ctrl+Shift+Tab"
+action = "cycle_float:prev"
+[[keybindings]]
+key = "Mod4+Shift+r"
+action = "restart"
+[[keybindings]]
+key = "Mod4+Ctrl+r"
+action = "reload"
+"#;
+
+#[test]
+#[ignore = "requires Xvfb and a release Maverick binary"]
+fn float_layer_existing_float_recalled_over_fullscreen() -> TestResult<()> {
+    let s = Scenario::start(&format!("{CONFIG}{FLOAT_KEYS}"))?;
+    let float = client_at(&s, 40, 40)?;
+    s.wait_focus(float)?;
+    s.chord(&[0xffeb, 0xffe1, 0x20])?;
+    let owner = client_at(&s, 80, 80)?;
+    s.wait_focus(owner)?;
+    let fs = s.atom(b"_NET_WM_STATE_FULLSCREEN")?;
+    client::send_wm_state(s.connection(), s.root(), owner, 1, fs, None)?;
+    s.wait("owner covers float", |c| {
+        Ok((oracle::state_atoms(c, owner)?.contains(&fs)
+            && s.snapshot()?.above(owner, float) == Some(true))
+        .then_some(()))
+    })?;
+    let before = geometry(&s, owner)?;
+    client::send_active_window(s.connection(), s.root(), float)?;
+    s.chord(&[0xffeb, 0x20])?;
+    s.wait_focus(float)?;
+    s.wait("focused float must be visible", |_| {
+        Ok((s.snapshot()?.above(float, owner) == Some(true)).then_some(()))
+    })?;
+    assert!(oracle::state_atoms(s.connection(), owner)?.contains(&fs));
+    assert_eq!(geometry(&s, owner)?, before);
+    s.chord(&[0xffeb, 0x20])?;
+    s.wait_focus(owner)?;
+    s.wait("return to intact fullscreen", |_| {
+        Ok((s.snapshot()?.above(owner, float) == Some(true)).then_some(()))
+    })?;
+    assert_eq!(geometry(&s, owner)?, before);
+    Ok(())
+}
+
+#[test]
+#[ignore = "requires Xvfb and a release Maverick binary"]
+fn float_layer_cycles_parks_and_survives_restart() -> TestResult<()> {
+    let mut s = Scenario::start(&format!("{CONFIG}{FLOAT_KEYS}"))?;
+    let first = client_at(&s, 40, 40)?;
+    s.wait_focus(first)?;
+    s.chord(&[0xffeb, 0xffe1, 0x20])?;
+    let second = client_at(&s, 80, 80)?;
+    s.wait_focus(second)?;
+    s.chord(&[0xffeb, 0xffe1, 0x20])?;
+    let tile = client_at(&s, 120, 120)?;
+    s.wait_focus(tile)?;
+    let original = geometry(&s, second)?;
+    s.chord(&[0xffeb, 0x20])?;
+    s.wait_focus(second)?;
+    s.chord(&[0xffeb, 0xffe3, 0xff09])?;
+    s.wait_focus(first)?;
+    s.chord(&[0xffeb, 0xffe3, 0xffe1, 0xff09])?;
+    s.wait_focus(second)?;
+    s.chord(&[0xffeb, 0xffe3, 0x20])?;
+    s.wait_focus(tile)?;
+    s.wait("both floats parked", |c| {
+        Ok((oracle::geometry(c, first)?.x < 0 && oracle::geometry(c, second)?.x < 0).then_some(()))
+    })?;
+    s.switch_view(2)?;
+    let other = client_at(&s, 10, 10)?;
+    s.wait_focus(other)?;
+    s.chord(&[0xffeb, 0xffe1, 0x20])?;
+    s.switch_view(1)?;
+    s.wait_focus(tile)?;
+    s.restart(&[0xffeb, 0xffe1, u32::from(b'r')])?;
+    s.wait_focus(tile)?;
+    assert!(geometry(&s, second)?.0 < 0);
+    s.chord(&[0xffeb, 0x20])?;
+    s.wait_focus(second)?;
+    s.wait("exact floating rectangle restored", |_| {
+        Ok((geometry(&s, second)? == original).then_some(()))
+    })?;
+    Ok(())
+}
+
+#[test]
+#[ignore = "requires Xvfb and a release Maverick binary"]
+fn float_layer_repairs_external_stack_drift() -> TestResult<()> {
+    use x11rb::protocol::xproto::{
+        ChangeWindowAttributesAux, ConfigureWindowAux, ConnectionExt as _, StackMode,
+    };
+    let s = Scenario::start(&format!("{CONFIG}{FLOAT_KEYS}"))?;
+    let float = client_at(&s, 40, 40)?;
+    s.wait_focus(float)?;
+    s.chord(&[0xffeb, 0xffe1, 0x20])?;
+    let tile = client_at(&s, 80, 80)?;
+    s.wait_focus(tile)?;
+    s.wait("tile below float", |_| {
+        Ok((s.snapshot()?.above(float, tile) == Some(true)).then_some(()))
+    })?;
+    // Force the server to restack a managed window behind the WM's back.
+    // No new focus, arrangement or client event should be needed to recover.
+    let c = s.connection();
+    c.change_window_attributes(tile, &ChangeWindowAttributesAux::new().override_redirect(1))?
+        .check()?;
+    c.configure_window(
+        tile,
+        &ConfigureWindowAux::new().stack_mode(StackMode::ABOVE),
+    )?
+    .check()?;
+    c.change_window_attributes(tile, &ChangeWindowAttributesAux::new().override_redirect(0))?
+        .check()?;
+    s.wait("actual and published order repaired", |_| {
+        let snapshot = s.snapshot()?;
+        Ok((snapshot.above(float, tile) == Some(true) && snapshot.consistent()).then_some(()))
+    })?;
+    assert_eq!(s.focus()?, tile);
+    Ok(())
+}
+
+#[test]
+#[ignore = "requires Xvfb and a release Maverick binary"]
+fn float_layer_pinned_click_then_reload_preserves_fullscreen() -> TestResult<()> {
+    use x11rb::protocol::xproto::{ConnectionExt as _, BUTTON_PRESS_EVENT, BUTTON_RELEASE_EVENT};
+    use x11rb::protocol::xtest::ConnectionExt as _;
+    let base = format!("{CONFIG}{FLOAT_KEYS}\n[floating]\nfullscreen = \"hidden\"\n");
+    let s = Scenario::start(&format!(
+        "{base}\n[[rules]]\nclass = \"stage11\"\nabove_fullscreen = true\n"
+    ))?;
+    let float = client_at(&s, 30, 30)?;
+    s.wait_focus(float)?;
+    s.chord(&[0xffeb, 0xffe1, 0x20])?;
+    let owner = client_at(&s, 80, 80)?;
+    s.wait_focus(owner)?;
+    let c = s.connection();
+    let fs = s.atom(b"_NET_WM_STATE_FULLSCREEN")?;
+    client::send_wm_state(c, s.root(), owner, 1, fs, None)?;
+    s.wait("pinned above fullscreen", |_| {
+        Ok((oracle::state_atoms(c, owner)?.contains(&fs)
+            && s.snapshot()?.above(float, owner) == Some(true))
+        .then_some(()))
+    })?;
+    c.warp_pointer(x11rb::NONE, float, 0, 0, 0, 0, 15, 15)?
+        .check()?;
+    for event in [BUTTON_PRESS_EVENT, BUTTON_RELEASE_EVENT] {
+        c.xtest_fake_input(event, 1, 0, x11rb::NONE, 0, 0, 0)?
+            .check()?;
+    }
+    s.wait_focus(float)?;
+    assert!(oracle::state_atoms(c, owner)?.contains(&fs));
+    s.write_config(&base)?;
+    s.chord(&[0xffeb, 0xffe3, u32::from(b'r')])?;
+    s.wait_focus(owner)?;
+    s.wait("rule removed and fullscreen remains", |_| {
+        Ok((oracle::state_atoms(c, owner)?.contains(&fs)
+            && s.snapshot()?.above(owner, float) == Some(true))
+        .then_some(()))
+    })?;
+    Ok(())
+}
+
+#[test]
+#[ignore = "requires Xvfb and a release Maverick binary"]
+fn float_layer_survives_one_hundred_real_maps() -> TestResult<()> {
+    let s = Scenario::start(&format!("{CONFIG}{FLOAT_KEYS}"))?;
+    let float = client_at(&s, 40, 40)?;
+    s.wait_focus(float)?;
+    s.chord(&[0xffeb, 0xffe1, 0x20])?;
+    for _ in 0..100 {
+        let tile = client_at(&s, 80, 80)?;
+        s.wait_focus(tile)?;
+        s.wait("new tile below float in both stacks", |_| {
+            let snapshot = s.snapshot()?;
+            Ok((snapshot.above(float, tile) == Some(true) && snapshot.consistent()).then_some(()))
+        })?;
+    }
+    s.chord(&[0xffeb, 0x20])?;
+    s.wait_focus(float)?;
+    Ok(())
+}

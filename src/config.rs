@@ -54,6 +54,7 @@ pub(crate) fn normalize_ksym(k: u32) -> u32 {
 /// flag, as documented per field.
 #[derive(Debug, Clone)]
 pub struct Cfg {
+    pub floating: maverick_core::stacking::FloatingConfig,
     pub border_w: u32,
     /// Gap between windows within a column and between columns.
     pub gaps_inner: u32,
@@ -138,6 +139,15 @@ pub struct Cfg {
 }
 
 impl Cfg {
+    /// Re-evaluate just the stacking override on reload and restart. Replaying
+    /// placement rules here would also move windows the user already arranged.
+    pub fn float_override(&self, c: &crate::types::Client) -> Option<bool> {
+        self.rules.iter().rev().find_map(|rule| {
+            rule.above_fullscreen
+                .filter(|_| rule.matches(&c.class, &c.instance, &c.window_types, &c.name))
+        })
+    }
+
     /// Project the layout-relevant fields into the domain's small config.
     ///
     /// The geometry engine receives this value, never `Cfg` itself, so a new
@@ -181,6 +191,7 @@ impl Default for Cfg {
             corner_radius: 0,
             n_tags: 9,
             column_width: layout.column_width,
+            floating: Default::default(),
             focus_mouse: false,
             warp_cursor: false,
             overview_min_scale: layout.overview_min_scale,
@@ -215,6 +226,7 @@ pub struct Rule {
     pub float: bool,
     /// Sticky float: always visible on every workspace of its monitor.
     pub sticky: bool,
+    pub above_fullscreen: Option<bool>,
     pub ws: Option<usize>,
     /// Forced floating size, in pixels — first priority, then the WM centering.
     pub size: Option<(u32, u32)>,

@@ -333,6 +333,9 @@ impl WindowManager {
                         == Some(fw)
                 });
 
+        // A client that does not select ButtonPress can propagate the
+        // replay to root. Its child still names the client we just focused.
+        // Only a press on bare root may clear that focus.
         let client_win = self.find_client(e.event);
         if !focused_present {
             if let Some(cw) = client_win {
@@ -341,7 +344,7 @@ impl WindowManager {
                     // `focus` already refreshes the overlay stacking, so a
                     // separate restack is redundant.
                 }
-            } else if e.event == self.root {
+            } else if e.event == self.root && e.child == x11rb::NONE {
                 self.focus_pointer(None)?;
             }
         } else if let Some(fw) = self.engine.state.monitors[mi].focused {
@@ -370,6 +373,7 @@ impl WindowManager {
                             && pf.owner == fw
                             && pf.window != fw
                             && self.engine.state.clients.contains_key(&pf.window)
+                            && !self.engine.state.float_parked(pf.window)
                     });
                     if let Some(pf) = pending {
                         let p = pf.window;
@@ -428,7 +432,14 @@ impl WindowManager {
                     //    click unless it is part of another app). For a maximized
                     //    window this also clears its `MAXIMIZED_*` flags and
                     //    rewrites `_NET_WM_STATE`, keeping EWMH state consistent.
-                    if self.transient_of(cw, &[fw]) {
+                    // A pinned float is already visible above fullscreen.
+                    // A click on it must preserve the underlying presentation.
+                    let pinned = self.engine.state.clients.get(&cw).is_some_and(|c| {
+                        c.is_float()
+                            && self.engine.cfg.floating.fullscreen_for(c)
+                                == maverick_core::stacking::FloatFullscreen::Always
+                    });
+                    if self.transient_of(cw, &[fw]) || (focused_fs && pinned) {
                         self.focus_pointer(Some(cw))?;
                     } else if self
                         .engine

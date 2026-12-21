@@ -310,6 +310,24 @@ impl WindowManager {
             self.key_repeat.clear();
         }
         self.engine.cfg = cfg;
+        for client in self.engine.state.clients.values_mut() {
+            client.above_fullscreen = self.engine.cfg.float_override(client);
+        }
+        // A newly hidden float must not retain the keyboard behind fullscreen.
+        let mi = self.engine.state.sel_mon;
+        if let Some(owner) = self.engine.state.layer_fullscreen(mi) {
+            if self.engine.state.monitors[mi].focused.is_some_and(|w| {
+                w != owner
+                    && !self.transient_of(w, &[owner])
+                    && self.engine.state.clients.get(&w).is_some_and(|c| {
+                        c.is_float()
+                            && self.engine.cfg.floating.fullscreen_for(c)
+                                == maverick_core::stacking::FloatFullscreen::Hidden
+                    })
+            }) {
+                self.focus(Some(owner))?;
+            }
+        }
         // A reload that leaves the keybindings untouched must not rebuild or
         // regrab the keymap: `grab_keys` ungrabs everything first, and a chord
         // arriving in that window is delivered to whatever has the focus

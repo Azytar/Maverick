@@ -5,7 +5,7 @@ Rust. A **View** is a horizontal ribbon of columns. Each column holds one
 or more windows in weighted rows. The viewport follows focus along the
 ribbon, so adding a column can extend the workspace beyond the screen.
 
-**[2.0.0-rc.4](CHANGELOG.md)** · [Release candidate scope](#status) ·
+**[2.0.0-rc.5](CHANGELOG.md)** · [Release candidate scope](#status) ·
 [Installation](#installation) · [Español](README.es.md)
 
 ![Maverick Motion shows spatial navigation, weighted rows and Overview in a 41-second showcase.](docs/screenshots/motion.webp)
@@ -208,6 +208,14 @@ through the active XKB layout.
 `view_next`, `view_prev`, `view_create` and `view_remove` have no default
 bindings. Add them to `[[keybindings]]`. To select an existing View by
 position, use an action such as `view:3`. Positions start at 1.
+
+### Reach a float over fullscreen
+
+Bind `focus_layer` to bring your last float above fullscreen. Press it again
+to return without leaving fullscreen. `cycle_float:next` and `cycle_float:prev`
+step through floats. `toggle_float_visibility` hides or restores the layer on
+the current View. These actions have no default shortcuts. See the
+[optional bindings and player rule](docs/configuration.md#floating-layer).
 
 ## Configuration
 

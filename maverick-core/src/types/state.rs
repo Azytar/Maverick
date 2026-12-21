@@ -157,7 +157,9 @@ impl State {
             .focus_stack
             .iter()
             .rev()
-            .find(|&&w| self.clients.get(&w).is_some_and(|c| c.workspace == ws.id))
+            .find(|&&w| {
+                !self.float_parked(w) && self.clients.get(&w).is_some_and(|c| c.workspace == ws.id)
+            })
             .copied();
         col_win.or(from_stack)
     }

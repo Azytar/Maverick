@@ -403,6 +403,8 @@ impl WindowManager {
             snapshot.layout.restore_client(&mut client);
         }
 
+        client.above_fullscreen = self.engine.cfg.float_override(&client);
+
         // Apply per-rule opacity, if any. _NET_WM_WINDOW_OPACITY is a 32-bit
         // cardinal in the range 0 (transparent) – 0xFFFFFFFF (opaque). It is
         // read by whatever composites the display, so it is published whether
@@ -593,6 +595,10 @@ impl WindowManager {
         // slot, which carries the exact monitor/workspace/owner context so a
         // deferred window is never orphaned when the overlay tears down on a
         // non-active workspace or non-selected monitor.
+        if self.engine.state.float_parked(win) {
+            // Hidden arrivals must not queue a focus transfer on fullscreen exit.
+            return Ok(());
+        }
         let intent = crate::core::commands::decide_manage_focus(&self.engine.state, win);
         match intent {
             crate::core::commands::ManageFocusIntent::Defer {
@@ -1242,6 +1248,10 @@ impl WindowManager {
     }
 
     pub(super) fn find_client(&self, mut win: Window) -> Option<Window> {
+        // Root has no managed ancestor. A propagated click needs no QueryTree.
+        if win == self.root || win == x11rb::NONE {
+            return None;
+        }
         if self.engine.state.clients.contains_key(&win) {
             return Some(win);
         }
@@ -1309,7 +1319,7 @@ impl WindowManager {
     /// vertical maximize into a full one. Mirrors `set_fullscreen`, but a
     /// maximized window fills the monitor's `workarea` (bar/docks respected) on
     /// the requested axes and keeps its border — the geometry itself is
-    /// produced by `core::present`, so here we only manage flags + EWMH + raise.
+    /// produced by `core::present`, so here we only manage EWMH. Arrange owns the stack.
     pub(super) fn set_maximized(
         &mut self,
         win: Window,
@@ -1325,19 +1335,6 @@ impl WindowManager {
         self.write_net_wm_state(win);
         let mi = self.engine.state.clients.get(&win).map_or(0, |c| c.monitor);
         self.arrange(mi)?;
-        if self
-            .engine
-            .state
-            .monitors
-            .get(mi)
-            .and_then(|m| m.workspaces.get(m.active_index()))
-            .and_then(|ws| ws.presented_maximize)
-            == Some(win)
-        {
-            let _ = self
-                .conn
-                .configure_window(win, &ConfigureWindowAux::new().stack_mode(StackMode::ABOVE));
-        }
         Ok(())
     }
 

@@ -399,49 +399,8 @@ pub(crate) fn parked_rect(g: Rect) -> Rect {
     Rect::new(-off_x, g.y, w, g.h)
 }
 
-/// How many `transient_parent` links a single ownership question may follow.
-///
-/// `WM_TRANSIENT_FOR` is client-controlled and completely unvalidated by the X
-/// server: a buggy (or hostile) client can point a window at itself, or two
-/// windows at each other, producing a *cycle* in the ownership graph. The walk
-/// below therefore has to be bounded — an unbounded one would hang the WM's
-/// stacking pass forever. 4 is the depth real toolkits need (window → dialog →
-/// sub-dialog → menu/tooltip); beyond that the chain is not a legitimate
-/// popup-of-popup relation, and the cost of the check (O(depth) per float, per
-/// restack) stays constant.
-///
-/// Exceeding the limit is *fail-safe*, never fail-open: the deep window is
-/// simply not recognised as owned by the overlay, so it is not raised above it.
-/// It keeps its own client entry, focus, geometry and workspace — nothing is
-/// orphaned and no reference is dropped by the bound itself.
-pub(super) const MAX_TRANSIENT_DEPTH: usize = 4;
+use maverick_core::stacking::{transient_chain_reaches, MAX_TRANSIENT_DEPTH};
 
-/// True when `win`'s `transient_parent` chain reaches any window in `roots`,
-/// following at most [`MAX_TRANSIENT_DEPTH`] links.
-///
-/// Pure over the client map (no X11, no `&self`) so the depth/cycle behaviour is
-/// unit-testable. A link that names a window which is no longer a client ends
-/// the walk (returns false) instead of panicking — destroyed parents are always
-/// treated as "no parent".
-pub(super) fn transient_chain_reaches(
-    clients: &std::collections::HashMap<WindowId, Client>,
-    win: WindowId,
-    roots: &[WindowId],
-) -> bool {
-    let mut cur = clients.get(&win).and_then(|c| c.transient_parent);
-    for _ in 0..MAX_TRANSIENT_DEPTH {
-        let Some(p) = cur else {
-            return false;
-        };
-        if roots.contains(&p) {
-            return true;
-        }
-        cur = clients.get(&p).and_then(|c| c.transient_parent);
-    }
-    false
-}
-
-/// Append peers by focus recency, keeping transients above their parents.
 /// Publication cache for `_NET_ACTIVE_WINDOW`.
 ///
 /// `None` means unknown (startup, or teardown deleted the property);
@@ -632,6 +591,10 @@ impl WindowManager {
             &self.engine.state.monitors[mon_idx],
             &mut self.desired,
         );
+        if self.engine.state.monitors[mon_idx].ws().floats_hidden {
+            self.desired
+                .retain(|&(w, _, _)| !self.engine.state.float_parked(w));
+        }
         crate::work::bump(crate::work::Work::Presents);
         // Borrow the reusable placement buffer as semantic DesiredState. The
         // wrapper owns no production geometry and performs no per-frame copy.
@@ -707,6 +670,10 @@ impl WindowManager {
                 .filter(|(_, c)| c.monitor == mon_idx && c.is_sticky() && c.is_float())
                 .map(|(w, _)| *w),
         );
+        if ws.floats_hidden {
+            self.hide_ws_set
+                .retain(|&w| !self.engine.state.float_parked(w));
+        }
         self.hide_mon_vec.extend(
             self.engine
                 .state
@@ -1002,6 +969,9 @@ impl WindowManager {
         warp_pointer: bool,
     ) -> Result<(), Box<dyn std::error::Error>> {
         crate::work::bump(crate::work::Work::FocusUpdates);
+        if win.is_some_and(|w| self.engine.state.float_parked(w)) {
+            return Ok(());
+        }
         let valid_win = win.filter(|w| self.engine.state.clients.contains_key(w));
         self.take_focus_pending = None;
 
@@ -1595,9 +1565,9 @@ impl WindowManager {
 
 #[cfg(test)]
 mod tests {
-    use super::stacking::append_float_stack_order;
     use super::*;
     use crate::types::ViewId;
+    use maverick_core::stacking::append_float_stack_order;
 
     fn legacy_float_stack_order(
         mut pending: Vec<WindowId>,

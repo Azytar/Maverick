@@ -10,7 +10,24 @@ sets its supported contract. The `0.x` line makes no compatibility promise.
 
 ## [Unreleased]
 
-## [2.0.0-rc.4] - not released
+## [2.0.0-rc.5] - not released
+
+### Added
+
+- Optional `focus_layer`, `cycle_float:next`, `cycle_float:prev` and
+  `toggle_float_visibility` actions. Preserve the default monitor shortcuts.
+- Configure float stacking and focus recall in `[floating]` and override
+  fullscreen visibility with `above_fullscreen` in individual rules.
+- Preserve parked layers across View changes and restart.
+
+### Fixed
+
+- Reconcile the managed X11 stack against the server tree when it diverges
+  from the cached order. Keep nested dialogs above their fullscreen parent.
+- Keep fullscreen intact when selecting a float or clicking a pinned player.
+  Remove the extra raise that could bury a maximized client's dialog.
+
+## [2.0.0-rc.4] - superseded draft
 
 ### Fixed
 

@@ -263,6 +263,8 @@ pub struct Client {
     /// known client at manage time. Used by the renderer to keep popups/dialogs
     /// of a fullscreen or maximized window above the presentation overlay.
     pub transient_parent: Option<WindowId>,
+    /// Per-rule override for floating over fullscreen presentations.
+    pub above_fullscreen: Option<bool>,
     /// `_NET_WM_WINDOW_TYPE` values this window declared, as lowercase atom
     /// names (`"dialog"`, `"utility"`, `"toolbar"`, …). Used by window rules.
     pub window_types: Vec<String>,
@@ -373,6 +375,7 @@ impl Client {
             monitor: mon,
             workspace: view,
             transient_parent: None,
+            above_fullscreen: None,
             window_types: Vec::new(),
             last_desired: None,
             last_reported: None,

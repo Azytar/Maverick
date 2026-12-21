@@ -11,6 +11,7 @@ use crate::layout::{
     stillpoint_scroll, FsCtx,
 };
 use crate::navigation::{clamp_index, next_index, previous_index};
+use crate::stacking::{transient_chain_reaches, view_floats, FloatFullscreen, FloatingConfig};
 
 use crate::types::{
     Column, Dir, FullscreenPolicy, FullscreenSnapshot, Rect, State, WinFlags, WindowId, WindowMode,
@@ -347,7 +348,7 @@ pub fn consume_pending_focus(
             return None;
         }
     }
-    if !state.clients.contains_key(&pf.window) {
+    if !state.clients.contains_key(&pf.window) || state.float_parked(pf.window) {
         // The deferred target is gone — drop the deferral, nothing to focus.
         state.pending_focus = None;
         return None;
@@ -373,7 +374,7 @@ pub fn reconcile_pending_focus_after_transition(state: &mut State) -> Option<Win
         return None;
     }
     state.pending_focus = None;
-    if state.clients.contains_key(&pf.window) {
+    if state.clients.contains_key(&pf.window) && !state.float_parked(pf.window) {
         focus_logical_on(state, pf.monitor, pf.window)
     } else {
         None
@@ -475,11 +476,7 @@ pub fn decide_manage_focus(state: &State, win: WindowId) -> ManageFocusIntent {
             .get(ws_i)
             .is_some_and(|ws| state.overlay_presented_in(mi, ws.id, owner))
         {
-            let owned_dialog = state
-                .clients
-                .get(&win)
-                .and_then(|c| c.transient_parent)
-                .is_some_and(|p| owner == p);
+            let owned_dialog = transient_chain_reaches(&state.clients, win, &[owner]);
             if !owned_dialog {
                 return ManageFocusIntent::Defer {
                     owner,
@@ -508,12 +505,16 @@ pub fn decide_active_window(state: &State, win: WindowId) -> ActiveWindowIntent 
     let Some(c) = state.clients.get(&win) else {
         return ActiveWindowIntent::Ignore;
     };
+    if state.float_parked(win) {
+        return ActiveWindowIntent::Ignore;
+    }
     let mi = c.monitor;
     let ws = c.workspace;
     if let Some(owner) = state.presented_overlay_owner_in(mi, ws) {
         if owner != win {
-            let owned_dialog = c.transient_parent.is_some_and(|p| p == owner);
-            if !owned_dialog {
+            // Raising a nested dialog for visibility does not grant it
+            // permission to steal input from an exclusive owner.
+            if c.transient_parent != Some(owner) {
                 return ActiveWindowIntent::Ignore;
             }
         }
@@ -688,7 +689,10 @@ impl Command for FocusWindow {
             // that is not a client as `None` — i.e. it would clear the focus it
             // was asked to move. Announcing `to: Some(win)` for an unmanaged id
             // published a transition the sink never performed.
-            if before < state.monitors.len() && state.clients.contains_key(&win) {
+            if before < state.monitors.len()
+                && state.clients.contains_key(&win)
+                && !state.float_parked(win)
+            {
                 // The sink applies this focus, i.e. after `Engine::execute` ran
                 // its deferral safety net; see the helper.
                 drop_deferral_yielded_by_focus_move(state, Some(win));
@@ -702,6 +706,94 @@ impl Command for FocusWindow {
             }
         }
         CommandReport::new(vec![])
+    }
+}
+
+/// A user selection may temporarily cover an exclusive application. Map
+/// requests and EWMH activations still go through the focus-stealing guard.
+#[derive(Debug, Clone, Copy)]
+pub enum FloatingLayer {
+    Switch(FloatingConfig),
+    Cycle(Dir, FloatingConfig),
+    ToggleVisibility,
+}
+
+impl Command for FloatingLayer {
+    fn execute(&mut self, state: &mut State, cfg: &DomainConfig) -> CommandReport {
+        let mi = state.sel_mon;
+        let Some(mon) = state.monitors.get(mi) else {
+            return CommandReport::new(vec![]);
+        };
+        let ws = mon.ws();
+        if ws.overview {
+            return CommandReport::new(vec![]);
+        }
+        let mut floats = view_floats(state, mi);
+        let current = mon.focused;
+        let owner = state.layer_fullscreen(mi);
+        let tile = owner.or_else(|| ws.focused_win());
+        let hidden = ws.floats_hidden;
+
+        let (policy, cycle) = match *self {
+            Self::Switch(policy) => (policy, None),
+            Self::Cycle(dir, policy) => (policy, Some(dir)),
+            Self::ToggleVisibility => {
+                if !hidden
+                    && !floats
+                        .iter()
+                        .any(|&w| !state.clients[&w].is_fullscreen() && !state.dialog_of_tile(w))
+                {
+                    return CommandReport::new(vec![]);
+                }
+                state.monitors[mi].ws_mut().floats_hidden = !hidden;
+                let mut effects = vec![Effect::ArrangeMonitor(mi)];
+                if current.is_some_and(|w| state.float_parked(w)) {
+                    effects.push(Effect::FocusWindow(tile));
+                } else if hidden && current.is_none() {
+                    effects.push(Effect::FocusWindow(floats.first().copied()));
+                }
+                return CommandReport::new(effects);
+            }
+        };
+        floats.retain(|&w| {
+            Some(w) != owner
+                && owner.is_none_or(|root| {
+                    policy.fullscreen_for(&state.clients[&w]) != FloatFullscreen::Hidden
+                        || transient_chain_reaches(&state.clients, w, &[root])
+                })
+        });
+        let index = current.and_then(|w| floats.iter().position(|&candidate| candidate == w));
+        let target = match (cycle, index) {
+            (None, Some(_)) => tile,
+            (Some(dir), Some(i)) => {
+                let n = floats.len();
+                let backwards = matches!(dir, Dir::Left | Dir::Prev | Dir::Up);
+                floats
+                    .get(if backwards {
+                        (i + n - 1) % n
+                    } else {
+                        (i + 1) % n
+                    })
+                    .copied()
+            }
+            _ => if policy.remember_focus {
+                mon.focus_stack
+                    .iter()
+                    .rev()
+                    .copied()
+                    .find(|w| floats.contains(w))
+            } else {
+                None
+            }
+            .or_else(|| floats.first().copied()),
+        };
+        let Some(w) = target else {
+            return CommandReport::new(vec![]);
+        };
+        if hidden && floats.contains(&w) {
+            state.monitors[mi].ws_mut().floats_hidden = false;
+        }
+        FocusWindow(Some(w)).execute(state, cfg)
     }
 }
 
@@ -1148,6 +1240,7 @@ impl Command for ToggleFloat {
             }
         } else {
             state.monitors[mi].workspaces[ws_i].remove_window(win);
+            state.monitors[mi].workspaces[ws_i].floats_hidden = false;
             state.monitors[mi].workspaces[ws_i].floats.push(win);
             // The FLOAT flag must move with the window: `settle_float_in_workarea`
             // (below) is a no-op for a non-float by design, and every

@@ -45,6 +45,9 @@ pub static ACTIONS: &[(&str, ArgKind)] = &[
     ("focus", ArgKind::Dir),
     ("move", ArgKind::Dir),
     ("toggle_float", ArgKind::None),
+    ("focus_layer", ArgKind::None),
+    ("toggle_float_visibility", ArgKind::None),
+    ("cycle_float", ArgKind::Dir),
     ("toggle_fullscreen", ArgKind::None),
     ("toggle_maximize", ArgKind::None),
     ("restore_layout", ArgKind::None),
@@ -83,6 +86,9 @@ pub fn name(a: &Action) -> &'static str {
         Action::FocusDir(_) => "focus",
         Action::MoveDir(_) => "move",
         Action::ToggleFloat => "toggle_float",
+        Action::FocusLayer => "focus_layer",
+        Action::ToggleFloatVisibility => "toggle_float_visibility",
+        Action::CycleFloat(_) => "cycle_float",
         Action::ToggleFullscreen => "toggle_fullscreen",
         Action::ToggleMaximize => "toggle_maximize",
         Action::RestoreLayout => "restore_layout",
@@ -138,6 +144,7 @@ impl Action {
             Action::FocusDir(_)
                 | Action::MoveDir(_)
                 | Action::FocusMon(_)
+                | Action::CycleFloat(_)
                 | Action::MoveMon(_)
                 | Action::GrowCol(_)
                 | Action::GrowColPct(_)
@@ -317,6 +324,9 @@ pub fn parse(input: &str) -> Option<Action> {
             .then(|| dir_from(arg))
             .flatten()
             .map(Action::MoveDir),
+        "focus_layer" => none_if_arg(has_arg, Action::FocusLayer),
+        "toggle_float_visibility" => none_if_arg(has_arg, Action::ToggleFloatVisibility),
+        "cycle_float" => dir_from(arg).map(Action::CycleFloat),
         "toggle_float" => none_if_arg(has_arg, Action::ToggleFloat),
         "toggle_fullscreen" => none_if_arg(has_arg, Action::ToggleFullscreen),
         "toggle_maximize" => none_if_arg(has_arg, Action::ToggleMaximize),
@@ -475,6 +485,8 @@ mod tests {
         let samples = [
             Action::Kill,
             Action::ToggleFloat,
+            Action::FocusLayer,
+            Action::ToggleFloatVisibility,
             Action::ToggleFullscreen,
             Action::ToggleMaximize,
             Action::RestoreLayout,

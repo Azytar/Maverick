@@ -102,6 +102,7 @@ pub fn dump_diagnostics(path: &Path, diag: &Diagnostics) {
 }
 #[derive(Debug, Default)]
 struct UserConfig {
+    floating: maverick_core::stacking::FloatingConfig,
     general: Option<GeneralCfg>,
     colors: Option<ColorsCfg>,
     keybindings: Vec<KeybindEntry>,
@@ -191,6 +192,7 @@ struct RuleEntry {
     title: Option<String>,
     float: bool,
     sticky: bool,
+    above_fullscreen: Option<bool>,
     view: Option<usize>,
     /// `[width, height]` in pixels for forced floating size.
     size: Option<[u32; 2]>,
@@ -447,6 +449,24 @@ fn parse_user(source: &str, diag: &mut Diagnostics) -> Result<UserConfig, ParseE
                     let g = user.general.get_or_insert_with(GeneralCfg::default);
                     apply_general_key(g, key, &value, diag);
                 }
+                Some(Cur::Plain("floating")) => {
+                    use maverick_core::stacking::FloatFullscreen;
+                    let policy = &mut user.floating;
+                    match key {
+                        "above_tiles" | "remember_focus" => match value.as_bool() {
+                            Some(v) if key == "above_tiles" => policy.above_tiles = v,
+                            Some(v) => policy.remember_focus = v,
+                            None => warn_bad(diag, key, "a boolean"),
+                        },
+                        "fullscreen" => match value.as_str() {
+                            Some("on_demand") => policy.fullscreen = FloatFullscreen::OnDemand,
+                            Some("always") => policy.fullscreen = FloatFullscreen::Always,
+                            Some("hidden") => policy.fullscreen = FloatFullscreen::Hidden,
+                            _ => warn_bad(diag, key, "on_demand, always or hidden"),
+                        },
+                        _ => warn_unknown_key(diag, "[floating]", key),
+                    }
+                }
                 Some(Cur::Plain("colors")) => {
                     let c = user.colors.get_or_insert_with(ColorsCfg::default);
                     apply_color_key(c, key, &value, diag);
@@ -654,6 +674,7 @@ fn apply_rule_key(row: &mut RuleEntry, key: &str, value: &Value<'_>, diag: &mut 
         "window_type" | "type" => set_string(&mut row.window_type, key, value, diag),
         "title" => set_string(&mut row.title, key, value, diag),
         "float" => set_rule_bool(&mut row.float, key, value, diag),
+        "above_fullscreen" => set_bool(&mut row.above_fullscreen, key, value, diag),
         "sticky" => set_rule_bool(&mut row.sticky, key, value, diag),
         "view" | "workspace" | "ws" => set_usize(&mut row.view, key, value, diag),
         "size" => {
@@ -930,6 +951,7 @@ const RULE_KEYS: &[&str] = &[
     "title",
     "float",
     "sticky",
+    "above_fullscreen",
     "view",
     "size",
     "position",
@@ -990,6 +1012,7 @@ fn nearest_name<'a>(name: &str, candidates: &'a [&str]) -> Option<&'a str> {
 fn known_keys(section: &str) -> &'static [&'static str] {
     match section {
         "[general]" => GENERAL_KEYS,
+        "[floating]" => &["above_tiles", "fullscreen", "remember_focus"],
         "[colors]" => COLOR_KEYS,
         "[autostart]" => AUTOSTART_KEYS,
         "[[keybindings]]" => KEYBIND_KEYS,
@@ -1003,7 +1026,7 @@ fn known_keys(section: &str) -> &'static [&'static str] {
 /// a typo. That keeps a future `[compositor]` harmless while making `[genreal]`
 /// actionable.
 fn warn_unknown_section_if_typo(diag: &mut Diagnostics, name: &str, array: bool) {
-    const PLAIN: &[&str] = &["general", "colors", "autostart"];
+    const PLAIN: &[&str] = &["general", "colors", "autostart", "floating"];
     const ROWS: &[&str] = &["keybindings", "rules"];
     let candidates = if array { ROWS } else { PLAIN };
     if candidates.contains(&name) {
@@ -1078,6 +1101,7 @@ fn warn_unknown_key(diag: &mut Diagnostics, section: &str, key: &str) {
 /// diagnostics. The resulting `Cfg` is what the WM runs on: it is handed to
 /// `Engine::new` at startup and replaces the live one on reload.
 fn merge_config(mut cfg: Cfg, user: UserConfig, diag: &mut Diagnostics) -> Cfg {
+    cfg.floating = user.floating;
     let auto_ws = user
         .general
         .as_ref()
@@ -1293,6 +1317,7 @@ fn parse_rules(entries: Vec<RuleEntry>, view_count: usize, diag: &mut Diagnostic
                 title: entry.title.filter(|s| !s.is_empty()),
                 float: entry.float,
                 sticky: entry.sticky,
+                above_fullscreen: entry.above_fullscreen,
                 ws,
                 size: entry.size.map(|[w, h]| (w, h)),
                 position: entry.position.map(|[x, y]| (x, y)),
@@ -2825,6 +2850,49 @@ opacity = 1
     }
 
     #[test]
+    fn floating_settings_and_overrides_are_checked() {
+        use maverick_core::stacking::{FloatFullscreen, FloatingConfig};
+        let mut diag = Diagnostics::default();
+        let valid = parse_user(
+            r#"
+[floating]
+above_tiles = false
+fullscreen = "hidden"
+remember_focus = false
+[[rules]]
+class = "mpv"
+float = true
+above_fullscreen = true
+"#,
+            &mut diag,
+        )
+        .unwrap();
+        let cfg = merge_config(compiled_config(), valid, &mut diag);
+        assert!(diag.warnings.is_empty(), "{:?}", diag.warnings);
+        assert_eq!(
+            cfg.floating,
+            FloatingConfig {
+                above_tiles: false,
+                fullscreen: FloatFullscreen::Hidden,
+                remember_focus: false
+            }
+        );
+        assert_eq!(cfg.rules[0].above_fullscreen, Some(true));
+        let invalid = parse_user(
+            r#"
+[floating]
+above_tiles = "no"
+fullscreen = "never"
+remember_fokus = false
+"#,
+            &mut diag,
+        )
+        .unwrap();
+        assert_eq!(invalid.floating, FloatingConfig::default());
+        assert_eq!(diag.warnings.len(), 3);
+    }
+
+    #[test]
     fn rule_opacity_and_border_width_are_parsed() {
         let user = parse_string(
             r#"
@@ -2988,6 +3056,17 @@ commands = [["picom"], ["polybar", "main"]]
         let cfg = merge_config(compiled_config(), user, &mut diag);
         assert!(diag.is_clean(), "{diag:?}");
         assert_eq!(cfg.keybinds, default_config().keybinds);
+    }
+
+    #[test]
+    fn floating_example_adds_four_bindings_without_changing_the_defaults() {
+        let (cfg, diag) = load_from_path(Path::new("config/floating.toml"));
+        assert!(diag.is_clean(), "{diag:?}");
+        let defaults = default_config();
+        assert_eq!(cfg.keybinds.len(), defaults.keybinds.len() + 4);
+        for binding in defaults.keybinds {
+            assert!(cfg.keybinds.contains(&binding), "{binding:?}");
+        }
     }
 
     #[test]

@@ -61,6 +61,22 @@ corner_radius = 0
 # focused = 0x89b4fa
 # urgent = 0xf38ba8
 
+# Optional floating layer. These settings are the defaults.
+# fullscreen accepts "on_demand", "always" or "hidden".
+# [floating]
+# above_tiles = true
+# fullscreen = "on_demand"
+# remember_focus = true
+
+# See config/floating.toml for optional shortcuts to recall, cycle and
+# hide floats without changing Super+Tab or Super+Shift+Tab.
+
+# Optional picture-in-picture rule for a matching player.
+# [[rules]]
+# class = "mpv"
+# float = true
+# above_fullscreen = true
+
 # Keybindings — these are the compiled defaults, shown for customization.
 # Keep the section commented to inherit them unchanged.
 # Modifiers: Super/Mod4, Shift, Control/Ctrl, Alt/Mod1.

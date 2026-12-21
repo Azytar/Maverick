@@ -12,6 +12,10 @@ pub const MAX_WORDS: usize = 60_000;
 /// and rejects the snapshot instead of misreading it.
 const ROW_WEIGHT_MARKER: u32 = 0x524F_5757; // "ROWW"
 
+// Sparse (monitor, View ID) pairs. Keep v1 snapshots unchanged unless a
+// layer is parked and reject duplicate or dangling identities on decode.
+const HIDDEN_FLOATS_MARKER: u32 = 0x464C5448; // "FLTH"
+
 pub struct RestartState(State);
 
 impl RestartState {
@@ -102,6 +106,17 @@ impl RestartState {
             out.push(weights.len() as u32);
             for (win, bits) in weights {
                 out.extend([win, bits]);
+            }
+        }
+        let mut marker = None;
+        for (mi, mon) in state.monitors.iter().enumerate() {
+            for ws in mon.workspaces.iter().filter(|ws| ws.floats_hidden) {
+                let count = *marker.get_or_insert_with(|| {
+                    out.extend([HIDDEN_FLOATS_MARKER, 0]);
+                    out.len() - 1
+                });
+                out[count] += 1;
+                out.extend([mi as u32, ws.id.get()]);
             }
         }
         (out.len() < MAX_WORDS).then_some(out)
@@ -218,10 +233,8 @@ impl RestartState {
         }
         // Optional trailing extension. A legacy snapshot ends here; a newer one
         // starts with the marker, so an unknown trailing word is still rejected.
-        if !r.0.is_empty() {
-            if r.word()? != ROW_WEIGHT_MARKER {
-                return None;
-            }
+        if r.0.first() == Some(&ROW_WEIGHT_MARKER) {
+            r.word()?;
             for _ in 0..r.count()? {
                 let win = r.word()?;
                 let weight = f32::from_bits(r.word()?);
@@ -230,6 +243,18 @@ impl RestartState {
                 }
                 let client = state.clients.get_mut(&win)?;
                 client.set_row_weight(weight);
+            }
+        }
+        if r.0.first() == Some(&HIDDEN_FLOATS_MARKER) {
+            r.word()?;
+            for _ in 0..r.count()? {
+                let mon = state.monitors.get_mut(r.word()? as usize)?;
+                let view = ViewId::new(r.word()?);
+                let ws = mon.workspaces.iter_mut().find(|ws| ws.id == view)?;
+                if ws.floats_hidden {
+                    return None;
+                }
+                ws.floats_hidden = true;
             }
         }
         if !r.0.is_empty() || state.check_invariants().is_err() {
@@ -343,6 +368,10 @@ impl RestartState {
                     .ws()
                     .focused_win()
                     .or_else(|| mon.ws().floats.last().copied());
+            }
+            if mon.focused.is_some_and(|w| state.float_parked(w)) {
+                state.monitors[mi].focused =
+                    state.best_focus(mi).filter(|&w| !state.float_parked(w));
             }
             state.sync_presented_maximize(mi);
         }
@@ -615,6 +644,20 @@ mod tests {
         fresh.check_invariants().unwrap();
         assert_eq!(fresh.clients[&1].row_weight, 3.0);
         assert_eq!(fresh.clients[&3].row_weight, 0.5);
+    }
+
+    #[test]
+    fn parked_views_round_trip_alongside_weights_and_reject_invalid_ids() {
+        let mut state = layout();
+        state.monitors[0].workspaces[0].floats_hidden = true;
+        state.clients.get_mut(&1).unwrap().set_row_weight(1.5);
+        let mut encoded = RestartState::encode(&state).unwrap();
+        let restored = RestartState::decode(&encoded).unwrap();
+        assert_eq!(RestartState::encode(&restored.0).unwrap(), encoded);
+        let end = encoded.len();
+        encoded[end - 1] = u32::MAX;
+        assert!(RestartState::decode(&encoded).is_none());
+        assert!(RestartState::decode(&encoded[..end - 1]).is_none());
     }
 
     #[test]

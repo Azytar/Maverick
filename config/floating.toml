@@ -1,0 +1,28 @@
+# Optional layer shortcuts. Use as a standalone --config or copy the
+# selected bindings to your own config. Merge settings into existing tables.
+# Super+Tab and Super+Shift+Tab retain their monitor commands.
+[general]
+inherit_keybindings = true
+
+[floating]
+above_tiles = true
+fullscreen = "on_demand"
+remember_focus = true
+
+[[keybindings]]
+key = "Mod4+space"
+action = "focus_layer"
+repeat = false
+
+[[keybindings]]
+key = "Mod4+Ctrl+Tab"
+action = "cycle_float:next"
+
+[[keybindings]]
+key = "Mod4+Ctrl+Shift+Tab"
+action = "cycle_float:prev"
+
+[[keybindings]]
+key = "Mod4+Ctrl+space"
+action = "toggle_float_visibility"
+repeat = false

@@ -231,16 +231,24 @@ impl WindowManager {
 
     /// Publish the server's stack after pending raises, including tracked docks.
     pub(super) fn update_client_list_stacking(&mut self) -> Result<(), Box<dyn std::error::Error>> {
-        let query = self.conn.query_tree(self.root)?;
-        let sequence = query.sequence_number();
-        let out: Vec<_> = query
-            .reply()?
-            .children
-            .into_iter()
-            .filter(|win| {
-                self.engine.state.clients.contains_key(win) || self.docks.contains_key(win)
-            })
-            .collect();
+        let observe = || -> Result<_, Box<dyn std::error::Error>> {
+            let query = self.conn.query_tree(self.root)?;
+            let sequence = query.sequence_number();
+            let out: Vec<_> = query
+                .reply()?
+                .children
+                .into_iter()
+                .filter(|win| {
+                    self.engine.state.clients.contains_key(win) || self.docks.contains_key(win)
+                })
+                .collect();
+            Ok((sequence, out))
+        };
+        let (mut sequence, mut out) = observe()?;
+        if self.repair_stack(&out) {
+            // One bounded readback, only after detecting real drift.
+            (sequence, out) = observe()?;
+        }
         crate::work::bump(crate::work::Work::EwmhWrites);
         self.conn
             .change_property32(

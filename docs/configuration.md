@@ -138,6 +138,79 @@ Check with `maverick --check-config`, then use `maverick reload`. The check
 validates the file offline. It cannot verify installed tools, hardware or
 whether someone else has already grabbed the key.
 
+## Floating layer
+
+A common use is to check a terminal over a fullscreen application. Turn the
+terminal into a float with `Super+Shift+Space`, enter fullscreen in another
+window, then press the key bound to `focus_layer`. Press it again to return.
+The fullscreen client keeps its geometry and fullscreen state throughout.
+
+The [sample shortcuts](../config/floating.toml) are optional. Add `inherit_keybindings = true` to
+your existing `[general]` table if you use the compiled bindings. Append the
+desired tables once. These examples leave `Super+Tab` and `Super+Shift+Tab`
+available for monitor commands.
+
+```toml
+[floating]
+above_tiles = true
+fullscreen = "on_demand"
+remember_focus = true
+
+[[keybindings]]
+key = "Mod4+space"
+action = "focus_layer"
+repeat = false
+
+[[keybindings]]
+key = "Mod4+Ctrl+Tab"
+action = "cycle_float:next"
+
+[[keybindings]]
+key = "Mod4+Ctrl+Shift+Tab"
+action = "cycle_float:prev"
+
+[[keybindings]]
+key = "Mod4+Ctrl+space"
+action = "toggle_float_visibility"
+repeat = false
+```
+
+| Setting | Behaviour |
+| --- | --- |
+| `above_tiles = true` | Keep floats above ordinary tiles even when a tile receives focus. With `false`, unfocused independent floats sit below the tiles. |
+| `fullscreen = "on_demand"` | The selected float can cover fullscreen. Return focus to the owner to put it back on top. |
+| `fullscreen = "always"` | Keep floats above fullscreen, including when unfocused. |
+| `fullscreen = "hidden"` | Keep independent floats below fullscreen and skip them during layer navigation while it covers the View. |
+| `remember_focus = true` | Return to the most recent eligible float on the View. With `false`, enter at the first eligible float. |
+
+- `focus_layer` returns to the fullscreen owner or selected tile. With no
+  eligible destination it leaves focus alone.
+- `cycle_float:next` and `cycle_float:prev` wrap in stable View order.
+  Selecting a float does not reshuffle the cycle.
+- `toggle_float_visibility` parks independent floats on this View, including
+  sticky guests. It preserves their geometry and keeps dialogs of visible
+  tiles available. Toggle again to restore visibility, or select a float to
+  restore and focus it. Maverick remembers this setting across `restart`.
+- The layer actions leave Overview alone. A newly mapped unrelated client
+  cannot take input from an exclusive fullscreen owner by requesting focus.
+
+For a player that should remain visible while you work in fullscreen, add
+a matching rule. `above_fullscreen` overrides the global policy for that
+float. Set it to `false` to keep the player below fullscreen instead.
+The last matching rule that sets this field wins. The override affects
+stacking only. It neither assigns focus nor enables floating by itself.
+
+```toml
+[[rules]]
+class = "mpv"
+float = true
+above_fullscreen = true
+```
+
+Run `maverick --check-config` and then `maverick reload`. Reload updates
+layer settings and stacking overrides on existing clients. Placement rules
+such as `float = true` take effect when a window is first managed.
+
 ## Malformed or partial files
 
 - Malformed TOML uses compiled defaults on startup. A failed reload keeps the active configuration.
@@ -166,6 +239,7 @@ position = [120, 100]
 | `class`, `instance`, `title` | — | case-insensitive substring match |
 | `window_type` | `type` | one complete normalised `_NET_WM_WINDOW_TYPE` name |
 | `float` | — | manage the window as a floating client |
+| `above_fullscreen` | — | override the [floating layer](#floating-layer) fullscreen policy for a float |
 | `sticky` | — | show the window on every View of its monitor |
 | `view` | `workspace`, `ws` | place the window on this 1-based View |
 | `size` | — | `[width, height]` for a floating window |

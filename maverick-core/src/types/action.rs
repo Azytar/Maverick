@@ -38,6 +38,12 @@ pub enum Action {
     MoveDir(Dir),
     /// Toggle floating for the focused window.
     ToggleFloat,
+    /// Switch between the ribbon and floating windows.
+    FocusLayer,
+    /// Select a float in stable membership order.
+    CycleFloat(Dir),
+    /// Park or restore independent floats on this View.
+    ToggleFloatVisibility,
     /// Toggle fullscreen for the focused window.
     ToggleFullscreen,
     /// Focus one specific window, rather than the monitor's focused one.
