@@ -612,6 +612,7 @@ action = "view_remove:1"
 [[keybindings]]
 key = "Mod4+F2"
 action = "reload"
+repeat = false
 [[keybindings]]
 key = "Mod4+F3"
 action = "restart"
@@ -678,6 +679,36 @@ action = "collapse_column"
         s.restart(&[0xffeb, 0xffc0])?;
         s.wait_focus(b)?;
         assert_eq!([geometry(&s, a)?, geometry(&s, b)?], before);
+        Ok(())
+    }
+
+    #[test]
+    #[ignore = "requires Xvfb and a release Maverick binary"]
+    fn repeated_view_merges_and_restarts_keep_the_selected_client() -> TestResult<()> {
+        let mut s = Scenario::start(&config(3))?;
+        let resident = client_at(&s, 10, 10)?;
+        s.wait_focus(resident)?;
+        for _ in 0..12 {
+            s.switch_view(3)?;
+            let moved = client_at(&s, 40, 40)?;
+            s.wait_focus(moved)?;
+            desktops(&s, moved, 3, 2)?;
+            s.write_config(&config(1))?;
+            s.chord(&[0xffeb, 0xffbf])?;
+            desktops(&s, moved, 1, 0)?;
+            s.wait_focus(moved)?;
+            s.restart(&[0xffeb, 0xffc0])?;
+            desktops(&s, moved, 1, 0)?;
+            desktops(&s, resident, 1, 0)?;
+            s.wait_focus(moved)?;
+            client::destroy(s.connection(), moved)?;
+            s.wait_unmanaged(moved)?;
+            s.wait_focus(resident)?;
+            s.write_config(&config(3))?;
+            s.chord(&[0xffeb, 0xffbf])?;
+            desktops(&s, resident, 3, 0)?;
+            s.wait_focus(resident)?;
+        }
         Ok(())
     }
 }

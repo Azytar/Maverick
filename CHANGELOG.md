@@ -10,7 +10,15 @@ sets its supported contract. The `0.x` line makes no compatibility promise.
 
 ## [Unreleased]
 
-## [2.0.0-rc.7] - not released
+## [2.0.0-rc.8] - not released
+
+### Added
+
+- Cover all 405 combinations of initial View count, active position and
+  target count for one monitor. Exercise repeated reloads and restarts with
+  real X11 clients and verify keyboard focus and EWMH membership.
+
+## [2.0.0-rc.7] - superseded draft
 
 ### Fixed
 

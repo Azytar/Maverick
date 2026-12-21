@@ -198,3 +198,77 @@ fn all_ordered_subsets_of_four_outputs_keep_every_window_exactly_once() {
         }
     }
 }
+
+#[test]
+fn every_view_count_transition_preserves_placement_and_selection() {
+    for initial in 1..=9 {
+        for active in 0..initial {
+            for target in 1..=9 {
+                check_view_transition(initial, active, target);
+            }
+        }
+    }
+}
+
+fn check_view_transition(initial: usize, active: usize, target: usize) {
+    let mut state = State::new();
+    let mut mon = output(1, 0).monitor(initial);
+    let ids = mon.workspaces.iter().map(|v| v.id).collect::<Vec<_>>();
+    let width = |i: usize| 0.5 + i as f32 / 20.0;
+    let geom = |i: usize| Rect::new(20 * i as i32, 15, 220, 120);
+    for (i, view) in mon.workspaces.iter_mut().enumerate() {
+        let first = 3 * i as u32 + 1;
+        view.add_tiled(first, 1.0);
+        // Model a user resize after the first column defaults to full width.
+        view.columns[0].weight = width(i);
+        view.columns[0].windows.push(first + 1);
+        view.columns[0].focused = 1;
+        view.floats.push(first + 2);
+        for w in first..=first + 2 {
+            let mut client = Client::new(w, 0, view.id);
+            client.geom = geom(i);
+            if w == first + 2 {
+                client.flags.set(WinFlags::FLOAT);
+            } else if w == first + 1 {
+                client.set_row_weight(2.0 + i as f32);
+            }
+            state.add_client(client);
+        }
+    }
+    mon.goto_view(ids[active]);
+    let selected = 3 * active as u32 + 2;
+    mon.focused = Some(selected);
+    mon.focus_stack.push(selected);
+    state.monitors.push(mon);
+    state.check_invariants().unwrap();
+    state.resize_views(target);
+    state.check_invariants().unwrap();
+    let mon = &state.monitors[0];
+    assert_eq!(mon.workspaces.len(), target);
+    assert_eq!(mon.active_index(), active.min(target - 1));
+    assert_eq!(mon.focused, Some(selected));
+    assert_eq!(mon.ws().focused_win(), Some(selected));
+    for (i, &id) in ids.iter().enumerate() {
+        let dest = i.min(target - 1);
+        let view = &mon.workspaces[dest];
+        assert_eq!(view.id, ids[dest]);
+        let first = 3 * i as u32 + 1;
+        let col = &view.columns[i - dest];
+        assert_eq!(col.windows, [first, first + 1]);
+        assert_eq!(col.focused, 1);
+        assert_eq!(col.weight, width(i));
+        assert_eq!(
+            state.clients[&(first + 1)].effective_row_weight(),
+            2.0 + i as f32
+        );
+        assert_eq!(view.floats[i - dest], first + 2);
+        assert_eq!(state.clients[&(first + 2)].geom, geom(i));
+        if i >= target {
+            assert!(mon.view_index(id).is_none());
+        }
+    }
+    for view in mon.workspaces.iter().skip(initial) {
+        assert!(view.columns.is_empty() && view.floats.is_empty());
+        assert!(!ids.contains(&view.id));
+    }
+}

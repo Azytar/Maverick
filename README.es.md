@@ -6,7 +6,7 @@ columna aloja una o más ventanas en filas ponderadas. El área visible sigue
 al foco por la cinta, que puede extenderse más allá de la pantalla al
 añadir columnas.
 
-**[2.0.0-rc.7](CHANGELOG.md)** · [Alcance del candidato](#estado) ·
+**[2.0.0-rc.8](CHANGELOG.md)** · [Alcance del candidato](#estado) ·
 [Instalación](#instalación) · [English](README.md)
 
 ![Maverick Motion muestra la navegación espacial, las filas ponderadas y Overview en 41 segundos.](docs/screenshots/motion.webp)
@@ -147,6 +147,14 @@ nuevo gestor se cae después de `exec`, hay que arrancarlo de nuevo.
 
 Conserva una forma de volver a otra sesión mientras Maverick está en vista
 previa.
+
+Al reducir `view_count` con `maverick reload`, las columnas y los flotantes
+de las Views retiradas pasan a la última que queda. Conservan sus filas,
+anchos y selección. Si vuelves a aumentar el valor, las nuevas Views empiezan
+vacías. Los paneles como Polybar reciben los índices actualizados.
+
+Una aplicación que se abre en otra View espera allí sin quitarte el teclado.
+Las ventanas fijadas siguen disponibles en las Views donde son visibles.
 
 ### Cambios de monitor
 

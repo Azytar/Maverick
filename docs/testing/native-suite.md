@@ -297,6 +297,36 @@ Not yet migrated: floating focus alternation and peek layers, urgency, vertical
 navigation, docks in every pairing, per-view geometry, and the `restore_layout`
 shortcut.
 
+### Focus and View transitions
+
+The topology matrix checks every combination of 1–9 initial Views, active
+position and 1–9 target Views on one output (405 transitions). Each View
+starts with two rows and a float. The test checks membership, stable IDs,
+selection, column widths, row weights and floating geometry.
+
+Run the following from the checkout root on Linux with Xvfb and XTEST.
+
+```sh
+cargo test --locked -p maverick-core --test topology
+cargo xtask release
+export MAVERICK_WM_BIN="$PWD/target/release/maverick"
+cargo test --locked -p maverick-testkit --test input -- visible_focus --ignored --test-threads=1
+cargo test --locked -p maverick-testkit --test floating -- view_sync --ignored --test-threads=1
+MAVERICK_STRESS_CYCLES=100 cargo test --locked -p maverick-testkit --test lifecycle_request -- restart_stress --ignored --test-threads=1
+```
+
+`visible_focus` checks actual keyboard delivery as well as focus recovery.
+`view_sync` reads root and client desktop properties directly. Its repeated
+test keeps a resident client across 12 cycles of shrinking, restarting,
+closing the moved client and growing again. The separate restart stress
+test checks fullscreen, focus and descriptor counts.
+
+For a physical session, check the panel and keyboard after unplugging an
+output, opening a dialog over a fullscreen application and returning to a
+View after a reload. Run those checks with each target server. Xvfb alone
+cannot validate physical hotplug, display drivers or application-specific
+fullscreen behaviour.
+
 ## XTEST and fullscreen investigation
 
 Status: **HARNESS DEFECT (intentional repeat suppression)**, root cause
