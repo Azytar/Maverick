@@ -412,13 +412,8 @@ impl WindowManager {
 
         // Views are local to an output. Publish the actual selection and the
         // new positions of relocated windows for taskbars and pagers.
-        self.execute(Effect::RefreshDesktops)?;
-        for win in change.relocated {
-            self.execute(Effect::SetWindowDesktop { win, ws: 0 })?;
-        }
-        let selected = &self.engine.state.monitors[self.engine.state.sel_mon];
-        let focused = selected.focused;
-        self.execute(Effect::SetCurrentDesktop(selected.active_index()))?;
+        self.refresh_view_properties()?;
+        let focused = self.engine.state.monitors[self.engine.state.sel_mon].focused;
         if change.restore_focus {
             self.restore_focus(focused)?;
         }

@@ -2649,7 +2649,7 @@ mod unit_tests {
         // Start with 9 tags (default_cfg) and park a few clients on high Views.
         // One of them floats, so the re-home is exercised on both lists.
         for (w, float) in [(1u32, false), (2, false), (3, true)] {
-            let pos = w as usize % 9 + 5; // positions 5,6,7
+            let pos = w as usize % 9 + 5; // positions 6,7,8
             let mut c = Client::new(w, 0, view_of(&engine.state, 0, pos));
             c.border_w = engine.cfg.border_w;
             c.geom = Rect::new(100 * w as i32, 50, 300, 200);
@@ -2669,19 +2669,8 @@ mod unit_tests {
         let n_tags_before = engine.cfg.n_tags;
         assert_eq!(n_tags_before, 9);
 
-        // Simulate the shrink part of `reload_config`: new config has 3 tags.
-        // Same loop the backend runs — re-home onto a survivor, then drop.
-        let n_tags = 3usize;
-        while engine.state.monitors[0].workspaces.len() > n_tags.max(1) {
-            let pos = engine.state.monitors[0].workspaces.len() - 1;
-            let survivor = engine.state.monitors[0].workspaces[pos - 1].id;
-            let dropped = engine.state.monitors[0].workspaces[pos].id;
-            engine.state.rehome_clients(0, dropped, survivor);
-            engine.state.monitors[0].remove_view_at(pos);
-        }
-        for mon in &mut engine.state.monitors {
-            mon.reconcile_workspaces(n_tags);
-        }
+        let n_tags = 3;
+        engine.state.resize_views(n_tags);
 
         assert_eq!(engine.state.monitors[0].workspaces.len(), n_tags);
         // Every client names a *surviving* View...

@@ -135,28 +135,9 @@ impl WindowManager {
                     .is_some_and(crate::types::Client::is_fullscreen);
                 self.set_fullscreen(win, fullscreen)?;
             }
-            Effect::SetCurrentDesktop(ws) => {
-                let _ = self.conn.change_property32(
-                    PropMode::REPLACE,
-                    self.root,
-                    self.atoms.net_current_desktop,
-                    AtomEnum::CARDINAL,
-                    &[ws as u32],
-                );
-            }
-            Effect::SetWindowDesktop { win, ws } => {
-                let _ = self.conn.change_property32(
-                    PropMode::REPLACE,
-                    win,
-                    self.atoms.net_wm_desktop,
-                    AtomEnum::CARDINAL,
-                    &[ws as u32],
-                );
-            }
-            Effect::RefreshDesktops => {
-                self.update_ewmh_desktop_count()?;
-                self.update_workarea()?;
-            }
+            Effect::SetCurrentDesktop(ws) => self.publish_current_desktop(ws)?,
+            Effect::SetWindowDesktop { win, ws } => self.publish_window_desktop(win, ws)?,
+            Effect::RefreshDesktops => self.publish_view_membership()?,
             Effect::Spawn(cmd) => autostart::spawn(&cmd, "spawn"),
             Effect::Quit => self.begin_shutdown(),
             Effect::Restart => self.restart(),
@@ -278,30 +259,9 @@ impl WindowManager {
             || cfg.smart_gaps != self.engine.cfg.smart_gaps
             || cfg.border_w != self.engine.cfg.border_w
             || cfg.n_tags != self.engine.cfg.n_tags;
-        // (window, monitor) pairs re-homed by the shrink, so their
-        // `_NET_WM_DESKTOP` can be re-emitted at the new position.
-        let mut clamped_wins: Vec<(WindowId, usize)> = Vec::new();
-        if tags_changed {
-            // Shrink first (one View at a time, so each removal re-homes onto a
-            // View that still exists), then grow.
-            for mi in 0..self.engine.state.monitors.len() {
-                while self.engine.state.monitors[mi].workspaces.len() > cfg.n_tags.max(1) {
-                    let pos = self.engine.state.monitors[mi].workspaces.len() - 1;
-                    let survivor = self.engine.state.monitors[mi]
-                        .workspaces
-                        .get(pos.saturating_sub(1))
-                        .map(|ws| ws.id);
-                    let Some(survivor) = survivor else { break };
-                    let dropped = self.engine.state.monitors[mi].workspaces[pos].id;
-                    for win in self.engine.state.rehome_clients(mi, dropped, survivor) {
-                        clamped_wins.push((win, mi));
-                    }
-                    self.engine.state.monitors[mi].remove_view_at(pos);
-                }
-            }
-            for mon in &mut self.engine.state.monitors {
-                mon.reconcile_workspaces(cfg.n_tags);
-            }
+        let mut applied_focus = self.engine.state.mon().and_then(|m| m.focused);
+        if self.engine.cfg.n_tags != cfg.n_tags {
+            self.engine.state.resize_views(cfg.n_tags);
         }
 
         let keymap = build_keymap(&cfg);
@@ -326,6 +286,7 @@ impl WindowManager {
                     })
             }) {
                 self.focus(Some(owner))?;
+                applied_focus = Some(owner);
             }
         }
         // A reload that leaves the keybindings untouched must not rebuild or
@@ -338,32 +299,8 @@ impl WindowManager {
             self.grab_keys()?;
         }
 
-        // Any client whose workspace was clamped also needs its `_NET_WM_DESKTOP`
-        // re-emitted so the new desktop index is reflected.
         if tags_changed {
-            self.update_ewmh_desktop_count()?;
-            self.update_workarea()?;
-            for (win, mi) in clamped_wins {
-                // `_NET_WM_DESKTOP` is a *position*, so it is resolved from the
-                // client's new `ViewId` rather than carried over.
-                let Some(mon) = self.engine.state.monitors.get(mi) else {
-                    continue;
-                };
-                let ws = self
-                    .engine
-                    .state
-                    .clients
-                    .get(&win)
-                    .and_then(|c| mon.view_index(c.workspace))
-                    .unwrap_or(0);
-                let _ = self.conn.change_property32(
-                    PropMode::REPLACE,
-                    win,
-                    self.atoms.net_wm_desktop,
-                    AtomEnum::CARDINAL,
-                    &[ws as u32],
-                );
-            }
+            self.refresh_view_properties()?;
         }
 
         for mi in 0..self.engine.state.monitors.len() {
@@ -374,6 +311,10 @@ impl WindowManager {
                 self.retarget_cameras(mi);
             }
             self.arrange(mi)?;
+        }
+        let new_focus = self.engine.state.mon().and_then(|m| m.focused);
+        if applied_focus != new_focus {
+            self.restore_focus(new_focus)?;
         }
         if !diag.invalid_managed && self.shutdown_deadline.is_none() {
             self.managed.reconcile(&self.engine.cfg.managed);

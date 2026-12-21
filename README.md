@@ -5,7 +5,7 @@ Rust. A **View** is a horizontal ribbon of columns. Each column holds one
 or more windows in weighted rows. The viewport follows focus along the
 ribbon, so adding a column can extend the workspace beyond the screen.
 
-**[2.0.0-rc.6](CHANGELOG.md)** · [Release candidate scope](#status) ·
+**[2.0.0-rc.7](CHANGELOG.md)** · [Release candidate scope](#status) ·
 [Installation](#installation) · [Español](README.es.md)
 
 ![Maverick Motion shows spatial navigation, weighted rows and Overview in a 41-second showcase.](docs/screenshots/motion.webp)

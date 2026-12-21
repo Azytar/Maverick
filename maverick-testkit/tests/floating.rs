@@ -601,3 +601,83 @@ fn float_layer_survives_one_hundred_real_maps() -> TestResult<()> {
     s.wait_focus(float)?;
     Ok(())
 }
+
+mod view_sync {
+    use super::*;
+
+    const KEYS: &str = r#"
+[[keybindings]]
+key = "Mod4+F1"
+action = "view_remove:1"
+[[keybindings]]
+key = "Mod4+F2"
+action = "reload"
+[[keybindings]]
+key = "Mod4+F3"
+action = "restart"
+[[keybindings]]
+key = "Mod4+F5"
+action = "collapse_column"
+"#;
+    fn config(count: usize) -> String {
+        format!(
+            "{}{KEYS}",
+            CONFIG.replace("[general]", &format!("[general]\nview_count = {count}"))
+        )
+    }
+
+    fn desktops(s: &Scenario, w: Window, n: u32, expected: u32) -> TestResult<()> {
+        s.wait("desktop count, active index and client index agree", |c| {
+            Ok((oracle::desktop_count(c, s.root())? == Some(n)
+                && oracle::current_desktop(c, s.root())? == Some(expected)
+                && oracle::window_desktop(c, w)? == Some(expected))
+            .then_some(()))
+        })
+    }
+
+    #[test]
+    #[ignore = "requires Xvfb and a release Maverick binary"]
+    fn removal_reindexes_visible_and_background_clients_before_restart() -> TestResult<()> {
+        let mut s = Scenario::start(&config(3))?;
+        s.switch_view(2)?;
+        let other = client_at(&s, 20, 20)?;
+        s.switch_view(3)?;
+        let w = client_at(&s, 40, 40)?;
+        s.wait_focus(w)?;
+        s.chord(&[0xffeb, 0xffbe])?;
+        desktops(&s, w, 2, 1)?;
+        s.wait("the inactive client was reindexed too", |c| {
+            Ok((oracle::window_desktop(c, other)? == Some(0)).then_some(()))
+        })?;
+        s.restart(&[0xffeb, 0xffc0])?;
+        desktops(&s, w, 2, 1)?;
+        s.wait_focus(w)
+    }
+
+    #[test]
+    #[ignore = "requires Xvfb and a release Maverick binary"]
+    fn reload_shrinks_three_views_without_splitting_rows() -> TestResult<()> {
+        let mut s = Scenario::start(&config(3))?;
+        s.switch_view(3)?;
+        let a = client_at(&s, 20, 20)?;
+        let b = client_at(&s, 40, 40)?;
+        s.wait_focus(b)?;
+        s.chord(&[0xffeb, 0xffc2])?;
+        s.wait("two rows", |c| {
+            Ok((oracle::geometry(c, a)?.x == oracle::geometry(c, b)?.x).then_some(()))
+        })?;
+        let before = [geometry(&s, a)?, geometry(&s, b)?];
+        s.write_config(&config(1))?;
+        s.chord(&[0xffeb, 0xffbf])?;
+        desktops(&s, b, 1, 0)?;
+        desktops(&s, a, 1, 0)?;
+        s.wait_focus(b)?;
+        s.wait("both rows retain their rectangles", |_| {
+            Ok(([geometry(&s, a)?, geometry(&s, b)?] == before).then_some(()))
+        })?;
+        s.restart(&[0xffeb, 0xffc0])?;
+        s.wait_focus(b)?;
+        assert_eq!([geometry(&s, a)?, geometry(&s, b)?], before);
+        Ok(())
+    }
+}

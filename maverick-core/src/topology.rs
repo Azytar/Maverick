@@ -145,10 +145,7 @@ impl State {
                 .collect();
             target.focus_stack.reverse();
             if target.focused.is_none() {
-                let candidate = self
-                    .best_focus(destination)
-                    .or_else(|| self.monitors[destination].ws().floats.last().copied());
-                self.monitors[destination].focused = candidate;
+                self.monitors[destination].focused = self.best_focus(destination);
                 self.sync_presented_maximize(destination);
             }
         }

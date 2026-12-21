@@ -195,6 +195,66 @@ impl WindowManager {
         Ok(())
     }
 
+    /// Emit all positional properties from the same settled View tree.
+    /// A deletion can renumber even clients whose stable View never changed.
+    pub(super) fn refresh_view_properties(&self) -> Result<(), Box<dyn std::error::Error>> {
+        self.publish_view_membership()?;
+        if let Some(m) = self.engine.state.mon() {
+            self.publish_current_desktop(m.active_index())?;
+        }
+        Ok(())
+    }
+
+    pub(super) fn publish_view_membership(&self) -> Result<(), Box<dyn std::error::Error>> {
+        self.update_ewmh_desktop_count()?;
+        self.update_workarea()?;
+        for (&win, c) in &self.engine.state.clients {
+            if let Some(index) = self
+                .engine
+                .state
+                .monitors
+                .get(c.monitor)
+                .and_then(|m| m.view_index(c.workspace))
+            {
+                self.publish_window_desktop(win, index)?;
+            }
+        }
+        Ok(())
+    }
+
+    /// Publish the selected View after a navigation or a topology change.
+    pub(super) fn publish_current_desktop(
+        &self,
+        index: usize,
+    ) -> Result<(), Box<dyn std::error::Error>> {
+        crate::work::bump(crate::work::Work::EwmhWrites);
+        self.conn.change_property32(
+            PropMode::REPLACE,
+            self.root,
+            self.atoms.net_current_desktop,
+            AtomEnum::CARDINAL,
+            &[index as u32],
+        )?;
+        Ok(())
+    }
+
+    /// Client membership in EWMH uses the current position, never the View ID.
+    pub(super) fn publish_window_desktop(
+        &self,
+        win: Window,
+        index: usize,
+    ) -> Result<(), Box<dyn std::error::Error>> {
+        crate::work::bump(crate::work::Work::EwmhWrites);
+        self.conn.change_property32(
+            PropMode::REPLACE,
+            win,
+            self.atoms.net_wm_desktop,
+            AtomEnum::CARDINAL,
+            &[index as u32],
+        )?;
+        Ok(())
+    }
+
     pub(super) fn update_ewmh_desktops(&self) -> Result<(), Box<dyn std::error::Error>> {
         self.update_ewmh_desktop_count()?;
 

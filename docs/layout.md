@@ -19,6 +19,16 @@ covers the code boundaries.
   while the View it names still holds clients: where they would go is a policy
   decision, so the removal is refused rather than guessed.
 
+On a `view_count` reduction, each removed View contributes whole columns and
+floats to the last surviving View, in View order. Columns keep their widths,
+row order and weights. If the active View disappears, its selection and
+floating layer visibility follow it. Increasing the count creates fresh,
+empty Views. It does not split merged columns back into their original Views.
+
+EWMH desktop numbers are zero-based positions. After a removal, Maverick
+updates the positions of background clients as well as visible ones so
+panels such as Polybar see the current membership.
+
 Five concepts are deliberately kept apart:
 
 | concept | what it is | what it is not |

@@ -52,6 +52,12 @@ only confirms delivery to X11. Check the WM log for the final outcome.
 
 Use `gaps` to set both inner and outer spacing at once. `warp_cursor` defaults to `false`.
 
+Changing `view_count` on reload resizes each monitor's list. For example,
+going from three Views to one appends the columns and floats of Views 2
+and 3 to View 1. Growing back creates empty Views. A reload with the same
+configured count preserves Views created or removed during the session.
+See [View identity](layout.md#views-and-view-identity).
+
 Aliases include `n_tags` for `view_count`, `tag_names` for `view_names` and
 `auto_workspace_binds` for `auto_view_binds`. `border_w` is an alias for
 `border_width`, and `overview_zoom_min` for

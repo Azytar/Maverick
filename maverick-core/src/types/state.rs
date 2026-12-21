@@ -349,16 +349,9 @@ impl State {
     /// Re-home every client on `mi`'s View `from` onto View `to`, keeping each
     /// window's tiled/floating distinction and its floating geometry intact.
     ///
-    /// Returns the windows that moved. Used when a View is destroyed by a
-    /// `n_tags` shrink (`reconcile_workspaces`) — which drops trailing Views and
-    /// therefore drops the placements inside them, leaving the clients known but
-    /// unplaced. Rewriting only `Client::workspace` would make a client name a
-    /// View that never references it, which is the exact desync invariant #5
-    /// exists to reject.
-    ///
-    /// A float stays a float and keeps `Client::geom` verbatim: a View change is a
-    /// membership change, and floating state and geometry are client properties
-    /// that must survive it.
+    /// Transfer placements before removing the source View. Update the client
+    /// registry and any deferred focus alongside the placement tree.
+    /// Return the windows in column order followed by the floating layer.
     pub fn rehome_clients(&mut self, mi: usize, from: ViewId, to: ViewId) -> Vec<WindowId> {
         let Some(from_i) = self.monitors.get(mi).and_then(|m| m.view_index(from)) else {
             return Vec::new();
@@ -369,42 +362,74 @@ impl State {
         if from_i == to_i {
             return Vec::new();
         }
-        // Snapshot first: the destination insert and the source removal both borrow
-        // the monitor, so the clients have to be enumerated before either mutates.
-        let moving: Vec<(WindowId, bool)> = self.monitors[mi].workspaces[from_i]
-            .columns
+        // Transfer whole columns. Reinserting individual tiles would flatten
+        // rows and recreate widths from defaults on every step of a shrink.
+        let mon = &mut self.monitors[mi];
+        let active = mon.active_index() == from_i;
+        let src = &mut mon.workspaces[from_i];
+        let mut columns = std::mem::take(&mut src.columns);
+        let mut floats = std::mem::take(&mut src.floats);
+        let selected = std::mem::take(&mut src.focus.column_idx);
+        let hidden = src.floats_hidden;
+        src.presented_maximize = None;
+        src.overview_rects.clear();
+        let dst = &mut mon.workspaces[to_i];
+        if !columns.is_empty() && (active || dst.columns.is_empty()) {
+            dst.focus.column_idx = dst.columns.len() + selected.min(columns.len() - 1);
+        }
+        if active {
+            dst.floats_hidden = hidden;
+        }
+        let moved = columns
             .iter()
-            .flat_map(|c| c.windows.iter().copied())
-            .map(|w| (w, false))
-            .chain(
-                self.monitors[mi].workspaces[from_i]
-                    .floats
-                    .iter()
-                    .copied()
-                    .map(|w| (w, true)),
-            )
-            .collect();
-        let mut moved = Vec::with_capacity(moving.len());
-        for (win, is_float) in moving {
-            self.monitors[mi].workspaces[from_i].remove_window(win);
-            if is_float {
-                self.monitors[mi].workspaces[to_i].floats.push(win);
-            } else {
-                self.monitors[mi].workspaces[to_i].add_tiled(win, 1.0);
-            }
-            if let Some(c) = self.clients.get_mut(&win) {
+            .flat_map(|col| &col.windows)
+            .chain(&floats)
+            .copied()
+            .collect::<Vec<_>>();
+        dst.columns.append(&mut columns);
+        dst.floats.append(&mut floats);
+        for w in &moved {
+            if let Some(c) = self.clients.get_mut(w) {
                 c.workspace = to;
             }
-            moved.push(win);
         }
-        // The source just lost columns; drop the ones that emptied so no View is
-        // left holding an empty column (which would project a zero-width column).
-        self.monitors[mi].workspaces[from_i].cleanup_empty_columns();
+        if let Some(p) = self.pending_focus.as_mut() {
+            if p.monitor == mi && p.workspace == from {
+                p.workspace = to;
+            }
+        }
         moved
     }
 
-    /// Remove the View at `pos` on monitor `mi`, re-homing its clients onto
-    /// `fallback` (or onto whichever View `ViewNavigator::detach` selects) first.
+    /// Reconcile configured View counts without dropping any placements.
+    /// The selected client wins over an incoming background View's cursor.
+    pub fn resize_views(&mut self, count: usize) {
+        let count = count.max(1);
+        for mi in 0..self.monitors.len() {
+            while self.monitors[mi].workspaces.len() > count {
+                let tail = self.monitors[mi].workspaces.len() - 1;
+                self.remove_view(mi, tail);
+            }
+            self.monitors[mi].reconcile_workspaces(count);
+            let focused = self.monitors[mi]
+                .focused
+                .filter(|&w| self.visible_on(mi, w))
+                .or_else(|| self.best_focus(mi));
+            let mon = &mut self.monitors[mi];
+            mon.focused = focused;
+            if let Some((ci, ri)) = focused.and_then(|w| mon.ws().index_of_window(w)) {
+                mon.ws_mut().focus.column_idx = ci;
+                mon.ws_mut().columns[ci].focused = ri;
+            }
+            self.sync_presented_maximize(mi);
+        }
+        if !self.pending_focus_owner_presented() {
+            self.pending_focus = None;
+        }
+    }
+
+    /// Transfer clients to the next View, or the previous one at the tail,
+    /// before removing `pos`. Always keep at least one View.
     ///
     /// This is the *safe* removal: it is the only path that may destroy a
     /// populated View, and it guarantees the surviving state is internally
@@ -412,7 +437,7 @@ impl State {
     /// still placed exactly once. `Monitor::remove_view_at` remains available for
     /// the empty case.
     ///
-    /// Returns the removed View's id, or `None` when `pos` names no View.
+    /// Returns the removed View's id, or `None` for an invalid or sole View.
     pub fn remove_view(&mut self, mi: usize, pos: usize) -> Option<ViewId> {
         let removed = self
             .monitors
@@ -422,20 +447,15 @@ impl State {
         // The successor the navigator will land on: same position after removal if
         // there is one, else the new tail. Computed *before* the removal so the
         // re-home target is already valid when it runs.
-        let fallback = self.monitors[mi]
-            .workspaces
+        let views = &self.monitors[mi].workspaces;
+        let target = views
             .get(pos + 1)
-            .or_else(|| {
-                pos.checked_sub(1)
-                    .and_then(|_| self.monitors[mi].workspaces.last())
-            })
-            .map(|w| w.id);
-        if let Some(to) = fallback {
-            if to != removed {
-                self.rehome_clients(mi, removed, to);
-            }
-        }
-        self.monitors[mi].remove_view_at(pos)
+            .or_else(|| pos.checked_sub(1).and_then(|i| views.get(i)))?
+            .id;
+        self.rehome_clients(mi, removed, target);
+        let id = self.monitors[mi].remove_view_at(pos)?;
+        self.sync_presented_maximize(mi);
+        Some(id)
     }
 
     /// Remove `win` from `clients` and all placement/overlay/focus structures.

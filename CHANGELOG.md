@@ -10,7 +10,16 @@ sets its supported contract. The `0.x` line makes no compatibility promise.
 
 ## [Unreleased]
 
-## [2.0.0-rc.6] - not released
+## [2.0.0-rc.7] - not released
+
+### Fixed
+
+- Publish current and per-client desktop positions together after View
+  removal, monitor changes, restart and configuration reload.
+- Preserve columns, row order, weights, focus and floating geometry when
+  reducing the number of Views. Keep stable identities for surviving Views.
+
+## [2.0.0-rc.6] - superseded draft
 
 ### Fixed
 

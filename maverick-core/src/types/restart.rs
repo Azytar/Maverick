@@ -336,12 +336,6 @@ impl RestartState {
             }
             mon.focus_stack.retain(|w| placed.contains(w));
             mon.focused = mon.focused.filter(|w| placed.contains(w));
-            if mon.focused.is_none() {
-                mon.focused = mon
-                    .ws()
-                    .focused_win()
-                    .or_else(|| mon.ws().floats.last().copied());
-            }
         }
         state.monitors = self.0.monitors;
         state.sel_mon = self.0.sel_mon;
@@ -362,16 +356,11 @@ impl RestartState {
         state.pending_focus = None;
         state.pending_transients.clear();
         for mi in 0..state.monitors.len() {
-            let mon = &mut state.monitors[mi];
-            if mon.focused.is_none() {
-                mon.focused = mon
-                    .ws()
-                    .focused_win()
-                    .or_else(|| mon.ws().floats.last().copied());
-            }
-            if mon.focused.is_some_and(|w| state.float_parked(w)) {
-                state.monitors[mi].focused =
-                    state.best_focus(mi).filter(|&w| !state.float_parked(w));
+            if state.monitors[mi]
+                .focused
+                .is_none_or(|w| !state.visible_on(mi, w))
+            {
+                state.monitors[mi].focused = state.best_focus(mi);
             }
             state.sync_presented_maximize(mi);
         }

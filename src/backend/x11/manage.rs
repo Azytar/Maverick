@@ -571,13 +571,7 @@ impl WindowManager {
             .get(mon_i)
             .and_then(|m| m.view_index(view))
             .unwrap_or(0);
-        let _ = self.conn.change_property32(
-            PropMode::REPLACE,
-            win,
-            self.atoms.net_wm_desktop,
-            AtomEnum::CARDINAL,
-            &[ws_i as u32],
-        );
+        self.publish_window_desktop(win, ws_i)?;
 
         let _ = self.conn.map_window(win);
 
@@ -1116,6 +1110,9 @@ impl WindowManager {
                         .floats
                         .push(child);
                     self.engine.state.monitors[pmon].focus_stack.push(child);
+                }
+                if let Some(index) = self.engine.state.monitors[pmon].view_index(pws) {
+                    self.publish_window_desktop(child, index)?;
                 }
                 touched_mons.insert(from);
                 touched_mons.insert(pmon);

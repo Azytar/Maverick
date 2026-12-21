@@ -6,7 +6,7 @@ columna aloja una o más ventanas en filas ponderadas. El área visible sigue
 al foco por la cinta, que puede extenderse más allá de la pantalla al
 añadir columnas.
 
-**[2.0.0-rc.6](CHANGELOG.md)** · [Alcance del candidato](#estado) ·
+**[2.0.0-rc.7](CHANGELOG.md)** · [Alcance del candidato](#estado) ·
 [Instalación](#instalación) · [English](README.md)
 
 ![Maverick Motion muestra la navegación espacial, las filas ponderadas y Overview en 41 segundos.](docs/screenshots/motion.webp)

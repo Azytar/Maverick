@@ -174,21 +174,9 @@ impl WindowManager {
                 self.retarget_cameras(mi);
             }
         }
-        self.execute(Effect::RefreshDesktops)?;
-        let current = self
-            .engine
-            .state
-            .mon()
-            .map(|mon| mon.active_index())
-            .unwrap_or(0);
-        self.execute(Effect::SetCurrentDesktop(current))?;
+        self.refresh_view_properties()?;
         let wins: Vec<_> = self.engine.state.clients.keys().copied().collect();
         for win in wins {
-            let client = &self.engine.state.clients[&win];
-            let ws = self.engine.state.monitors[client.monitor]
-                .view_index(client.workspace)
-                .unwrap_or(0);
-            self.execute(Effect::SetWindowDesktop { win, ws })?;
             self.sync_window_prefs(win);
             self.write_net_wm_state(win);
         }
