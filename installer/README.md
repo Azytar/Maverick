@@ -15,6 +15,24 @@ PASS: plain output matches the golden in en and es
 partition: all suites passed
 ```
 
+## Build requirements
+
+Build on Linux with a C linker, Cargo, Rust 1.85 or newer and the X11
+development libraries. Check `rustc --version` if your distribution ships
+an older compiler. Run Maverick in an X11 session.
+
+```bash
+# Arch Linux
+sudo pacman -S --needed base-devel rust libx11 libxcb
+# Debian / Ubuntu
+sudo apt install --no-install-recommends build-essential cargo \
+  libx11-dev libx11-xcb-dev libxcb1-dev
+# Fedora
+sudo dnf install -y cargo gcc libX11-devel libxcb-devel
+```
+
+For a `startx` session, `xorg-server` and `xorg-xinit` are also required.
+
 ## What it builds and installs
 
 | binary | crate | role |
@@ -37,8 +55,7 @@ because these switches do not select a supported installation mode.
 
 Nothing else is installed either. There is no documentation, no man page, no
 icon theme, no shell completion, no showcase asset and no demo entry point in
-the prefix: those are not in the repository, and the installer does not
-fabricate them.
+the prefix. The demo and session examples stay in the source tree.
 
 ## Where it writes
 

@@ -1,0 +1,16 @@
+[general]
+column_width = 0.47
+gaps_inner = 22
+gaps_outer = 44
+border_width = 4
+overview_scale = 0.62
+inherit_keybindings = true
+
+[colors]
+normal = 0x36516B
+focused = 0x7FE3CD
+urgent = 0xFFCA83
+
+[[keybindings]]
+key = "Mod4+Return"
+action = "spawn:izar"

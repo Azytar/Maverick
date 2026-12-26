@@ -1,0 +1,21 @@
+[font]
+family = "DejaVu Sans Mono"
+size = 24.0
+line_spacing = 4
+
+[window]
+padding_x = 24
+padding_y = 18
+
+[colors]
+theme = "custom"
+background = "#0E1827"
+foreground = "#E5EDEF"
+cursor = "#7FE3CD"
+palette = [
+  "#0E1827", "#EC9890", "#7FE3CD", "#FFCA83", "#93C5FD", "#CFACD3", "#76CBD0", "#E5EDEF",
+  "#688289", "#FFA398", "#A5DDD5", "#EAD0A5", "#B4D4EF", "#D9B5DC", "#ADDEE0", "#FFFFFF",
+]
+
+[cursor]
+blink = false

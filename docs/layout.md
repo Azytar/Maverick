@@ -39,6 +39,16 @@ Five concepts are deliberately kept apart:
 | **Layout geometry** | The rectangles a View's tiled clients are given | View membership; no layout adds, removes or re-homes a client |
 | **X11 materialisation** | The `ConfigureWindow` calls that make the server agree | a second source of truth; applied state is a backend cache |
 
+## Monitor changes
+
+When you disconnect a monitor, its columns and floating windows move to
+the first View of the first surviving monitor in the previous order. Other
+outputs keep their Views. If all outputs change, the first new monitor takes
+the windows. Maverick uses RandR monitor names within a session. Reconnecting
+a display does not automatically move the windows back.
+When you use `move_mon`, focus follows the window to the corresponding View
+on the destination monitor, or its last View if it has fewer Views.
+
 ## ViewNavigator navigation
 
 - `view_next` / `view_prev` step one place around a **circular** navigator:

@@ -1,0 +1,23 @@
+* {
+    font: "DejaVu Sans 20";
+    background-color: transparent;
+    text-color: #E5EDEF;
+    spacing: 14px;
+}
+window {
+    width: 680px;
+    y-offset: -216px;
+    background-color: #182B40;
+    border: 3px;
+    border-color: #7FE3CD;
+    padding: 30px;
+    children: [mainbox];
+}
+mainbox { children: [inputbar, listview]; }
+inputbar { children: [prompt, entry]; padding: 14px; spacing: 16px; }
+prompt { text-color: #FFCA83; }
+entry { placeholder: "Search applications"; }
+listview { lines: 4; }
+element { children: [element-text]; padding: 16px; }
+element selected { background-color: #7FE3CD; }
+element-text selected { text-color: #0E1827; }

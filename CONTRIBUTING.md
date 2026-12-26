@@ -64,19 +64,23 @@ folded into a fix makes that impossible. Split it.
 
 Rust 1.85 or newer is the minimum (`rust-version` in `Cargo.toml`). The X11
 development libraries are required to link; the Debian/Ubuntu packages are
-listed in the README under *Requirements*.
+listed in the [installer guide](installer/README.md#build-requirements).
 
 ```bash
 cargo build --release -p maverick --locked
-cargo check --workspace --all-targets --locked
 cargo fmt --all -- --check
+cargo check --workspace --all-targets --all-features --locked
 cargo clippy --workspace --all-targets --all-features --locked -- -D warnings
-cargo test --workspace --all-targets --all-features --locked
-cargo test --workspace --all-targets --locked
+cargo test --workspace --locked
+cargo test -p maverick --all-targets --no-default-features --locked
+cargo doc --workspace --no-deps
+cargo xtask test all
 ```
 
-The control client is an independent repository. Prepare its pinned checkout
-at the revision in [the CI workflow](.github/workflows/ci.yml) before running the full xtask gates.
+Layout, ViewNavigator and command tests run without a display. Install
+`Xvfb` and the X11 utilities for isolated protocol, stacking and focus
+tests. See the [native test guide](docs/testing/native-suite.md) and
+[legacy inventory](docs/testing/legacy-inventory.md).
 
 `cargo fmt --all -- --check` is read-only; `cargo fmt --all` applies. Clippy is
 run with default lints only. `--locked` is used on every command that resolves

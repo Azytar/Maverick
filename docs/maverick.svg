@@ -1,0 +1,6 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 120 120" width="120" height="120">
+  <title>Maverick</title>
+  <rect width="120" height="120" rx="24" fill="#0E1827"/>
+  <path fill="#7FE3CD" d="M14 30h27v9H27v59H14zM47 23h26v22L60 59 47 45zM79 16h27v68H93V39H79z"/>
+  <path fill="#E5EDEF" d="M40 56l20 21 20-21v35H40z"/>
+</svg>
