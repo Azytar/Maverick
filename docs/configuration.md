@@ -116,7 +116,7 @@ repeat = false
 
 | Per-binding option | Behaviour |
 | --- | --- |
-| Both omitted | Existing limits apply. Spawns wait 200 ms, discrete actions 60 ms and continuous actions have no added delay. |
+| Both omitted | `toggle_float`, `focus_layer` and `toggle_float_visibility` fire once per press. Spawns wait 200 ms, other discrete actions 60 ms and continuous actions have no added delay. |
 | `repeat = false` | Fire once until release, even on a long hold. |
 | `repeat = true` | Accept server repeats at most once every 100 ms while held. |
 | `repeat_interval_ms = 150` | Enable repeats with a 150 ms minimum. Values from 20 to 60000 are valid. An explicit `repeat = true` is optional. |
@@ -148,13 +148,14 @@ whether someone else has already grabbed the key.
 
 A common use is to check a terminal over a fullscreen application. Turn the
 terminal into a float with `Super+Shift+Space`, enter fullscreen in another
-window, then press the key bound to `focus_layer`. Press it again to return.
-The fullscreen client keeps its geometry and fullscreen state throughout.
+window, then press `Super+Space` to bring the terminal forward. Press it again
+to return. The fullscreen client keeps its geometry and fullscreen state.
 
-The [sample shortcuts](../config/floating.toml) are optional. Add `inherit_keybindings = true` to
-your existing `[general]` table if you use the compiled bindings. Append the
-desired tables once. These examples leave `Super+Tab` and `Super+Shift+Tab`
-available for monitor commands.
+RC11 includes the [following shortcuts](../config/floating.toml) by default.
+If you maintain a complete custom keymap, copy just the missing bindings.
+To inherit all unclaimed shortcuts, set `inherit_keybindings = true` in your
+existing `[general]` table. Your explicit bindings take precedence.
+`Super+Tab` and `Super+Shift+Tab` still control monitors.
 
 ```toml
 [floating]
@@ -197,8 +198,12 @@ repeat = false
   sticky guests. It preserves their geometry and keeps dialogs of visible
   tiles available. Toggle again to restore visibility, or select a float to
   restore and focus it. Maverick remembers this setting across `restart`.
-- The layer actions leave Overview alone. A newly mapped unrelated client
-  cannot take input from an exclusive fullscreen owner by requesting focus.
+- In Overview, `Super+Ctrl+Space` hides or restores the same layer. Hidden
+  floats have no preview or click target. Cycle overlapping previews with
+  `Super+Ctrl+Tab` or `Super+Ctrl+Shift+Tab`, then leave with `Super+O` to
+  keep the selected float focused. `Super+E` returns to the selected column.
+- A newly mapped unrelated client cannot take input from an exclusive
+  fullscreen owner by requesting focus.
 
 For a player that should remain visible while you work in fullscreen, add
 a matching rule. `above_fullscreen` overrides the global policy for that

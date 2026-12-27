@@ -39,8 +39,13 @@ it but no end-to-end run was performed.
 
 ## From the first 2.0 candidate
 
-Keep your existing TOML to retain the same defaults. To adopt the new
-features, move only foreground programs that should follow Maverick into
+RC11 adds four [floating shortcuts](controls.md#floating-windows). If your
+TOML replaces the default keymap, copy the bindings you want from
+[config/floating.toml](../config/floating.toml). If you inherit defaults,
+your existing shortcuts still win. Check for conflicts with desktop hotkey
+tools or input methods that already use `Super+Space`.
+
+Move foreground programs that should follow Maverick into
 `[autostart].managed`. Keep session programs that must survive a restart
 in `commands`. Avoid listing a command in both lists.
 

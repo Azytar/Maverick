@@ -10,7 +10,25 @@ sets its supported contract. The `0.x` line makes no compatibility promise.
 
 ## [Unreleased]
 
-## [2.0.0-rc.10] - not released
+## [2.0.0-rc.11] - not released
+
+### Changed
+
+- Press `Super+Space` to switch focus between tiles and floats. Cycle floats
+  with `Super+Ctrl+Tab` or `Super+Ctrl+Shift+Tab`. Hide and restore them on
+  the current View with `Super+Ctrl+Space`. These shortcuts work in Overview
+  and are now built in. See [custom keymaps](docs/migration-2.0.md#from-the-first-20-candidate).
+- Floating toggles and layer switching fire once per press by default.
+  An explicit repeat policy still takes precedence.
+
+### Fixed
+
+- Keep hidden floats out of Overview previews and pointer selection.
+- Limit partially visible RandR monitor rectangles to the X11 root so a
+  server reporting an oversized output does not place tiles off screen.
+  Preserve separate logical monitors wholly outside the root.
+
+## [2.0.0-rc.10] - superseded draft
 
 ### Upgrading from 1.1.1
 

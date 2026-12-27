@@ -10,6 +10,9 @@
 | Lanzador de comando / entrada de escritorio (`rofi`) | `Super+Shift+P` / `Super+P` |
 | Cerrar ventana enfocada | `Super+Shift+C` |
 | Alternar flotante | `Super+Shift+Space` |
+| Cambiar el foco entre mosaico y flotantes | `Super+Space` |
+| Ocultar o mostrar los flotantes del escritorio actual | `Super+Ctrl+Space` |
+| Flotante siguiente / anterior | `Super+Ctrl+Tab` / `Super+Ctrl+Shift+Tab` |
 | Alternar fullscreen / maximizar | `Super+Shift+F` / `Super+Shift+M` |
 | Restaurar layout | `Super+Shift+Escape` |
 | Foco izquierda / abajo / arriba / derecha | `Super+H` / `J` / `K` / `L` |
@@ -40,27 +43,23 @@ ancho de las demás columnas. Los atajos se resuelven con el layout XKB activo.
 defecto. Puedes asignarlos en `[[keybindings]]`. Para seleccionar una View
 por su posición, usa una acción como `view:3`. Las posiciones empiezan en 1.
 
-## Recuperar un flotante sobre pantalla completa
+## Ventanas flotantes
 
-Con `focus_layer` puedes traer el último flotante al frente y volver a la
-aplicación con otra pulsación. El juego o vídeo conserva la pantalla completa.
-`cycle_float:next` y `cycle_float:prev` recorren los flotantes en orden estable.
-`toggle_float_visibility` oculta o muestra los de la View actual. Los diálogos
-de la aplicación en pantalla completa siguen accesibles.
+Pulsa `Super+Shift+Space` para convertir una ventana en flotante o devolverla al
+mosaico. Con `Super+Space` recuperas el último flotante, incluso sobre un juego
+a pantalla completa. Vuelve a pulsarlo para devolver el foco al juego.
 
-Los atajos son opcionales. Para probar `Super+Espacio`, añade
-`inherit_keybindings = true` a tu sección `[general]` si usas los atajos
-compilados y agrega esta entrada al final del archivo.
+Si varios flotantes se superponen en Overview, recórrelos con `Super+Ctrl+Tab`.
+Pulsa `Super+O` para salir con la ventana elegida. Con `Super+Ctrl+Space` puedes
+ocultar todos los flotantes independientes del escritorio actual. Los diálogos
+del mosaico siguen disponibles. Los flotantes conservan su posición al reaparecer.
 
-```toml
-[[keybindings]]
-key = "Mod4+space"
-action = "focus_layer"
-repeat = false
-```
+En `[floating]`, el ajuste predeterminado `fullscreen = "on_demand"` permite
+traer un flotante al frente sobre una aplicación a pantalla completa. Con
+`"always"` los flotantes permanecen encima y con `"hidden"` quedan debajo.
+Puedes fijar un reproductor mediante `above_fullscreen = true` en su regla.
 
-En `[floating]`, `fullscreen = "on_demand"` es el valor predeterminado.
-Con `"always"` los flotantes permanecen encima y con `"hidden"` se quedan
-debajo. Puedes fijar solo un reproductor mediante `above_fullscreen = true`
-en su regla. Consulta los [ejemplos](configuration.md#floating-layer)
-y aplica los cambios con `maverick reload`.
+Si usas un mapa de teclas propio, copia los atajos que te falten de
+[config/floating.toml](../config/floating.toml). Consulta la
+[configuración de flotantes](configuration.md#floating-layer) para ajustar
+su comportamiento en pantalla completa.

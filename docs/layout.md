@@ -137,10 +137,12 @@ preview selects its window. A click selects the preview and is consumed by
 Overview. Application interaction and float dragging resume after leaving with
 `Super+O` or `Super+E`. Selecting a window already visible does not pan it.
 
-Floating windows are also shown as reduced images, pinned relative to the
-workarea while the ribbon pans. Fullscreen and maximize flags and original
-client sizes survive the mode. Leaving Overview releases its pictures and
-applies the normal layout for the selected column.
+Visible floats appear as reduced images pinned to the workarea while the
+ribbon pans. `Super+Ctrl+Space` hides or restores independent floats on this
+View, including in Overview. Cycle overlapping previews with `Super+Ctrl+Tab`
+and leave with `Super+O` to keep the selection. Overview preserves client sizes
+and fullscreen and maximize flags. Leaving Overview releases its pictures
+and applies the normal layout for the selected column.
 
 ## Floating clients
 
@@ -160,7 +162,7 @@ applies the normal layout for the selected column.
   for `_NET_CLIENT_LIST_STACKING`. On drift it raises the unsettled suffix
   and reads the result back once. Hidden clients and unrelated windows may
   appear between entries without triggering a repair.
-- See [floating layer settings](configuration.md#floating-layer) for optional
+- See [floating layer settings](configuration.md#floating-layer) for
   actions and a picture-in-picture rule.
 - `[[rules]]` can force a float's size and position, opacity, border width, and
   whether a client's own fullscreen requests are honoured, normalised or

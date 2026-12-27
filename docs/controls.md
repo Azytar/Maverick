@@ -10,6 +10,9 @@
 | Launcher for a command / desktop entry (`rofi`) | `Super+Shift+P` / `Super+P` |
 | Close focused window | `Super+Shift+C` |
 | Toggle floating | `Super+Shift+Space` |
+| Switch focus between tiles and floats | `Super+Space` |
+| Hide or show floats on this View | `Super+Ctrl+Space` |
+| Next / previous float | `Super+Ctrl+Tab` / `Super+Ctrl+Shift+Tab` |
 | Toggle fullscreen / maximize | `Super+Shift+F` / `Super+Shift+M` |
 | Restore layout | `Super+Shift+Escape` |
 | Focus left / down / up / right | `Super+H` / `J` / `K` / `L` |
@@ -40,10 +43,17 @@ through the active XKB layout.
 bindings. Add them to `[[keybindings]]`. To select an existing View by
 position, use an action such as `view:3`. Positions start at 1.
 
-## Reach a float over fullscreen
+## Floating windows
 
-Bind `focus_layer` to bring your last float above fullscreen. Press it again
-to return without leaving fullscreen. `cycle_float:next` and `cycle_float:prev`
-step through floats. `toggle_float_visibility` hides or restores the layer on
-the current View. These actions have no default shortcuts. See the
-[optional bindings and player rule](configuration.md#floating-layer).
+Use `Super+Shift+Space` to float the focused window or return it to the tiles.
+Press `Super+Space` to recall the last float, even over a fullscreen game.
+Press it again to return focus to the game.
+
+When several floats overlap in Overview, cycle through them with
+`Super+Ctrl+Tab`. Press `Super+O` to leave with the selected window focused.
+Use `Super+Ctrl+Space` to hide independent floats on this View. Dialogs of
+visible tiles stay available. Restored floats keep their positions.
+
+For a custom keymap, copy the missing shortcuts from
+[config/floating.toml](../config/floating.toml). See the
+[floating layer settings](configuration.md#floating-layer) for fullscreen policies.

@@ -17,7 +17,7 @@
 </picture>
 
 <p align="center">
-  <a href="CHANGELOG.md"><img height="18" alt="Versión 2.0.0-rc.10" src="https://img.shields.io/badge/v2.0.0--rc.10-92D5C9"></a>
+  <a href="CHANGELOG.md"><img height="18" alt="Versión 2.0.0-rc.11" src="https://img.shields.io/badge/v2.0.0--rc.11-92D5C9"></a>
   <a href="https://github.com/Azytar/Maverick/actions/workflows/ci.yml"><img height="18" alt="CI en develop" src="https://img.shields.io/github/actions/workflow/status/Azytar/Maverick/ci.yml?branch=develop&amp;label=CI&amp;labelColor=203A42"></a>
   <a href="Cargo.toml"><img height="18" alt="Rust 1.85+" src="https://img.shields.io/badge/Rust-1.85%2B-92D5C9?labelColor=203A42"></a>
   <a href="LICENSE"><img height="18" alt="GPL-3.0-only" src="https://img.shields.io/badge/GPL--3.0--only-92D5C9"></a>
@@ -78,6 +78,9 @@ Instala Alacritty para usar el atajo predeterminado o asígnale tu terminal favo
 | `Super+Ctrl+R` | Recargar la configuración |
 | `Super+Shift+Q` | Salir de Maverick |
 
+¿Un flotante tapa el editor? Pulsa `Super+Ctrl+Space` para ocultar los flotantes
+de este escritorio. Vuelve a pulsarlo para recuperarlos, incluso en Overview.
+
 [Todos los atajos](docs/controls.es.md) · [Teclas multimedia](config/media-keys.toml)
 
 ## Configuración
@@ -119,7 +122,7 @@ y los atajos. Estas herramientas se instalan por separado.
 
 ## Estado
 
-**[2.0.0-rc.10](CHANGELOG.md) está en pruebas.** Conserva otra forma de iniciar sesión.
+**[2.0.0-rc.11](CHANGELOG.md) está en pruebas.** Conserva otra forma de iniciar sesión.
 Antes de usar Maverick a diario, prueba la entrada y salida de la sesión, la apertura
 y el cierre de aplicaciones, el foco, los atajos, la pantalla completa, los diálogos,
 el cambio de escritorio, la suspensión y la conexión de monitores.
