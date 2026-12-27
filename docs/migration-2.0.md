@@ -1,5 +1,7 @@
 # Migrating to Maverick 2.0
 
+[Maverick](../README.md) · [Guía en español](migration-2.0.es.md)
+
 ## Upgrade from 1.1.1
 
 Back up your TOML and edit a copy. The installer preserves existing settings.
@@ -37,9 +39,9 @@ Compatibility is stated per item: **demonstrated** means it was exercised by a
 test or a documented run, **expected** means the code or format is designed for
 it but no end-to-end run was performed.
 
-## From the first 2.0 candidate
+## Shortcuts and autostart
 
-RC11 adds four [floating shortcuts](controls.md#floating-windows). If your
+Maverick 2.0 includes four [floating shortcuts](controls.md#floating-windows). If your
 TOML replaces the default keymap, copy the bindings you want from
 [config/floating.toml](../config/floating.toml). If you inherit defaults,
 your existing shortcuts still win. Check for conflicts with desktop hotkey
@@ -69,7 +71,7 @@ using its new options. Reloading configuration alone keeps the running binary.
 | — | `Super+Alt+H` / `L` consumes a tile | aliases `Super+Ctrl+[` / `]` |
 | — | `Super+Alt+Shift+H` / `L` expels a tile | aliases `Super+Alt+[` / `]` |
 
-The default bindings are listed in the README and in `config/config.toml`.
+See the [full keymap](controls.md) and the [sample configuration](../config/config.toml).
 `Super+J` / `K` still move within the rows of a column; the vertical resize
 moved to `Super+Ctrl+J` / `K`.
 
@@ -114,7 +116,7 @@ written in their canonical current form and legacy words are consumed and
 validated on decode. Round-trip, legacy-zoom, row-weight-extension and
 malformed-input tests pass (**demonstrated**).
 
-From RC3, `maverick restart` executes `/proc/self/exe`. Replacing or
+In Maverick 2.0, `maverick restart` executes `/proc/self/exe`. Replacing or
 unlinking the installed file cannot switch an active session to a different
 build. After an upgrade or downgrade, start a fresh session to run the
 installed binary. A cold start discards any old restart property.

@@ -48,5 +48,4 @@ it is accepted, a fix is prepared and a decision is made about release timing,
 including whether credit is given. There is no fixed schedule, and no response
 time is promised.
 
-Maverick is in preview: the README describes it as not declared production-ready.
 Nothing in this policy is a support commitment or a promise of a fix.

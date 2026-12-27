@@ -151,7 +151,7 @@ terminal into a float with `Super+Shift+Space`, enter fullscreen in another
 window, then press `Super+Space` to bring the terminal forward. Press it again
 to return. The fullscreen client keeps its geometry and fullscreen state.
 
-RC11 includes the [following shortcuts](../config/floating.toml) by default.
+Maverick 2.0 includes the [following shortcuts](../config/floating.toml) by default.
 If you maintain a complete custom keymap, copy just the missing bindings.
 To inherit all unclaimed shortcuts, set `inherit_keybindings = true` in your
 existing `[general]` table. Your explicit bindings take precedence.

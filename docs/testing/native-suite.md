@@ -409,7 +409,7 @@ which diverged from an older main (`7276eb1`):
 
 ## Known limitations and uncertainties
 
-- **VERIFIED for RC3:** [GitHub Actions](https://github.com/Azytar/Maverick/actions/runs/50690657935) passed the native X11 and legacy regression jobs.
+- **Verified in CI.** [GitHub Actions](https://github.com/Azytar/Maverick/actions/runs/50690657935) passed the native X11 and legacy regression jobs.
 - **HARNESS DEFECT, root cause identified:** the XTEST/fullscreen ordering
   anomaly was the deliberate 60 ms repeat suppression: the XTEST variant of
   the stacking matrix sent the same View chord twice inside the window. The
@@ -425,7 +425,7 @@ which diverged from an older main (`7276eb1`):
   self-reference, as EWMH 1.4 §WM Attributes specifies. Before the correction
   the two post-release cases failed 8/20 and 7/20; afterwards all four cases
   passed 20/20. They stay `#[ignore]` (they need Xvfb and a fault-enabled
-  release binary). The native CI job explicitly selects them from RC3.
+  release binary). The native CI job explicitly selects them.
 - **INFERRED:** the Wine-focused contracts are simulated by plain Xlib clients;
   no real Wine or Proton process was executed.
 - Xvfb logs a harmless `_XSERVTransSocketUNIXCreateListener` warning in this

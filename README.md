@@ -17,8 +17,8 @@
 </picture>
 
 <p align="center">
-  <a href="CHANGELOG.md"><img height="18" alt="Version 2.0.0-rc.11" src="https://img.shields.io/badge/v2.0.0--rc.11-92D5C9"></a>
-  <a href="https://github.com/Azytar/Maverick/actions/workflows/ci.yml"><img height="18" alt="CI on develop" src="https://img.shields.io/github/actions/workflow/status/Azytar/Maverick/ci.yml?branch=develop&amp;label=CI&amp;labelColor=203A42"></a>
+  <a href="CHANGELOG.md"><img height="18" alt="Version 2.0.0" src="https://img.shields.io/badge/v2.0.0-92D5C9"></a>
+  <a href="https://github.com/Azytar/Maverick/actions/workflows/ci.yml"><img height="18" alt="CI on main" src="https://img.shields.io/github/actions/workflow/status/Azytar/Maverick/ci.yml?branch=main&amp;label=CI&amp;labelColor=203A42"></a>
   <a href="Cargo.toml"><img height="18" alt="Rust 1.85+" src="https://img.shields.io/badge/Rust-1.85%2B-92D5C9?labelColor=203A42"></a>
   <a href="LICENSE"><img height="18" alt="GPL-3.0-only" src="https://img.shields.io/badge/GPL--3.0--only-92D5C9"></a>
 </p>
@@ -39,14 +39,14 @@
 
 ## Installation
 
-Try the 2.0 release candidate from `develop`. For a stable release, use
-[`main`](https://github.com/Azytar/Maverick/tree/main).
+**Upgrading from Maverick 1.x?** Back up your configuration and follow
+the [2.0 migration guide](docs/migration-2.0.md). Some shortcuts have changed.
 
 You need Linux, X11, Git, Rust 1.85 or newer, Cargo, a C linker and the
 [X11 development packages](installer/README.md#build-requirements).
 
 ```sh
-git clone --branch develop https://github.com/Azytar/Maverick.git
+git clone --branch v2.0.0 https://github.com/Azytar/Maverick.git
 cd Maverick
 ./installer/install.sh
 ```
@@ -121,13 +121,13 @@ shortcuts. These desktop tools are separate from the window manager.
 
 ## Status
 
-**[2.0.0-rc.11](CHANGELOG.md) is for testing.** Keep another login session available.
-Test login and exit, launching and closing apps, focus, shortcuts, fullscreen,
-dialogs, switching workspaces, suspend and monitor changes before daily use.
+**Maverick [2.0.0](CHANGELOG.md) is the stable release.** It supports up to
+nine workspaces (Views) per monitor. Overview requires Composite, Render and Damage.
 
-Maverick supports up to nine workspaces (Views) per monitor. Overview requires
-Composite, Render and Damage. Configuration and X11 application compatibility
-can still change. Start a fresh session after upgrading the binary.
+After upgrading, start a fresh X11 session. `maverick restart` runs the current
+session’s binary again. Keep an alternate login available while you test shortcuts,
+focus, fullscreen, dialogs, workspace switching, suspend and monitor changes.
+
 Include `maverick --build-info` when [reporting a bug](https://github.com/Azytar/Maverick/issues).
 
 ## License

@@ -29,7 +29,7 @@
 | Restart | `Super+Shift+R` or `Super+F5` |
 | Quit | `Super+Shift+Q` |
 | Focus next monitor / send window to it | `Super+Tab` / `Super+Shift+Tab` |
-| Overview toggle / enter / next / previous | `Super+O` / `Super+E` / `Super+N` / `Super+Shift+O` |
+| Overview toggle / focus selected column and exit / next / previous | `Super+O` / `Super+E` / `Super+N` / `Super+Shift+O` |
 | Page-snap right / left | `Super+]` / `[` |
 | Select View / send window to View | `Super+1..9` / `Super+Shift+1..9` |
 

@@ -17,8 +17,8 @@
 </picture>
 
 <p align="center">
-  <a href="CHANGELOG.md"><img height="18" alt="Versión 2.0.0-rc.11" src="https://img.shields.io/badge/v2.0.0--rc.11-92D5C9"></a>
-  <a href="https://github.com/Azytar/Maverick/actions/workflows/ci.yml"><img height="18" alt="CI en develop" src="https://img.shields.io/github/actions/workflow/status/Azytar/Maverick/ci.yml?branch=develop&amp;label=CI&amp;labelColor=203A42"></a>
+  <a href="CHANGELOG.md"><img height="18" alt="Versión 2.0.0" src="https://img.shields.io/badge/v2.0.0-92D5C9"></a>
+  <a href="https://github.com/Azytar/Maverick/actions/workflows/ci.yml"><img height="18" alt="CI en main" src="https://img.shields.io/github/actions/workflow/status/Azytar/Maverick/ci.yml?branch=main&amp;label=CI&amp;labelColor=203A42"></a>
   <a href="Cargo.toml"><img height="18" alt="Rust 1.85+" src="https://img.shields.io/badge/Rust-1.85%2B-92D5C9?labelColor=203A42"></a>
   <a href="LICENSE"><img height="18" alt="GPL-3.0-only" src="https://img.shields.io/badge/GPL--3.0--only-92D5C9"></a>
 </p>
@@ -39,14 +39,14 @@
 
 ## Instalación
 
-Prueba la versión candidata a 2.0 desde `develop`. Para la versión estable,
-usa [`main`](https://github.com/Azytar/Maverick/tree/main).
+**¿Vienes de Maverick 1.x?** Guarda una copia de tu configuración y sigue
+la [guía de migración a 2.0](docs/migration-2.0.es.md). Algunos atajos han cambiado.
 
 Necesitas Linux, X11, Git, Rust 1.85 o posterior, Cargo, un enlazador de C y
 los [paquetes de desarrollo de X11](installer/README.md#build-requirements).
 
 ```sh
-git clone --branch develop https://github.com/Azytar/Maverick.git
+git clone --branch v2.0.0 https://github.com/Azytar/Maverick.git
 cd Maverick
 ./installer/install.sh --lang es
 ```
@@ -117,19 +117,19 @@ y los atajos. Estas herramientas se instalan por separado.
 ## Documentación
 
 - [Mosaico y Overview](docs/layout.md) · [Foco y controles en juegos](docs/x11-input.md)
-- [Migración desde 1.x](docs/migration-2.0.md) · [Instalación y desinstalación](installer/README.md)
+- [Migración desde 1.x](docs/migration-2.0.es.md) · [Instalación y desinstalación](installer/README.md)
 - [Contribuciones y pruebas](CONTRIBUTING.md) · [Arquitectura](docs/architecture.md) · [Rendimiento](docs/performance.md)
 
 ## Estado
 
-**[2.0.0-rc.11](CHANGELOG.md) está en pruebas.** Conserva otra forma de iniciar sesión.
-Antes de usar Maverick a diario, prueba la entrada y salida de la sesión, la apertura
-y el cierre de aplicaciones, el foco, los atajos, la pantalla completa, los diálogos,
+**Maverick [2.0.0](CHANGELOG.md) es la versión estable.** Admite hasta nueve
+escritorios (Views) por monitor. Overview requiere Composite, Render y Damage.
+
+Después de actualizar, inicia una sesión X11 nueva. `maverick restart` vuelve
+a ejecutar el binario de la sesión actual. Conserva otra forma de iniciar sesión
+mientras pruebas los atajos, el foco, la pantalla completa, los diálogos,
 el cambio de escritorio, la suspensión y la conexión de monitores.
 
-Maverick admite hasta nueve escritorios (Views) por monitor. Overview requiere
-Composite, Render y Damage. La configuración y la compatibilidad con aplicaciones
-X11 aún pueden cambiar. Inicia una sesión nueva después de actualizar el binario.
 Al [informar de un fallo](https://github.com/Azytar/Maverick/issues), incluye la salida de `maverick --build-info`.
 
 ## Licencia

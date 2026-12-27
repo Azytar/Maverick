@@ -70,7 +70,7 @@ Outside the prefix, only the caller's own files, and only after being asked:
 - `${XDG_CONFIG_HOME:-$HOME/.config}/maverick/config.toml` — seeded from
   `config/config.toml`, unless one is already there (`--no-config` skips it,
   answering the overwrite question no keeps yours)
-- one marked, self-guarding block in the login file and interactive rc of
+- one marked, self-guarding block in the login file and interactive startup file of
   `$SHELL`, when the bin directory is not already on PATH and the caller
   agrees (`--add-path` / `--no-path` answer that question in advance)
 - the session file is copied a second time into a display manager's directory

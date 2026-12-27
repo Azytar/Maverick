@@ -29,7 +29,7 @@
 | Reiniciar | `Super+Shift+R` o `Super+F5` |
 | Salir | `Super+Shift+Q` |
 | Enfocar el siguiente monitor / enviarle la ventana | `Super+Tab` / `Super+Shift+Tab` |
-| Overview alternar / entrar / siguiente / anterior | `Super+O` / `Super+E` / `Super+N` / `Super+Shift+O` |
+| Overview · alternar / enfocar la columna elegida y salir / siguiente / anterior | `Super+O` / `Super+E` / `Super+N` / `Super+Shift+O` |
 | Desplazamiento de página derecha / izquierda | `Super+]` / `[` |
 | Seleccionar View / enviar ventana a View | `Super+1..9` / `Super+Shift+1..9` |
 

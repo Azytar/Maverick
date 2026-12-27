@@ -1,408 +1,77 @@
 # Changelog
 
-All notable changes to Maverick are documented here. This project adheres to
-[Semantic Versioning](https://semver.org/spec/v2.0.0.html); the format follows
-[Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
-
-The entries below record the project's release history and explicitly marked
-drafts. `1.0.0` is the first release of the compositor-free window manager and
-sets its supported contract. The `0.x` line makes no compatibility promise.
+Maverick follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
+and [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ## [Unreleased]
 
-## [2.0.0-rc.11] - not released
+## [2.0.0] - 2026-12-27
+
+### Upgrading from 1.x
+
+Back up your TOML and check a copy with `maverick --check-config ./config-2.0.toml`.
+Review the [migration guide](docs/migration-2.0.md) or the
+[guía en español](docs/migration-2.0.es.md) before replacing your configuration.
+Start a fresh X11 session after installing the new binary. `maverick restart`
+runs the same executable, even if the file on disk has changed.
+
+### Added
+
+- **Live Overview.** Press `Super+O` to browse live previews without resizing
+  applications. Select a window with the pointer or use `Super+N` and
+  `Super+Shift+O` to navigate. `Super+E` returns to the selected column.
+  Overview requires Composite, Render and Damage.
+- **Weighted rows.** Stack a tile in a neighbouring column with `Super+Alt+H/L`
+  or pull it out with `Super+Alt+Shift+H/L`. Adjust the focused row with
+  `Super+Ctrl+J/K`, reset its height with `Super+Ctrl+W` or equalize all
+  rows in the column with `Super+Ctrl+E`.
+- **Stillpoint.** Set `stillpoint = true` in `[general]` to keep the camera
+  still while the focused column is visible. Centering remains the default.
+- **Floating windows.** Switch layers with `Super+Space`. Cycle floats with
+  `Super+Ctrl+Tab` or `Super+Ctrl+Shift+Tab`. Hide or restore independent
+  floats on the current View with `Super+Ctrl+Space`. The [floating settings](docs/configuration.md#floating-layer)
+  control focus recall, stacking and access over fullscreen applications.
+- `Super+Shift+Escape` restores the underlying layout or floating position
+  after fullscreen or maximization.
+- Inherit built-in shortcuts with `inherit_keybindings`, set repeat behaviour
+  per binding and add [media keys](config/media-keys.toml). Use
+  `[autostart].managed` to tie foreground programs to the WM lifecycle.
+- `maverick --build-info` reports the version, available source revision,
+  build target and features without opening an X display.
 
 ### Changed
 
-- Press `Super+Space` to switch focus between tiles and floats. Cycle floats
-  with `Super+Ctrl+Tab` or `Super+Ctrl+Shift+Tab`. Hide and restore them on
-  the current View with `Super+Ctrl+Space`. These shortcuts work in Overview
-  and are now built in. See [custom keymaps](docs/migration-2.0.md#from-the-first-20-candidate).
-- Floating toggles and layer switching fire once per press by default.
-  An explicit repeat policy still takes precedence.
-
-### Fixed
-
-- Keep hidden floats out of Overview previews and pointer selection.
-- Limit partially visible RandR monitor rectangles to the X11 root so a
-  server reporting an oversized output does not place tiles off screen.
-  Preserve separate logical monitors wholly outside the root.
-
-## [2.0.0-rc.10] - superseded draft
-
-### Upgrading from 1.1.1
-
-- Back up your configuration and follow the [migration guide](docs/migration-2.0.md).
-  The checker now suggests edits for the retired theme, layout and zoom entries.
-  Remove `accordion_boost` and review any custom bindings before your first login.
-- Replace `maverickctl reload` and `maverickctl restart` with `maverick reload`
-  and `maverick restart`. The old control socket and subscriptions are gone.
-  Start a fresh X11 session to use a newly installed binary.
-- Adjust row heights independently, keep the camera still with Stillpoint
-  and choose which autostart programs follow the window manager. Review panel
-  space, focus and floating dialogs after changing monitors.
-
-### Changed
-
-- Refresh both quick starts with a desktop demonstration, Rofi and Polybar
-  configuration, and a guide to the example session.
-- Check process ownership in restart tests on Linux kernels without the
-  procfs `children` file. Update event dispatch and randomized tests for
-  Clippy 1.95.
-
-## [2.0.0-rc.9] - superseded draft
-
-### Fixed
-
-- Derive per-output workareas from the union of intersecting panel reservations.
-  Handle adjacent and stacked panels, late struts and hidden or remapped docks.
-- Verify external restacking and subsequent repair as distinct X11 observations.
-
-## [2.0.0-rc.8] - superseded draft
-
-### Added
-
-- Cover all 405 combinations of initial View count, active position and
-  target count for one monitor. Exercise repeated reloads and restarts with
-  real X11 clients and verify keyboard focus and EWMH membership.
-
-## [2.0.0-rc.7] - superseded draft
-
-### Fixed
-
-- Publish current and per-client desktop positions together after View
-  removal, monitor changes, restart and configuration reload.
-- Preserve columns, row order, weights, focus and floating geometry when
-  reducing the number of Views. Keep stable identities for surviving Views.
-
-## [2.0.0-rc.6] - superseded draft
-
-### Fixed
-
-- Keep activation, mapping and focus recovery on visible Views. Sticky
-  windows can receive focus on an otherwise empty View.
-- Keep the current selection when unrelated clients close. Release deferred
-  focus only for its actual fullscreen owner and matching View.
-
-## [2.0.0-rc.5] - superseded draft
-
-### Added
-
-- Optional `focus_layer`, `cycle_float:next`, `cycle_float:prev` and
-  `toggle_float_visibility` actions. Preserve the default monitor shortcuts.
-- Configure float stacking and focus recall in `[floating]` and override
-  fullscreen visibility with `above_fullscreen` in individual rules.
-- Preserve parked layers across View changes and restart.
-
-### Fixed
-
-- Reconcile the managed X11 stack against the server tree when it diverges
-  from the cached order. Keep nested dialogs above their fullscreen parent.
-- Keep fullscreen intact when selecting a float or clicking a pinned player.
-  Remove the extra raise that could bury a maximized client's dialog.
-
-## [2.0.0-rc.4] - superseded draft
-
-### Fixed
-
-- Match surviving RandR monitors by identity across removal, reordering,
-  resizing and repositioning. Removing a lower index no longer duplicates
-  windows or invalidates the next restart. Preserve dynamic Views, grouped
-  rows, floats, the selected output and deferred focus on surviving outputs.
-- Rebuild panel reservations and publish the current desktop and relocated
-  clients after hotplug. Use the correct partial spans for right and bottom
-  panels and avoid overflowing large coordinates.
-- Keep pagers in sync when selecting an empty output. Moving a focused
-  client to another output reveals its destination View before handing over
-  keyboard focus.
-- Ignore duplicate notifications, including when a panel reduces the workarea.
-  Refresh the root size on servers without RandR monitor support.
-
-### Added
-
-- Pure Rust topology tests cover 12,288 transitions. The native X11 suite
-  adds and removes a logical RandR monitor, checks panel space and validates
-  the surviving View through a subsequent restart.
-
-## [2.0.0-rc.3] - superseded draft
-
-### Fixed
-
-- Keep X11 ownership, key grabs and the live layout when Linux refuses a
-  restart. Discard the pending handoff, restore signal dispositions and
-  reconcile stopped helpers without replaying ordinary autostart commands.
-- Restart the running image through `/proc/self/exe` even if its original path
-  has disappeared. Start a fresh session to pick up an installed upgrade.
-- Keep collecting trace records after a cancelled restart. A checkpoint before
-  `exec` reports `end=restart_attempt x_teardown=on_exec`.
-
-### Added
-
-- Native Rust tests exercise a rejected exec, an unlinked executable and
-  repeated reloads and restarts with real X11 focus, fullscreen and managed
-  children. CI runs abrupt-exit tests with a separate fault-enabled binary.
-
-## [2.0.0-rc.2] - superseded draft
-
-This second candidate includes the changes in the first candidate below.
-Existing configurations keep their shortcut and autostart defaults.
-
-### Added
-
-- `maverick --build-info` reports the package version, source revision when
-  supplied, target and active feature flags without opening a display.
-  `maverick --version` retains its single-line format.
-- Optional `inherit_keybindings` and per-shortcut `repeat` and
-  `repeat_interval_ms` settings. More XF86 symbols cover microphones, radios,
-  touchpads and keyboard backlights. See [media-keys.toml](config/media-keys.toml)
-  for opt-in examples. Default shortcuts are unchanged.
-- Optional `[autostart].managed` entries follow the window manager's lifetime.
-  Reload keeps matching children, removes old entries and starts missing ones.
-  Restart replaces managed children while `commands` continues to run once per
-  fresh launch.
-
-### Changed
-
-- The standalone reload and restart commands use the same XCB transport as
-  the window manager. Each command batches independent discovery requests.
-
-### Fixed
-
-- `maverick restart` keeps autostart programs running without launching them
-  again when the saved layout is missing, invalid or incompatible with the
-  current monitors.
-- `maverick reload` and `maverick restart` report that no compatible Maverick
-  is running if the supporting window disappears. They also reject a root
-  window that claims to be its own supporting window.
-
-## [2.0.0-rc.1] - superseded draft
-
-Maverick 2.0 changes the public Rust API, action vocabulary and layout
-behaviour incompatibly with 1.x. See
-[docs/migration-2.0.md](docs/migration-2.0.md) for migration.
-
-### Added
-
-- An optional isolated performance workload reports WM CPU/RSS and X11
-  activation request timings, with runtime traces available for internal spans.
-  Documentation distinguishes those measurements from visible frame rate and
-  application input latency.
-- `restore_layout`, bound to `Super+Shift+Escape`, leaves fullscreen and both
-  maximized axes while preserving the underlying layout or floating placement. Repeated restoration
-  on a normal window does no work. Normal fullscreen exit still restores the
-  previous presentation, and subsequent client fullscreen requests remain valid.
-- `general.overview_scale` (`0.05`–`1.0`, default `0.76`): the scale Overview is
-  entered at. It is the design point of the mode — the one view that visibly
-  shrinks the tiles — and is read once, on entry, by
-  `layout::overview_entry_scale_for`. `general.overview_min_scale` (alias
-  `general.overview_zoom_min`) keeps its
-  documented meaning as the floor below which the entry scale does not go.
-- Opt-in STILLPOINT camera policy (`[general] stillpoint = true`). When the
-  focused column is already visible the camera stays still; otherwise it moves
-  by the minimum needed to bring the column into view. The default remains the
-  Scroll centering policy, and Overview, fullscreen and View switches keep
-  their own camera paths.
-- Weighted row tiling (RIBBON): a column is a stack of rows with individual
-  weights, and new row actions resize (`resize_row`), reset and equalize them.
-- `consume_window` and `expel_window` move the focused tile into the adjacent
-  column or out into its own column, without rewriting a surviving column's
-  width. Default chords are `Super+Alt+H/L` and `Super+Alt+Shift+H/L`, with the
-  previous bracket chords kept as aliases.
-
-### Changed
-
-- The View selector is now `ViewNavigator` (`Monitor::view_navigator`);
-  `Carousel` remains a type alias, but field access must be updated.
-- `general.overview_min_scale` is the canonical name for the Overview entry
-  scale floor. `general.overview_zoom_min` is still accepted as an alias; when
-  both appear, the canonical key wins and a disagreement is diagnosed.
-- Maverick now builds and installs one binary. Run `maverick reload`
-  (`Super+Ctrl+R`) or `maverick restart` (`Super+Shift+R` or `Super+F5`)
-  on the target X display. These requests are asynchronous.
-- The sample TOML documents every rule field and all 45 explicit default
-  bindings, including `Super+T` for `center_focused_column`. Nine Views
-  add 18 automatic numeric bindings.
-- Pointer focus leaves the cursor in place even when automatic cursor warping
-  is enabled; keyboard focus continues to warp to the selected window.
-- Column resize commands are ignored while the target column or focused window
-  is fullscreen. Leaving fullscreen preserves the previous column width instead
-  of applying size changes made invisibly during fullscreen.
-- The shipped configuration now matches the runtime defaults: square corners,
-  zero-width borders, no application/workspace rules and no autostart programs.
-  Most options and all default shortcuts remain visible as commented examples;
-  enabling the full keybinding example preserves the compiled shortcuts.
-  Optional GTK portal setup is documented without starting it automatically.
-  The installer's fallback configuration follows the same defaults.
-- Overview (`Super+O`) now scales live window images instead of configuring
-  smaller client windows. Entering, panning and repainting preserve existing
-  client geometry and avoid resize/map/unmap events. The core retains logical
-  rectangles; the X11 backend owns temporary Composite/Render/Damage resources.
-  Desktop compositor ownership is untouched, and missing extensions refuse
-  entry instead of falling back to resizing applications.
-- Overview pointer clicks select previews without replaying them to clients.
-  Float images are scaled but remain pinned during ribbon navigation. Normal
-  interaction and the selected column's layout resume on exit; explicit
-  column-weight changes are applied then.
+- One executable handles session control. Use `maverick reload` or
+  `maverick restart` on the target X display. Requests are asynchronous.
+- `Super+T` recenters the focused column. Collapse a column with `Super+Ctrl+C`.
+  See the [full keymap](docs/controls.md) for shortcuts and aliases.
+- `overview_scale` defaults to `0.76`. Use `overview_min_scale` for the lower
+  bound. The older `overview_zoom_min` spelling remains an alias.
+- The sample TOML and installer defaults use square corners, zero-width borders
+  and no application rules or startup programs.
+- Rust callers should use `Monitor::view_navigator` in place of
+  `Monitor::carousel`. `Carousel` remains a type alias for `ViewNavigator`.
 
 ### Removed
 
-- The `control-ipc` feature, Unix socket, discovery records, JSON queries,
-  subscriptions, nested session tools and separate `maverickctl` installation.
-  Upgrades remove a legacy client only if it matches the installer's recorded
-  checksum and ownership checks. See the [migration guide](docs/migration-2.0.md#switching-from-maverickctl).
-- Accordion's focus-driven column widening (`accordion_boost`). The key is
-  still recognized but ignored with a diagnostic; use explicit `grow_col` /
-  `grow_col_pct` or STILLPOINT instead.
-- Viewport Zoom and its workspace fields `viewport_mode` and `page_zoom`.
-  The restart handoff retains the old slots, writes settled defaults and
-  validates and discards legacy values on read. Overview retains its own scale.
-- `Action::ViewReturn` and the origin View. The restart handoff still reads and
-  validates the origin slot but discards it.
-- The `layout` and `set_layout` action verbs. `LayoutKind::Column` remains the
-  single wire variant, and `Super+T` now runs `center_focused_column`.
-- `Workspace::layout` from the Rust API. `Monitor::carousel` is now
-  `Monitor::view_navigator`; `Carousel` remains a type alias for
-  `ViewNavigator`.
+- `maverickctl`, the control socket, JSON queries, subscriptions and the
+  `control-ipc` feature. See [script migration](docs/migration-2.0.md#switching-from-maverickctl).
+- The `theme` preset, `accordion_boost`, viewport zoom, `view_return` and
+  the `layout` and `set_layout` actions. Column tiling is the sole layout.
+  See the [Rust API changes](docs/migration-2.0.md#rust-api) for removed fields.
 
 ### Fixed
 
-- Focus navigation that lands on the already focused window (a single column,
-  a repeated focus, a one-window focus stack) no longer emits unfocus, focus,
-  arrange or a `FocusChanged` event with equal endpoints. A camera displaced by
-  another command is still settled, with only the arrange that projection owes.
-
-- The stacking regression gives Xvfb its own bounded startup deadline, handles
-  partial readiness records and early exits, and preserves the original failure
-  when diagnostic tools cannot run. Startup failures never query an inherited
-  or unclaimed display.
-
-- Input eligibility regressions now use a native Xlib client instead of manual
-  ctypes structure serialization, check real focus throughout each observation
-  interval, and cover a missing InputHint flag.
-
-- X11 C probes reject empty stress runs and incomplete or malformed result
-  streams. Fullscreen lifecycle checks also verify real focus and remap
-  visibility; isolated property tests, sanitizers and deliberate faulty probes
-  check that the test harness detects failures and reaps its own processes.
-- `_NET_CLIENT_LIST_STACKING` follows the server's actual window order after
-  restacking instead of publishing a separate approximation. Floating focus,
-  fullscreen and dock changes refresh the stack without rewriting the unchanged
-  `_NET_CLIENT_LIST`; updates remain coalesced per event-loop turn.
-- Focusing a floating window raises it above its floating peers instead of
-  leaving keyboard focus on a covered window. Transient descendants remain
-  above their parent; sticky floats share the same deterministic base order
-  without being inserted twice on their own View.
-- Vertical keyboard focus starts from the focused window's column and row,
-  including after another window was inserted behind fullscreen. A column with
-  no other row leaves focus and a manually positioned camera untouched instead
-  of arranging and refocusing the same window.
-- Reloading `view_count` and creating or removing Views update `_NET_WORKAREA` together with the desktop count
-  and names. Root desktop metadata uses the largest live View count and publishes
-  one physical workarea rectangle per desktop, rather than one per monitor.
-- Repeating an already-applied client maximize request no longer arranges
-  windows or rewrites `_NET_WM_STATE`, including single-axis requests.
-- Client attention requests respect ADD, REMOVE and TOGGLE and immediately
-  publish the matching `_NET_WM_STATE_DEMANDS_ATTENTION` property.
-- Invalid `_NET_WM_STATE` actions are ignored instead of being treated as
-  toggles for fullscreen, maximization or attention.
-- A maximized floating window keeps its original floating rectangle across a
-  fullscreen cycle. Leaving fullscreen restores maximized presentation; leaving
-  maximization afterwards restores the original floating size and position.
-- Floating restore geometry is retained when maximizing on only one axis or
-  changing from two maximized axes to one before returning to normal placement.
-  Presentation with zero-width borders no longer discards the original border
-  width across maximize/fullscreen cycles.
-- Column resize commands that cannot change the width return without arranging
-  windows, publishing state or recentering a manually panned camera. Repeated
-  input at either size limit does not accumulate pending growth.
-- Column resizing converts pixel deltas using the same inset workarea as the
-  layout, including outer and smart gaps. Inner gaps and the number of columns
-  no longer distort resize amounts or disable resizing on long ribbons.
-- The desktop cursor respects the session's Xcursor theme and size, including
-  X resources and DPI defaults, instead of always using the small core-font
-  arrow. Empty Views keep the same root cursor; applications retain their own
-  cursors. Missing or invalid themes and servers without Render fall back to a
-  visible core arrow.
-- X11 shell tests use private runtime/configuration directories and refuse
-  occupied displays. Cleanup checks registered PIDs and their start times
-  before signalling test processes. Removed global process-name kills and deletion of inherited runtime
-  directories; command-substitution children remain tracked for cleanup.
-- Restart preserves the live View layout, column widths, floating geometry,
-  fullscreen restore state, Overview, camera offsets and selection through a
-  one-shot handoff to the replacement process. Restoring focus preserves the
-  pointer position; changed geometry settings retarget cameras. Existing clients
-  keep their X11 windows and autostart commands are not launched again after a
-  successful handoff.
-- Reloading gaps or borders recalculates camera positions
-  before applying the new layout, keeping the focused tile on screen. Unchanged
-  or non-geometric reloads preserve deliberate camera pans.
-- Switching from a covering fullscreen ribbon tile to an exclusive fullscreen
-  on another View no longer raises docks above the destination window. All
-  fullscreen stacking now follows the same cached order, without a second
-  transition path overriding it. Docks remain visible on ordinary Views.
-- Direct focus requests apply the WM's current selection without reusing a
-  timestamp that an internal child-window focus change can silently invalidate.
-  Focus diagnostics now record X11 mode/detail and protocol timestamps.
-- Related clients can transfer input focus through transient relationships,
-  `WM_HINTS.window_group` or `WM_CLIENT_LEADER` within the current monitor and
-  View without counter-focus requests or duplicate focus offers. Unrelated,
-  hidden and No Input targets remain protected. Removed input and transient
-  hints no longer leave stale focus eligibility or ownership behind.
-- `WM_TAKE_FOCUS` always carries a fresh server timestamp, including startup
-  and repair after external focus changes. Pending offers are superseded by
-  newer selections; queued X11 requests are flushed before waiting for replies.
-- Startup now defines a visible standard arrow on the root window, including
-  when the inherited cursor is transparent and no applications are open.
-  Client cursors remain independent; shutdown restores the server default.
-- An empty `[autostart].commands = []` (including the `apps` and `programs`
-  aliases) no longer reports a type warning. It remains a valid way to disable
-  the compiled autostart list; nonempty flat lists still report a warning.
-- Hover selection can no longer cascade down the ribbon on its own: an
-  `EnterNotify` that arrives with the pointer exactly where the last motion
-  or press left it (a camera pan slid another tile underneath a stationary
-  cursor) carries no new user intent and is ignored for focus
-  (`PointerTruth`, fed by `MotionNotify` over every managed window as well as
-  the root). Previously each re-selection panned again, walking the
-  selection to the end of the ribbon. Real motion, presses and warps all carry
-  fresh coordinates and take the normal path.
-- Floating a tile during Overview uses its unchanged logical geometry; no
-  inverse-scale conversion is needed.
-- Overview navigation on a View without columns completes the mode transition,
-  clears Overview state and publishes the change.
-- `general.overview_zoom_min` is a floor, which is what its name always claimed.
-  It was used as the Overview scale itself, so a value near the documented
-  minimum of `0.05` projected every tiled client at a twentieth of its size.
-- A contradictory `overview_scale` / `overview_zoom_min` pair (floor above the
-  target) is diagnosed at config load and the floor is normalized toward the
-  target, instead of the floor silently widening the entry back to the settled
-  view. Only an explicit `1.0 / 1.0` pair enters at full size.
-- A degenerate or out-of-range entry scale can no longer read as the settled
-  view: a non-finite `overview_scale` falls back to
-  `layout::DEFAULT_OVERVIEW_SCALE` and a negative or zero stored scale falls
-  back to the configured one, so a poisoned value cannot make `Mod+O` a silent
-  no-op.
-- The published package metadata names the repository that actually hosts this
-  tree (`Azytar/Maverick`, previously a lower-case owner that no longer
-  resolves), and the keywords of every workspace package carry the repository's
-  own topics (`linux`, `rust`, `unix`, `window-manager`, `x11`).
-- The focus repair no longer steals the X input focus back from windows the
-  window manager does not manage. A client-driven focus move to an
-  override-redirect capture/popup (Wine/Proton relative-mouse capture, menus,
-  tooltips), a not-yet-managed window or a client child window used to be
-  treated as focus theft and answered with a counter-`XSetInputFocus` plus a
-  spurious `WM_TAKE_FOCUS`, flapping the keyboard between the two windows and
-  breaking the client's grabs. The logical selection is kept and the X focus
-  is left alone; unrelated managed divergence, or focus lost to the root,
-  remains subject to repair.
-- A window using the ICCCM 4.1.7 *Globally Active* input model
-  (`WM_HINTS.input = False` with `WM_TAKE_FOCUS`) can now receive the focus
-  at all. Such requests used
-  to be refused outright, so no `WM_TAKE_FOCUS` was ever offered and the
-  client — waiting for the offer to take the focus itself — never got the
-  keyboard, with no focus event left to repair through. The X focus now goes
-  to the root while the protocol is offered, and the echo of that offer
-  settles quietly instead of repairing a second time (which could land after
-  the client's self-take and yank the focus back off it).
+- Track monitors across RandR reordering and disconnection. Clip partially
+  visible outputs to the X11 root and reserve panel space on affected outputs.
+- Preserve columns, row weights, floating positions and focus through restart
+  and monitor changes. A failed restart keeps the current session usable.
+- Keep pagers in sync with View changes and restore stacking after external
+  changes. Preserve fullscreen when selecting a float or pinned player.
+- Exclude hidden floats from Overview previews and pointer selection. Prevent
+  a single held key from repeatedly toggling layers or visibility by default.
+- Keep keyboard focus and pointer selection consistent across dialogs, games,
+  fullscreen clients and applications that manage their own X11 input focus.
 
 ## [1.1.1] - 2026-10-05
 

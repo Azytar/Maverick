@@ -5,9 +5,7 @@ They are not installed and never touch the active session. Both inherit the
 compiled default keymap; neither declares a `[[keybindings]]` table, so they
 cannot drift from the shipped defaults.
 
-## Candidate
-
-Build the candidate from `develop`.
+## Build a local copy
 
 ```sh
 cargo build --release --locked
@@ -48,12 +46,11 @@ attributable to that policy. Both set `ribbon_alignment = "center"`; edit it to
 | `Mod4+Alt+H` / `L` | consume tile left / right (alias `Mod4+Ctrl+[` / `]`) |
 | `Mod4+Alt+Shift+H` / `L` | expel tile left / right (alias `Mod4+Alt+[` / `]`) |
 | `Mod4+Shift+Return` | new column |
-| `Mod4+O` / `Mod4+E` | toggle Overview / enter Overview |
-| `Mod4+=` / `Mod4+-` | viewport zoom in / out |
+| `Mod4+O` / `Mod4+E` | toggle Overview / focus the selected column and exit |
 | `Mod4+]` / `Mod4+[` | page-snap right / left |
 | `Mod4+Shift+R` | restart |
 
-The complete compiled map is in the main README.
+See the [complete default keymap](../../docs/controls.md).
 
 ## What to evaluate
 
@@ -66,5 +63,3 @@ The complete compiled map is in the main README.
 - Restart (`Mod4+Shift+R`) and reload (`Mod4+Ctrl+R`).
 - Short-ribbon alignment with one or two columns: `left`, `center`, `right`;
   wider ribbons must be unaffected.
-
-Human evaluation is not complete until the owner has run the candidate.
