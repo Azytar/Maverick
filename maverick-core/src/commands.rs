@@ -683,9 +683,6 @@ impl Command for FloatingLayer {
             return CommandReport::new(vec![]);
         };
         let ws = mon.ws();
-        if ws.overview {
-            return CommandReport::new(vec![]);
-        }
         let mut floats = view_floats(state, mi);
         let current = mon.focused;
         let owner = state.layer_fullscreen(mi);

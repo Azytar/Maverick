@@ -61,15 +61,15 @@ corner_radius = 0
 # focused = 0x89b4fa
 # urgent = 0xf38ba8
 
-# Optional floating layer. These settings are the defaults.
+# Floating layer defaults.
 # fullscreen accepts "on_demand", "always" or "hidden".
 # [floating]
 # above_tiles = true
 # fullscreen = "on_demand"
 # remember_focus = true
 
-# See config/floating.toml for optional shortcuts to recall, cycle and
-# hide floats without changing Super+Tab or Super+Shift+Tab.
+# Super+Ctrl+Space hides or restores the floats on this View, even in Overview.
+# See config/floating.toml for a standalone example.
 
 # Optional picture-in-picture rule for a matching player.
 # [[rules]]
@@ -108,6 +108,22 @@ corner_radius = 0
 # [[keybindings]]
 # key = "Mod4+Shift+space"
 # action = "toggle_float"
+
+# [[keybindings]]
+# key = "Mod4+space"
+# action = "focus_layer"
+
+# [[keybindings]]
+# key = "Mod4+Ctrl+space"
+# action = "toggle_float_visibility"
+
+# [[keybindings]]
+# key = "Mod4+Ctrl+Tab"
+# action = "cycle_float:next"
+
+# [[keybindings]]
+# key = "Mod4+Ctrl+Shift+Tab"
+# action = "cycle_float:prev"
 
 # [[keybindings]]
 # key = "Mod4+Shift+f"

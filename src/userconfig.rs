@@ -3108,11 +3108,11 @@ commands = [["picom"], ["polybar", "main"]]
     }
 
     #[test]
-    fn floating_example_adds_four_bindings_without_changing_the_defaults() {
+    fn floating_example_matches_defaults_without_duplicate_chords() {
         let (cfg, diag) = load_from_path(Path::new("config/floating.toml"));
         assert!(diag.is_clean(), "{diag:?}");
         let defaults = default_config();
-        assert_eq!(cfg.keybinds.len(), defaults.keybinds.len() + 4);
+        assert_eq!(cfg.keybinds.len(), defaults.keybinds.len());
         for binding in defaults.keybinds {
             assert!(cfg.keybinds.contains(&binding), "{binding:?}");
         }

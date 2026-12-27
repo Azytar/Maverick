@@ -1,5 +1,5 @@
-# Optional layer shortcuts. Use as a standalone --config or copy the
-# selected bindings to your own config. Merge settings into existing tables.
+# These shortcuts are built in from RC11. With a custom keymap, copy just
+# the missing bindings or inherit the defaults in your existing [general] table.
 # Super+Tab and Super+Shift+Tab retain their monitor commands.
 [general]
 inherit_keybindings = true

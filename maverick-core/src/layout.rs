@@ -323,6 +323,10 @@ fn arrange_overview(
         if c.monitor != mi || !c.is_float() || (c.workspace != ws.id && !c.is_sticky()) {
             continue;
         }
+        // Overview uses these placements for both drawing and pointer hits.
+        if ws.floats_hidden && state.float_parked(win) {
+            continue;
+        }
         // Floats own their logical geometry, including client-requested resizes.
         // Scaling their image must neither freeze nor rewrite that authority.
         out.push((

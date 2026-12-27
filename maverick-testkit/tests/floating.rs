@@ -404,37 +404,10 @@ fn float_layer_owned_dialog_survives_fullscreen() -> TestResult<()> {
     Ok(())
 }
 
-const FLOAT_KEYS: &str = r#"
-[[keybindings]]
-key = "Mod4+Shift+space"
-action = "toggle_float"
-repeat = false
-[[keybindings]]
-key = "Mod4+space"
-action = "focus_layer"
-repeat = false
-[[keybindings]]
-key = "Mod4+Ctrl+space"
-action = "toggle_float_visibility"
-repeat = false
-[[keybindings]]
-key = "Mod4+Ctrl+Tab"
-action = "cycle_float:next"
-[[keybindings]]
-key = "Mod4+Ctrl+Shift+Tab"
-action = "cycle_float:prev"
-[[keybindings]]
-key = "Mod4+Shift+r"
-action = "restart"
-[[keybindings]]
-key = "Mod4+Ctrl+r"
-action = "reload"
-"#;
-
 #[test]
 #[ignore = "requires Xvfb and a release Maverick binary"]
 fn float_layer_existing_float_recalled_over_fullscreen() -> TestResult<()> {
-    let s = Scenario::start(&format!("{CONFIG}{FLOAT_KEYS}"))?;
+    let s = Scenario::start(CONFIG)?;
     let float = client_at(&s, 40, 40)?;
     s.wait_focus(float)?;
     s.chord(&[0xffeb, 0xffe1, 0x20])?;
@@ -468,7 +441,7 @@ fn float_layer_existing_float_recalled_over_fullscreen() -> TestResult<()> {
 #[test]
 #[ignore = "requires Xvfb and a release Maverick binary"]
 fn float_layer_cycles_parks_and_survives_restart() -> TestResult<()> {
-    let mut s = Scenario::start(&format!("{CONFIG}{FLOAT_KEYS}"))?;
+    let mut s = Scenario::start(CONFIG)?;
     let first = client_at(&s, 40, 40)?;
     s.wait_focus(first)?;
     s.chord(&[0xffeb, 0xffe1, 0x20])?;
@@ -508,11 +481,75 @@ fn float_layer_cycles_parks_and_survives_restart() -> TestResult<()> {
 
 #[test]
 #[ignore = "requires Xvfb and a release Maverick binary"]
+fn float_layer_overview_cycles_overlapping_previews_and_respects_parking() -> TestResult<()> {
+    const SUPER: u32 = 0xffeb;
+    const CTRL: u32 = 0xffe3;
+    const SHIFT: u32 = 0xffe1;
+    const SPACE: u32 = 0x20;
+    const TAB: u32 = 0xff09;
+    const RED: u32 = 0xff0000;
+    const BLUE: u32 = 0x0000ff;
+    const WHITE: u32 = 0xffffff;
+    let s = Scenario::start(CONFIG)?;
+    // Each client starts as the sole tile, so both floats cover the centre.
+    let add_float = |background| -> TestResult<Window> {
+        let w = s.create_managed(&ClientSpec {
+            background,
+            ..ClientSpec::default()
+        })?;
+        s.wait_focus(w)?;
+        s.chord(&[SUPER, SHIFT, SPACE])?;
+        Ok(w)
+    };
+    let red = add_float(RED)?;
+    let blue = add_float(BLUE)?;
+    let tile = client_at(&s, 0, 0)?;
+    s.wait_focus(tile)?;
+    let original = [geometry(&s, red)?, geometry(&s, blue)?];
+    let preview = |color| {
+        s.wait("Overview shows the expected client at the overlap", |c| {
+            // The black margin distinguishes the scaled images from normal windows.
+            Ok((client::pixel(c, s.root(), 400, 40)? == 0
+                && client::pixel(c, s.root(), 400, 300)? == color)
+                .then_some(()))
+        })
+    };
+    s.chord(&[SUPER, CTRL, SPACE])?;
+    s.wait("floats parked before entering Overview", |_| {
+        Ok((geometry(&s, red)?.0 < 0 && geometry(&s, blue)?.0 < 0).then_some(()))
+    })?;
+    s.chord(&[SUPER, u32::from(b'o')])?;
+    preview(WHITE)?;
+    s.chord(&[SUPER, SPACE])?;
+    s.wait_focus(blue)?;
+    preview(BLUE)?;
+    s.chord(&[SUPER, CTRL, TAB])?;
+    s.wait_focus(red)?;
+    preview(RED)?;
+    s.chord(&[SUPER, CTRL, SHIFT, TAB])?;
+    s.wait_focus(blue)?;
+    preview(BLUE)?;
+    s.chord(&[SUPER, CTRL, SPACE])?;
+    s.wait_focus(tile)?;
+    preview(WHITE)?;
+    s.chord(&[SUPER, u32::from(b'e')])?;
+    s.wait("tile visible after leaving Overview", |c| {
+        Ok((client::pixel(c, s.root(), 400, 40)? == WHITE).then_some(()))
+    })?;
+    assert!(geometry(&s, red)?.0 < 0 && geometry(&s, blue)?.0 < 0);
+    s.chord(&[SUPER, CTRL, SPACE])?;
+    s.wait("both floats return to their original rectangles", |_| {
+        Ok(([geometry(&s, red)?, geometry(&s, blue)?] == original).then_some(()))
+    })
+}
+
+#[test]
+#[ignore = "requires Xvfb and a release Maverick binary"]
 fn float_layer_repairs_external_stack_drift() -> TestResult<()> {
     use x11rb::protocol::xproto::{
         ChangeWindowAttributesAux, ConfigureWindowAux, ConnectionExt as _, StackMode,
     };
-    let s = Scenario::start(&format!("{CONFIG}{FLOAT_KEYS}"))?;
+    let s = Scenario::start(CONFIG)?;
     let float = client_at(&s, 40, 40)?;
     s.wait_focus(float)?;
     s.chord(&[0xffeb, 0xffe1, 0x20])?;
@@ -546,7 +583,7 @@ fn float_layer_repairs_external_stack_drift() -> TestResult<()> {
 fn float_layer_pinned_click_then_reload_preserves_fullscreen() -> TestResult<()> {
     use x11rb::protocol::xproto::{ConnectionExt as _, BUTTON_PRESS_EVENT, BUTTON_RELEASE_EVENT};
     use x11rb::protocol::xtest::ConnectionExt as _;
-    let base = format!("{CONFIG}{FLOAT_KEYS}\n[floating]\nfullscreen = \"hidden\"\n");
+    let base = format!("{CONFIG}\n[floating]\nfullscreen = \"hidden\"\n");
     let s = Scenario::start(&format!(
         "{base}\n[[rules]]\nclass = \"stage11\"\nabove_fullscreen = true\n"
     ))?;
@@ -585,7 +622,7 @@ fn float_layer_pinned_click_then_reload_preserves_fullscreen() -> TestResult<()>
 #[test]
 #[ignore = "requires Xvfb and a release Maverick binary"]
 fn float_layer_survives_one_hundred_real_maps() -> TestResult<()> {
-    let s = Scenario::start(&format!("{CONFIG}{FLOAT_KEYS}"))?;
+    let s = Scenario::start(CONFIG)?;
     let float = client_at(&s, 40, 40)?;
     s.wait_focus(float)?;
     s.chord(&[0xffeb, 0xffe1, 0x20])?;

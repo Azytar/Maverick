@@ -345,6 +345,10 @@ pub fn compiled_config() -> Cfg {
         // window state
         (shs, k!(b'c'), Action::Kill), // Mod4+Shift+C — close focused window
         (shs, XK_SPACE, Action::ToggleFloat),
+        (sup, XK_SPACE, Action::FocusLayer),
+        (sct, XK_SPACE, Action::ToggleFloatVisibility),
+        (sct, XK_TAB, Action::CycleFloat(Dir::Next)),
+        (sct | SHIFT, XK_TAB, Action::CycleFloat(Dir::Prev)),
         (shs, k!(b'f'), Action::ToggleFullscreen),
         (shs, k!(b'm'), Action::ToggleMaximize),
         (shs, XK_ESCAPE, Action::RestoreLayout),

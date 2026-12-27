@@ -45,8 +45,18 @@ impl RepeatState {
         action: &Action,
         policy: Option<KeyRepeat>,
     ) -> bool {
-        let Some(policy) = policy else {
-            return self.accept_default(chord, action, Instant::now());
+        // A held layer key must not keep undoing its own action. An explicit
+        // TOML policy still takes precedence, including for remapped shortcuts.
+        let policy = match policy {
+            Some(policy) => policy,
+            None if matches!(
+                action,
+                Action::ToggleFloat | Action::FocusLayer | Action::ToggleFloatVisibility
+            ) =>
+            {
+                KeyRepeat::Once
+            }
+            None => return self.accept_default(chord, action, Instant::now()),
         };
         if let Some(hold) = self.held.get_mut(&code) {
             if hold.released_at.take().is_none_or(|up| up == time) {
@@ -155,12 +165,32 @@ mod tests {
     }
 
     #[test]
+    fn floating_toggles_ignore_holds_but_accept_a_fresh_press() {
+        for action in [
+            Action::ToggleFloat,
+            Action::FocusLayer,
+            Action::ToggleFloatVisibility,
+        ] {
+            let mut state = RepeatState {
+                detectable: true,
+                ..Default::default()
+            };
+            let chord = (64, 0x20);
+            assert!(state.accept(65, 1, chord, &action, None));
+            assert!(!state.accept(65, 500, chord, &action, None));
+            state.release(65, 510);
+            assert!(state.accept(65, 520, chord, &action, None));
+            assert!(state.accept(65, 650, chord, &action, Some(KeyRepeat::Interval(100))));
+        }
+    }
+
+    #[test]
     fn omitted_policy_keeps_per_chord_limits() {
         let mut state = RepeatState::default();
         let now = Instant::now();
         for (chord, action, ms) in [
             ((0, 1), Action::Spawn(vec![]), 200),
-            ((0, 2), Action::ToggleFloat, 60),
+            ((0, 2), Action::ToggleMaximize, 60),
         ] {
             assert!(state.accept_default(chord, &action, now));
             assert!(!state.accept_default(chord, &action, now + Duration::from_millis(ms - 1)));
