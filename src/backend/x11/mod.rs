@@ -1287,14 +1287,26 @@ fn detect_outputs(
         if !reply.monitors.is_empty()
             && reply.monitors.iter().all(|m| m.width != 0 && m.height != 0)
         {
-            return Ok(reply
+            let outputs: Vec<Output> = reply
                 .monitors
                 .iter()
                 .map(|m| Output {
                     id: (m.name != x11rb::NONE).then_some(m.name),
                     screen: Rect::new(m.x.into(), m.y.into(), m.width.into(), m.height.into()),
                 })
-                .collect());
+                .collect();
+            // A server may report RandR geometry beyond the root it
+            // actually exposes (Xvfb reports its 1280x1024 RandR default
+            // on an 800x600 root). The root bounds every visible pixel,
+            // so intersect; on query failure keep the reported geometry.
+            let root = conn
+                .get_geometry(screen.root)
+                .ok()
+                .and_then(|c| c.reply().ok());
+            if let Some(root) = root {
+                return Ok(clamp_outputs_to_root(outputs, root.width, root.height));
+            }
+            return Ok(outputs);
         }
     }
     if !allow_root_fallback {
@@ -1307,6 +1319,34 @@ fn detect_outputs(
         id: None,
         screen: Rect::new(0, 0, root.width.into(), root.height.into()),
     }])
+}
+
+/// Intersect each output with the root rectangle `(0, 0, root_w, root_h)`.
+///
+/// An output overlapping the root is clamped to its visible part. An
+/// output wholly outside the root is kept unchanged: it describes a
+/// logical monitor the server exposed without resizing the root, and
+/// dropping it would collapse a layout the server asked for.
+fn clamp_outputs_to_root(outputs: Vec<Output>, root_w: u16, root_h: u16) -> Vec<Output> {
+    let (root_w, root_h) = (i64::from(root_w), i64::from(root_h));
+    outputs
+        .into_iter()
+        .map(|output| {
+            let screen = output.screen;
+            let x0 = i64::from(screen.x).max(0);
+            let y0 = i64::from(screen.y).max(0);
+            let x1 = (i64::from(screen.x) + i64::from(screen.w)).min(root_w);
+            let y1 = (i64::from(screen.y) + i64::from(screen.h)).min(root_h);
+            if x1 > x0 && y1 > y0 {
+                Output {
+                    id: output.id,
+                    screen: Rect::new(x0 as i32, y0 as i32, (x1 - x0) as u32, (y1 - y0) as u32),
+                }
+            } else {
+                output
+            }
+        })
+        .collect()
 }
 
 fn build_keymap(cfg: &Cfg) -> BTreeMap<(u16, u32), Action> {

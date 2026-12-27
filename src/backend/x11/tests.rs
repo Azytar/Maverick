@@ -1001,3 +1001,58 @@ mod pending_reconcile {
         assert!(pending.take().is_empty());
     }
 }
+
+mod root_clamp {
+    use super::*;
+
+    #[test]
+    fn outputs_beyond_the_root_are_clamped_to_the_visible_area() {
+        // Xvfb reports a 1280x1024 RandR output on an 800x600 root.
+        let outputs = vec![Output {
+            id: Some(7),
+            screen: Rect::new(0, 0, 1280, 1024),
+        }];
+        let clamped = clamp_outputs_to_root(outputs, 800, 600);
+        assert_eq!(clamped.len(), 1);
+        assert_eq!(clamped[0].id, Some(7));
+        assert_eq!(clamped[0].screen, Rect::new(0, 0, 800, 600));
+    }
+
+    #[test]
+    fn a_secondary_output_partly_past_the_root_keeps_its_visible_part() {
+        let outputs = vec![
+            Output {
+                id: Some(1),
+                screen: Rect::new(0, 0, 1920, 1080),
+            },
+            Output {
+                id: Some(2),
+                screen: Rect::new(1920, 0, 1920, 1080),
+            },
+        ];
+        let clamped = clamp_outputs_to_root(outputs, 3000, 1080);
+        assert_eq!(clamped.len(), 2);
+        assert_eq!(clamped[1].screen, Rect::new(1920, 0, 1080, 1080));
+    }
+
+    #[test]
+    fn outputs_inside_the_root_are_unchanged() {
+        let outputs = vec![Output {
+            id: None,
+            screen: Rect::new(0, 0, 800, 600),
+        }];
+        assert_eq!(clamp_outputs_to_root(outputs.clone(), 800, 600), outputs);
+    }
+
+    #[test]
+    fn outputs_wholly_outside_the_root_are_kept() {
+        // A logical monitor beyond the root (the testkit adds one at
+        // x=800 on an 800-wide root) describes a virtual area the
+        // server chose to expose; dropping it would lose that output.
+        let outputs = vec![Output {
+            id: Some(3),
+            screen: Rect::new(5000, 0, 800, 600),
+        }];
+        assert_eq!(clamp_outputs_to_root(outputs.clone(), 800, 600), outputs);
+    }
+}
