@@ -1,19 +1,20 @@
 [font]
 family = "DejaVu Sans Mono"
-size = 24.0
-line_spacing = 4
+size = 27.0
+line_spacing = 5
 
 [window]
-padding_x = 24
-padding_y = 18
+title = "Izar"
+padding_x = 30
+padding_y = 24
 
 [colors]
 theme = "custom"
-background = "#0E1827"
-foreground = "#E5EDEF"
-cursor = "#7FE3CD"
+background = "#101A26"
+foreground = "#DFE8F0"
+cursor = "#92D5C9"
 palette = [
-  "#0E1827", "#EC9890", "#7FE3CD", "#FFCA83", "#93C5FD", "#CFACD3", "#76CBD0", "#E5EDEF",
+  "#101A26", "#EC9890", "#92D5C9", "#F0C795", "#98BDE4", "#D6B7D8", "#76CBD0", "#DFE8F0",
   "#688289", "#FFA398", "#A5DDD5", "#EAD0A5", "#B4D4EF", "#D9B5DC", "#ADDEE0", "#FFFFFF",
 ]
 

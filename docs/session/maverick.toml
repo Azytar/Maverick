@@ -1,16 +1,21 @@
 [general]
 column_width = 0.47
+view_count = 4
 gaps_inner = 22
 gaps_outer = 44
 border_width = 4
-overview_scale = 0.62
+overview_scale = 0.75
 inherit_keybindings = true
 
 [colors]
-normal = 0x36516B
-focused = 0x7FE3CD
-urgent = 0xFFCA83
+normal = 0x384D5F
+focused = 0x92D5C9
+urgent = 0xF0C795
 
 [[keybindings]]
 key = "Mod4+Return"
 action = "spawn:izar"
+
+[[keybindings]]
+key = "Mod4+p"
+action = "spawn:rofi -show drun -theme fjord"

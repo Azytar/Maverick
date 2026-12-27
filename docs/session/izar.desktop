@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=Izar
+Exec=izar
+TryExec=izar
+Icon=utilities-terminal
+Terminal=false
+Categories=System;TerminalEmulator;

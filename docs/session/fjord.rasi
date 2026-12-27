@@ -1,23 +1,63 @@
+configuration {
+    show-icons: true;
+    icon-theme: "breeze";
+    drun-display-format: "{name}";
+}
 * {
     font: "DejaVu Sans 20";
     background-color: transparent;
-    text-color: #E5EDEF;
-    spacing: 14px;
+    text-color: #E3EBF2;
+    spacing: 0;
+    accent: #92D5C9;
+    edge: #304150;
 }
 window {
-    width: 680px;
-    y-offset: -216px;
-    background-color: #182B40;
-    border: 3px;
-    border-color: #7FE3CD;
-    padding: 30px;
-    children: [mainbox];
+    width: 33%;
+    location: north;
+    anchor: north;
+    y-offset: 36%;
+    background-color: #101A26;
+    border: 2px;
+    border-color: #506676;
+    padding: 0.55em;
 }
 mainbox { children: [inputbar, listview]; }
-inputbar { children: [prompt, entry]; padding: 14px; spacing: 16px; }
-prompt { text-color: #FFCA83; }
-entry { placeholder: "Search applications"; }
-listview { lines: 4; }
-element { children: [element-text]; padding: 16px; }
-element selected { background-color: #7FE3CD; }
-element-text selected { text-color: #0E1827; }
+inputbar {
+    children: [entry, num-filtered-rows, textbox-slash, num-rows];
+    border: 0 0 2px;
+    border-color: @edge;
+    padding: 0.55em;
+    margin: 0 0 0.4em;
+    spacing: 0.3em;
+}
+entry {
+    placeholder: "Search applications";
+    placeholder-color: #AFBECE;
+    cursor-color: @accent;
+}
+num-filtered-rows { expand: false; text-color: @accent; }
+textbox-slash { expand: false; str: "/"; text-color: #8399AB; }
+num-rows { expand: false; text-color: #8399AB; }
+listview { lines: 5; fixed-height: false; dynamic: true; spacing: 0.1em; }
+element {
+    children: [element-icon, element-text];
+    padding: 0.46em 0.6em;
+    spacing: 0.6em;
+    border: 0 0 0 4px;
+    border-color: transparent;
+}
+element-icon { size: 1.25em; vertical-align: 0.5; }
+element-text { vertical-align: 0.5; highlight: bold #92D5C9; }
+element selected {
+    background-color: #203A42;
+    border-color: @accent;
+}
+element-text selected { text-color: @accent; }
+@media (max-width: 1921) {
+    * { font: "DejaVu Sans 14"; }
+    window { width: 36%; }
+}
+@media (max-width: 1281) {
+    * { font: "DejaVu Sans 11"; }
+    window { width: 64%; }
+}

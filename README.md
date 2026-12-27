@@ -1,39 +1,41 @@
-<p align="center">
-  <img src="docs/maverick.svg" width="88" height="88" alt="">
-</p>
-<h1 align="center">Maverick</h1>
-<p align="center">A scrolling window manager for X11, written in Rust.</p>
+<h1 align="center">
+  <img src="docs/maverick.svg" width="36" height="36" align="absmiddle" alt=""> Maverick
+</h1>
+<p align="center">A scrolling window manager for X11, written in Rust.<br>
+  <strong>Open more windows without shrinking the ones you already have.</strong></p>
 <p align="center">
   <a href="#installation">Install</a> ·
-  <a href="#documentation">Documentation</a> ·
+  <a href="#configuration">Configure</a> ·
+  <a href="docs/session/README.md">Desktop</a> ·
+  <a href="#documentation">Docs</a> ·
   <a href="README.es.md" lang="es">Español</a>
 </p>
-<p align="center"><strong>Open more windows without shrinking the ones you already have.</strong></p>
 
-![Maverick Motion. Open a terminal beside Neovim, scroll to Firefox, stack the terminal under the editor and switch windows in Overview.](docs/screenshots/workflow.webp)
+<picture>
+  <source media="(prefers-reduced-motion: reduce)" srcset="docs/screenshots/desktop.webp">
+  <img src="docs/screenshots/workflow.webp" alt="Maverick Motion. Rofi opens Izar beside Neovim. The terminal moves below the editor, then Overview switches focus between windows.">
+</picture>
 
 <p align="center">
-  <a href="CHANGELOG.md"><img alt="Version 2.0.0-rc.9" src="https://img.shields.io/badge/version-2.0.0--rc.9-7FE3CD?labelColor=182B40"></a>
-  <a href="https://github.com/Azytar/Maverick/actions/workflows/ci.yml"><img alt="CI on develop" src="https://img.shields.io/github/actions/workflow/status/Azytar/Maverick/ci.yml?branch=develop&amp;label=CI&amp;labelColor=182B40"></a>
-  <a href="Cargo.toml"><img alt="Rust 1.85+" src="https://img.shields.io/badge/Rust-1.85%2B-7FE3CD?labelColor=182B40"></a>
-  <a href="LICENSE"><img alt="GPL-3.0-only" src="https://img.shields.io/badge/license-GPL--3.0--only-7FE3CD?labelColor=182B40"></a>
+  <a href="CHANGELOG.md"><img height="18" alt="Version 2.0.0-rc.9" src="https://img.shields.io/badge/v2.0.0--rc.9-92D5C9"></a>
+  <a href="https://github.com/Azytar/Maverick/actions/workflows/ci.yml"><img height="18" alt="CI on develop" src="https://img.shields.io/github/actions/workflow/status/Azytar/Maverick/ci.yml?branch=develop&amp;label=CI&amp;labelColor=203A42"></a>
+  <a href="Cargo.toml"><img height="18" alt="Rust 1.85+" src="https://img.shields.io/badge/Rust-1.85%2B-92D5C9?labelColor=203A42"></a>
+  <a href="LICENSE"><img height="18" alt="GPL-3.0-only" src="https://img.shields.io/badge/GPL--3.0--only-92D5C9"></a>
 </p>
 <p align="center">
-  <a href="docs/screenshots/workflow.webp">Maverick Motion · 15 s</a> ·
-  <a href="docs/screenshots/motion.webp">Full demo · 41 s</a> ·
-  <a href="docs/screenshots/ribbon.webp">Columns</a> ·
-  <a href="docs/screenshots/weighted-rows.webp">Rows</a> ·
-  <a href="docs/screenshots/overview.webp">Overview</a>
+  <a href="docs/screenshots/workflow.webp">Loop (15 s)</a> ·
+  <a href="docs/screenshots/motion.webp">Full demo (41 s)</a> ·
+  <a href="docs/screenshots/desktop.webp">Still (1440p)</a>
 </p>
 
 ## Features
 
-- **Scrolling tiling** — Keep your editor wide. New columns extend the desktop horizontally.
-- **Stillpoint** — Enable this experimental option to keep the camera still while the focused column is fully visible.
-- **Live Overview** — Find a window by its contents and jump back into it.
-- **Weighted rows** — Stack a terminal below your editor and give the code more room.
-- **Simple configuration** — Edit a TOML file and reload it without ending your session.
-- **Native X11** — Run a standalone Rust window manager on Linux with your choice of desktop tools.
+- **Scrolling tiling** — Open a terminal beside your editor and scroll back to the browser.
+- **Stillpoint** — Keep the camera still while the focused column is fully visible. This option is experimental.
+- **Live Overview** — See live previews, select a window and return to it at full size.
+- **Weighted rows** — Stack your terminal below the editor and adjust their heights.
+- **Simple configuration** — Reload your TOML settings without closing applications.
+- **Native X11** — Choose your own panel, launcher and compositor on Linux.
 
 ## Installation
 
@@ -100,12 +102,13 @@ set `inherit_keybindings = true` under `[general]` to keep the other defaults.
 
 [Sample config](config/config.toml) · [Rules, panels and autostart](docs/configuration.md)
 
-## A working desktop
+## Fjord desktop
 
-![Firefox on ArchWiki, Neovim editing Maverick and a Cargo build in Izar, with Rofi open.](docs/screenshots/desktop.webp)
+[![Rofi with Izar selected on the second workspace. Polybar shows all four workspaces above the fjord.](docs/screenshots/launcher.webp)](docs/session/README.md)
 
-[Recreate this session](docs/session/README.md) with Izar, Rofi and feh.
-Applications, wallpaper tools, panels and compositors are installed separately.
+Click **Maverick** in Polybar or press `Super+P` to launch an application with Rofi.
+The [session guide](docs/session/README.md) includes the wallpaper, themes and
+shortcuts. These desktop tools are separate from the window manager.
 
 ## Documentation
 
@@ -122,7 +125,7 @@ dialogs, switching workspaces, suspend and monitor changes before daily use.
 Maverick supports up to nine workspaces (Views) per monitor. Overview requires
 Composite, Render and Damage. Configuration and X11 application compatibility
 can still change. Start a fresh session after upgrading the binary.
-Include `maverick --build-info` when reporting a bug.
+Include `maverick --build-info` when [reporting a bug](https://github.com/Azytar/Maverick/issues).
 
 ## License
 
