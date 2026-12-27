@@ -17,7 +17,7 @@
 </picture>
 
 <p align="center">
-  <a href="CHANGELOG.md"><img height="18" alt="Version 2.0.0-rc.9" src="https://img.shields.io/badge/v2.0.0--rc.9-92D5C9"></a>
+  <a href="CHANGELOG.md"><img height="18" alt="Version 2.0.0-rc.10" src="https://img.shields.io/badge/v2.0.0--rc.10-92D5C9"></a>
   <a href="https://github.com/Azytar/Maverick/actions/workflows/ci.yml"><img height="18" alt="CI on develop" src="https://img.shields.io/github/actions/workflow/status/Azytar/Maverick/ci.yml?branch=develop&amp;label=CI&amp;labelColor=203A42"></a>
   <a href="Cargo.toml"><img height="18" alt="Rust 1.85+" src="https://img.shields.io/badge/Rust-1.85%2B-92D5C9?labelColor=203A42"></a>
   <a href="LICENSE"><img height="18" alt="GPL-3.0-only" src="https://img.shields.io/badge/GPL--3.0--only-92D5C9"></a>
@@ -118,7 +118,7 @@ shortcuts. These desktop tools are separate from the window manager.
 
 ## Status
 
-**[2.0.0-rc.9](CHANGELOG.md) is for testing.** Keep another login session available.
+**[2.0.0-rc.10](CHANGELOG.md) is for testing.** Keep another login session available.
 Test login and exit, launching and closing apps, focus, shortcuts, fullscreen,
 dialogs, switching workspaces, suspend and monitor changes before daily use.
 

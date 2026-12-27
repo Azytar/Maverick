@@ -10,7 +10,29 @@ sets its supported contract. The `0.x` line makes no compatibility promise.
 
 ## [Unreleased]
 
-## [2.0.0-rc.9] - not released
+## [2.0.0-rc.10] - not released
+
+### Upgrading from 1.1.1
+
+- Back up your configuration and follow the [migration guide](docs/migration-2.0.md).
+  The checker now suggests edits for the retired theme, layout and zoom entries.
+  Remove `accordion_boost` and review any custom bindings before your first login.
+- Replace `maverickctl reload` and `maverickctl restart` with `maverick reload`
+  and `maverick restart`. The old control socket and subscriptions are gone.
+  Start a fresh X11 session to use a newly installed binary.
+- Adjust row heights independently, keep the camera still with Stillpoint
+  and choose which autostart programs follow the window manager. Review panel
+  space, focus and floating dialogs after changing monitors.
+
+### Changed
+
+- Refresh both quick starts with a desktop demonstration, Rofi and Polybar
+  configuration, and a guide to the example session.
+- Check process ownership in restart tests on Linux kernels without the
+  procfs `children` file. Update event dispatch and randomized tests for
+  Clippy 1.95.
+
+## [2.0.0-rc.9] - superseded draft
 
 ### Fixed
 
