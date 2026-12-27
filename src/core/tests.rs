@@ -6895,40 +6895,36 @@ mod unit_tests {
             let op = rng.below(9);
             match op {
                 // Create on a random monitor/workspace.
-                0 => {
-                    if live.len() < MAX_WINS {
-                        let target = rng.below(nmon as u32) as usize;
-                        let tws = rng.below(engine.state.monitors[target].workspaces.len() as u32)
-                            as usize;
-                        engine.state.sel_mon = target;
-                        // Switching Views is a navigator goto, not a positional
-                        // write — the same public path the command uses.
-                        if let Some(view) = engine.state.monitors[target].view_id(tws) {
-                            engine.state.monitors[target].goto_view(view);
-                        }
-                        let w = next_win;
-                        next_win += 1;
-                        t_manage(&mut engine, w);
-                        live.push(w);
-                        // Deferred focus (`pending_focus`) is pure focus
-                        // bookkeeping — the geometry pipeline never reads it
-                        // (`layout` / `present` / `desired` never mention it).
-                        // This test does not exercise the deferral, and a
-                        // harness-created one going stale later only trips the
-                        // *focus* invariant (frozen domain, out of scope here).
-                        engine.state.pending_focus = None;
+                0 if live.len() < MAX_WINS => {
+                    let target = rng.below(nmon as u32) as usize;
+                    let tws =
+                        rng.below(engine.state.monitors[target].workspaces.len() as u32) as usize;
+                    engine.state.sel_mon = target;
+                    // Switching Views is a navigator goto, not a positional
+                    // write — the same public path the command uses.
+                    if let Some(view) = engine.state.monitors[target].view_id(tws) {
+                        engine.state.monitors[target].goto_view(view);
                     }
+                    let w = next_win;
+                    next_win += 1;
+                    t_manage(&mut engine, w);
+                    live.push(w);
+                    // Deferred focus (`pending_focus`) is pure focus
+                    // bookkeeping — the geometry pipeline never reads it
+                    // (`layout` / `present` / `desired` never mention it).
+                    // This test does not exercise the deferral, and a
+                    // harness-created one going stale later only trips the
+                    // *focus* invariant (frozen domain, out of scope here).
+                    engine.state.pending_focus = None;
                 }
                 // Destroy a random live window.
-                1 => {
-                    if !live.is_empty() {
-                        let i = rng.below(live.len() as u32) as usize;
-                        let w = live.remove(i);
-                        t_destroy(&mut engine, w);
-                        // Backend cleanup: forget the destroyed window's Applied entry.
-                        applied.forget(w);
-                        destroys += 1;
-                    }
+                1 if !live.is_empty() => {
+                    let i = rng.below(live.len() as u32) as usize;
+                    let w = live.remove(i);
+                    t_destroy(&mut engine, w);
+                    // Backend cleanup: forget the destroyed window's Applied entry.
+                    applied.forget(w);
+                    destroys += 1;
                 }
                 // Fullscreen toggle.
                 2 => {
@@ -6943,29 +6939,27 @@ mod unit_tests {
                     engine.execute(ToggleFloat(None));
                 }
                 // MoveResize: a valid rect, applied as a self-resize (float-follow).
-                5 => {
-                    if !live.is_empty() {
-                        let w = live[rng.below(live.len() as u32) as usize];
-                        let is_float = engine
-                            .state
-                            .clients
-                            .get(&w)
-                            .is_some_and(crate::types::Client::is_float);
-                        // Only resize a window that is ALREADY floating: the WM
-                        // follows floats, and `ToggleFloat` already placed it
-                        // (removed from columns, added to ws.floats) without
-                        // creating a column/float duplication.
-                        if is_float {
-                            let gx = (rng.below(800) as i32) + 50;
-                            let gy = (rng.below(600) as i32) + 50;
-                            let gw = 100 + rng.below(400);
-                            let gh = 100 + rng.below(300);
-                            let g = Rect::new(gx, gy, gw, gh);
-                            if let Some(c) = engine.state.clients.get_mut(&w) {
-                                c.geom = g;
-                            }
-                            engine.execute(MoveResize(w, g));
+                5 if !live.is_empty() => {
+                    let w = live[rng.below(live.len() as u32) as usize];
+                    let is_float = engine
+                        .state
+                        .clients
+                        .get(&w)
+                        .is_some_and(crate::types::Client::is_float);
+                    // Only resize a window that is ALREADY floating: the WM
+                    // follows floats, and `ToggleFloat` already placed it
+                    // (removed from columns, added to ws.floats) without
+                    // creating a column/float duplication.
+                    if is_float {
+                        let gx = (rng.below(800) as i32) + 50;
+                        let gy = (rng.below(600) as i32) + 50;
+                        let gw = 100 + rng.below(400);
+                        let gh = 100 + rng.below(300);
+                        let g = Rect::new(gx, gy, gw, gh);
+                        if let Some(c) = engine.state.clients.get_mut(&w) {
+                            c.geom = g;
                         }
+                        engine.execute(MoveResize(w, g));
                     }
                 }
                 // WorkspaceSwitch (view a random workspace).
@@ -8474,36 +8468,32 @@ mod unit_tests {
         for step in 0..STEPS {
             let op = rng.below(11);
             match op {
-                0 => {
-                    // Create on a random monitor/workspace.
-                    if live.len() < MAX_WINS {
-                        let target = rng.below(nmon as u32) as usize;
-                        let tws = rng.below(engine.state.monitors[target].workspaces.len() as u32)
-                            as usize;
-                        engine.state.sel_mon = target;
-                        // Switching Views is a navigator goto, not a positional
-                        // write — the same public path the command uses.
-                        if let Some(view) = engine.state.monitors[target].view_id(tws) {
-                            engine.state.monitors[target].goto_view(view);
-                        }
-                        let w = next_win;
-                        next_win += 1;
-                        t_manage(&mut engine, w);
-                        live.push(w);
-                        // The harness does not exercise the deferral focus
-                        // bookkeeping; clear it so an otherwise-valid chaos run
-                        // does not trip the FROZEN focus-domain invariants.
-                        engine.state.pending_focus = None;
+                // Create on a random monitor/workspace.
+                0 if live.len() < MAX_WINS => {
+                    let target = rng.below(nmon as u32) as usize;
+                    let tws =
+                        rng.below(engine.state.monitors[target].workspaces.len() as u32) as usize;
+                    engine.state.sel_mon = target;
+                    // Switching Views is a navigator goto, not a positional
+                    // write — the same public path the command uses.
+                    if let Some(view) = engine.state.monitors[target].view_id(tws) {
+                        engine.state.monitors[target].goto_view(view);
                     }
+                    let w = next_win;
+                    next_win += 1;
+                    t_manage(&mut engine, w);
+                    live.push(w);
+                    // The harness does not exercise the deferral focus
+                    // bookkeeping; clear it so an otherwise-valid chaos run
+                    // does not trip the FROZEN focus-domain invariants.
+                    engine.state.pending_focus = None;
                 }
-                1 => {
-                    // Destroy a random live window.
-                    if !live.is_empty() {
-                        let i = rng.below(live.len() as u32) as usize;
-                        let w = live.remove(i);
-                        t_destroy(&mut engine, w);
-                        applied.forget(w);
-                    }
+                // Destroy a random live window.
+                1 if !live.is_empty() => {
+                    let i = rng.below(live.len() as u32) as usize;
+                    let w = live.remove(i);
+                    t_destroy(&mut engine, w);
+                    applied.forget(w);
                 }
                 2 => {
                     engine.execute(ToggleFullscreen(None));
@@ -8514,61 +8504,55 @@ mod unit_tests {
                 4 => {
                     engine.execute(ToggleFloat(None));
                 }
-                5 => {
-                    // MoveResize on an existing float.
-                    if !live.is_empty() {
-                        let w = live[rng.below(live.len() as u32) as usize];
-                        let is_float = engine
-                            .state
-                            .clients
-                            .get(&w)
-                            .is_some_and(crate::types::Client::is_float);
-                        if is_float {
-                            let gx = (rng.below(800) as i32) + 50;
-                            let gy = (rng.below(600) as i32) + 50;
-                            let gw = 100 + rng.below(400);
-                            let gh = 100 + rng.below(300);
-                            let g = Rect::new(gx, gy, gw, gh);
-                            if let Some(c) = engine.state.clients.get_mut(&w) {
-                                c.geom = g;
-                            }
-                            engine.execute(MoveResize(w, g));
+                // MoveResize on an existing float.
+                5 if !live.is_empty() => {
+                    let w = live[rng.below(live.len() as u32) as usize];
+                    let is_float = engine
+                        .state
+                        .clients
+                        .get(&w)
+                        .is_some_and(crate::types::Client::is_float);
+                    if is_float {
+                        let gx = (rng.below(800) as i32) + 50;
+                        let gy = (rng.below(600) as i32) + 50;
+                        let gw = 100 + rng.below(400);
+                        let gh = 100 + rng.below(300);
+                        let g = Rect::new(gx, gy, gw, gh);
+                        if let Some(c) = engine.state.clients.get_mut(&w) {
+                            c.geom = g;
                         }
+                        engine.execute(MoveResize(w, g));
                     }
                 }
-                6 => {
-                    // MoveToWorkspace — must not move sel_mon.
-                    if !live.is_empty() {
-                        let w = live[rng.below(live.len() as u32) as usize];
-                        if let Some(c) = engine.state.clients.get(&w) {
-                            engine.state.sel_mon = c.monitor;
-                            engine.state.monitors[c.monitor].focused = Some(w);
-                        }
-                        let n = engine.state.monitors[engine.state.sel_mon].workspaces.len();
-                        let ws = rng.below(n as u32) as usize;
-                        let sel_before = engine.state.sel_mon;
-                        engine.execute(MoveToWorkspace(ws));
-                        assert_eq!(
-                            engine.state.sel_mon, sel_before,
-                            "seed {SEED:#x} step {step}: MoveToWorkspace moved sel_mon"
-                        );
+                // MoveToWorkspace — must not move sel_mon.
+                6 if !live.is_empty() => {
+                    let w = live[rng.below(live.len() as u32) as usize];
+                    if let Some(c) = engine.state.clients.get(&w) {
+                        engine.state.sel_mon = c.monitor;
+                        engine.state.monitors[c.monitor].focused = Some(w);
                     }
+                    let n = engine.state.monitors[engine.state.sel_mon].workspaces.len();
+                    let ws = rng.below(n as u32) as usize;
+                    let sel_before = engine.state.sel_mon;
+                    engine.execute(MoveToWorkspace(ws));
+                    assert_eq!(
+                        engine.state.sel_mon, sel_before,
+                        "seed {SEED:#x} step {step}: MoveToWorkspace moved sel_mon"
+                    );
                 }
-                7 => {
-                    // MoveWindowToMonitor.
-                    if !live.is_empty() {
-                        let w = live[rng.below(live.len() as u32) as usize];
-                        if let Some(c) = engine.state.clients.get(&w) {
-                            engine.state.sel_mon = c.monitor;
-                            engine.state.monitors[c.monitor].focused = Some(w);
-                        }
-                        let dir = if rng.below(2) == 0 {
-                            Dir::Left
-                        } else {
-                            Dir::Right
-                        };
-                        engine.execute(MoveWindowToMonitor(w, dir));
+                // MoveWindowToMonitor.
+                7 if !live.is_empty() => {
+                    let w = live[rng.below(live.len() as u32) as usize];
+                    if let Some(c) = engine.state.clients.get(&w) {
+                        engine.state.sel_mon = c.monitor;
+                        engine.state.monitors[c.monitor].focused = Some(w);
                     }
+                    let dir = if rng.below(2) == 0 {
+                        Dir::Left
+                    } else {
+                        Dir::Right
+                    };
+                    engine.execute(MoveWindowToMonitor(w, dir));
                 }
                 8 => {
                     // ViewWorkspace (may move sel_mon — expected).

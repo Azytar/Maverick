@@ -192,25 +192,24 @@ fn autostart_runs_once_across_reload_and_restart_even_without_a_layout() -> Test
     let mut scenario = Scenario::start(&config)?;
     scenario.wait_for_instance_after(0)?;
     let pid = scenario.wm().id();
-    let children = format!("/proc/{pid}/task/{pid}/children");
-    let original = fs::read_to_string(&children)?;
-    assert_eq!(original.split_whitespace().count(), 1);
+    let original = direct_children(pid)?;
+    assert_eq!(original.len(), 1);
 
     let updated = config.replace("view_count = 3", "view_count = 4");
     scenario.write_config(&updated)?;
     accept(&scenario, "reload")?;
     wait_views(&scenario, 4)?;
-    assert_eq!(fs::read_to_string(&children)?, original);
+    assert_eq!(direct_children(pid)?, original);
 
     for _ in 0..10 {
         scenario.restart_by(|scenario| accept(scenario, "restart"))?;
-        assert_eq!(fs::read_to_string(&children)?, original);
+        assert_eq!(direct_children(pid)?, original);
     }
 
     restart_without_layout(&mut scenario, &config)?;
     wait_views(&scenario, 3)?;
     scenario.switch_view(2)?;
-    assert_eq!(fs::read_to_string(children)?, original);
+    assert_eq!(direct_children(pid)?, original);
     Ok(())
 }
 
@@ -367,18 +366,55 @@ fn extra_arguments_are_a_usage_error_and_send_nothing() -> TestResult<()> {
     Ok(())
 }
 
+// Some Linux kernels omit /proc/<pid>/task/<pid>/children. Match the
+// exact PPid field in that case, just as ManagedChild does for ownership.
+fn direct_children(pid: u32) -> TestResult<Vec<u32>> {
+    match fs::read_to_string(format!("/proc/{pid}/task/{pid}/children")) {
+        Ok(list) => {
+            return Ok(list
+                .split_whitespace()
+                .map(str::parse)
+                .collect::<Result<_, _>>()?)
+        }
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+        Err(e) => return Err(e.into()),
+    }
+
+    let parent = format!("PPid:\t{pid}");
+    let mut children = Vec::new();
+    for entry in fs::read_dir("/proc")? {
+        let entry = entry?;
+        let Ok(child) = entry.file_name().to_string_lossy().parse::<u32>() else {
+            continue;
+        };
+        let status = match fs::read(entry.path().join("status")) {
+            Ok(status) => status,
+            // Processes can exit between enumeration and observation.
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => continue,
+            Err(e) => return Err(e.into()),
+        };
+        if status
+            .split(|&b| b == b'\n')
+            .any(|line| line == parent.as_bytes())
+        {
+            children.push(child);
+        }
+    }
+    fs::metadata(format!("/proc/{pid}"))?;
+    Ok(children)
+}
+
 // Read only this WM's direct children. Multiple instances of the same binary
 // have distinct arguments, so killing by executable name would fail the test.
 fn sleep_pids(scenario: &Scenario, seconds: &[u32]) -> TestResult<Vec<u32>> {
     let pid = scenario.wm().id();
-    let children = format!("/proc/{pid}/task/{pid}/children");
     scenario.wait("exact set of foreground children", |_| {
-        let list = fs::read_to_string(&children)?;
-        if list.split_whitespace().count() != seconds.len() {
+        let list = direct_children(pid)?;
+        if list.len() != seconds.len() {
             return Ok(None);
         }
         let mut result = vec![0; seconds.len()];
-        for child in list.split_whitespace() {
+        for child in list {
             let Ok(cmd) = fs::read(format!("/proc/{child}/cmdline")) else {
                 return Ok(None);
             };
@@ -386,7 +422,7 @@ fn sleep_pids(scenario: &Scenario, seconds: &[u32]) -> TestResult<Vec<u32>> {
             let Some(slot) = seconds.iter().position(matches) else {
                 return Ok(None);
             };
-            result[slot] = child.parse::<u32>()?;
+            result[slot] = child;
         }
         Ok((!result.contains(&0)).then_some(result))
     })

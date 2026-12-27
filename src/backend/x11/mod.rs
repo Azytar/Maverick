@@ -459,16 +459,16 @@ impl WindowManager {
                     self.scroll_camera_with_wheel(e.detail)?;
                 }
             }
-            Event::ButtonPress(e) => {
+            Event::ButtonPress(e)
                 if !self.overview_pointer(
                     e.event,
                     i32::from(e.root_x),
                     i32::from(e.root_y),
                     e.time,
                     true,
-                )? {
-                    self.on_button_press(e)?;
-                }
+                )? =>
+            {
+                self.on_button_press(e)?
             }
             Event::ButtonRelease(e) => self.on_button_release(e)?,
             Event::ClientMessage(e) => self.on_client_message(e)?,
@@ -512,16 +512,16 @@ impl WindowManager {
             }
             Event::MappingNotify(e) => self.on_mapping(&e),
             Event::MapRequest(e) => self.on_map_request(e)?,
-            Event::MotionNotify(e) => {
+            Event::MotionNotify(e)
                 if !self.overview_pointer(
                     e.event,
                     i32::from(e.root_x),
                     i32::from(e.root_y),
                     e.time,
                     false,
-                )? {
-                    self.on_motion(e)?;
-                }
+                )? =>
+            {
+                self.on_motion(e)?
             }
             Event::Expose(e) => {
                 if let Some((&mi, _)) = self.overviews.iter().find(|(_, o)| o.window == e.window) {
@@ -551,11 +551,9 @@ impl WindowManager {
             Event::XkbMapNotify(_) | Event::XkbNewKeyboardNotify(_) => {
                 self.schedule_keyboard_refresh();
             }
-            Event::XkbStateNotify(s) => {
-                if s.changed.contains(xkb::StatePart::GROUP_STATE) {
-                    self.kbd_refresh_due = None;
-                    self.refresh_keyboard();
-                }
+            Event::XkbStateNotify(s) if s.changed.contains(xkb::StatePart::GROUP_STATE) => {
+                self.kbd_refresh_due = None;
+                self.refresh_keyboard();
             }
             // Errors from the many fire-and-forget requests the WM issues
             // (`let _ = …`). Debug, not warn: `BadWindow` from a client that
