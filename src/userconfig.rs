@@ -1071,6 +1071,7 @@ fn removed_key_replacement(section: &str, key: &str) -> Option<&'static str> {
 /// names an exact new spelling.
 fn removed_key_migration(section: &str, key: &str) -> Option<&'static str> {
     Some(match (section, key) {
+        ("[general]", "theme") => "; remove 'theme' and set explicit border colors in [colors]",
         ("[general]", "accordion_boost") => {
             "; accordion_boost was removed: it widened the focused column \
              implicitly. Resize a column explicitly with GrowColumn, and use \
@@ -1362,8 +1363,21 @@ fn apply_keybindings(
             continue;
         };
         let Some(action) = action_from_str(&entry.action) else {
+            let verb = entry
+                .action
+                .trim()
+                .split([':', ' ', '\t'])
+                .next()
+                .unwrap_or_default();
+            let hint = match verb.to_ascii_lowercase().replace('-', "_").as_str() {
+                "layout" | "set_layout" => {
+                    "; remove this binding or use 'center_focused_column' to recenter"
+                }
+                "viewport_zoom" => "; viewport zoom was removed, delete this binding",
+                _ => "",
+            };
             diag.errors.push(format!(
-                "line {}: discarded keybinding '{}': invalid action '{}'",
+                "line {}: discarded keybinding '{}': invalid action '{}'{hint}",
                 entry.line, entry.key, entry.action
             ));
             continue;
@@ -2475,6 +2489,41 @@ commands = [["example", "--flag"]]
     }
 
     #[test]
+    fn retired_1_1_1_bindings_explain_migration_without_remapping() {
+        let user = parse_string(
+            r#"
+[[keybindings]]
+key = "Mod4+t"
+action = "layout:column"
+[[keybindings]]
+key = "Mod4+z"
+action = "viewport_zoom:0.2"
+[[keybindings]]
+key = "Mod4+Shift+z"
+action = "viewport_zoom:-0.2"
+[[keybindings]]
+key = "Mod4+Shift+q"
+action = "quit"
+"#,
+        );
+        let mut diag = Diagnostics::default();
+        let cfg = merge_config(compiled_config(), user, &mut diag);
+        assert_eq!(diag.errors.len(), 3, "{diag:?}");
+        assert!(diag.errors[0].contains("center_focused_column"));
+        assert!(diag.errors[1..]
+            .iter()
+            .all(|e| e.contains("delete this binding")));
+        assert!(cfg
+            .keybinds
+            .iter()
+            .any(|(_, _, a)| matches!(a, Action::Quit)));
+        assert!(!cfg
+            .keybinds
+            .iter()
+            .any(|(_, _, a)| matches!(a, Action::CenterFocusedColumn)));
+    }
+
+    #[test]
     fn removed_theme_key_is_reported_and_explicit_colors_still_apply() {
         let baseline = compiled_config();
         let mut diag = Diagnostics::default();
@@ -2496,7 +2545,7 @@ focused = 0x00ff00
         assert_eq!(cfg.col_urgent, baseline.col_urgent);
         assert_eq!(diag.warnings.len(), 1, "{diag:?}");
         assert!(
-            diag.warnings[0].contains("[general].theme"),
+            diag.warnings[0].contains("[general].theme") && diag.warnings[0].contains("[colors]"),
             "removed theme key must be named explicitly: {:?}",
             diag.warnings
         );

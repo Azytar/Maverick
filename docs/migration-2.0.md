@@ -1,8 +1,37 @@
 # Migrating to Maverick 2.0
 
-Maverick 2.0 removes the last parts of the pre-RIBBON layout model and renames
-the View selector. Most configuration files keep working unchanged; the entries
-below list what actually changed and what replaces it.
+## Upgrade from 1.1.1
+
+Back up your TOML and edit a copy. The installer preserves existing settings.
+Use the new binary to check the copy before starting a fresh session.
+
+```sh
+maverick --build-info
+maverick --check-config ./config-2.0.toml
+```
+
+The [1.1.1 sample](https://github.com/Azytar/Maverick/blob/v1.1.1/config/config.toml)
+produces two warnings and three binding errors. Maverick still starts with the
+valid entries. The checker returns a nonzero status until you fix all five.
+
+| Entry in the 1.1.1 sample | What to change |
+| --- | --- |
+| `[general].theme` | Remove the preset. Keep explicit border colors under `[colors]`. |
+| `[general].accordion_boost` | Delete the key. See [column sizing](#accordion) if you used a positive value. |
+| `Super+T` with `layout:column` | Use `action = "center_focused_column"` to recenter, or remove the binding. |
+| `Super+Z` and `Super+Shift+Z` with `viewport_zoom` | Delete both complete `[[keybindings]]` entries. Overview still has its own scale. |
+
+Keep the other entries, including any custom rules. If you use the old
+shortcut list, the new default bindings will only be added when you enable
+`inherit_keybindings = true`. Review [the keymap](#keymap-and-actions) first.
+
+Once the checker reports a clean file, install the copy as your configuration.
+Keep the backup and an alternate login available. Update scripts that call
+[`maverickctl`](#switching-from-maverickctl) and start a new X11 session.
+To roll back, restore the 1.1.1 binary and the original TOML together, then
+start a fresh session.
+
+## Compatibility
 
 Compatibility is stated per item: **demonstrated** means it was exercised by a
 test or a documented run, **expected** means the code or format is designed for
